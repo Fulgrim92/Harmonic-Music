@@ -1,0 +1,7 @@
+# Source chat export; large binary kept local
+Game concept analysis.pdf
+
+node_modules/
+# Development-only audio previews are never committed (design doc §7)
+*.wav
+.claude/settings.local.json
