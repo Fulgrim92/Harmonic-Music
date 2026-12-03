@@ -504,7 +504,7 @@ These are not the agent's to settle. Until answered, the stated default applies.
 
 | Decision | Default until decided |
 |---|---|
-| Reference phone and browser for the 60 FPS target | None; performance is reported as desktop-only and unverified on mobile |
+| Reference phone and browser for the 60 FPS target | Provisional: Poco X3 NFC (Snapdragon 732G, Adreno 618, 1080×2400 display) running current Chrome for Android. Before relying on it, confirm on the device that the Android version is 12 or later and that `navigator.gpu.requestAdapter()` returns an adapter. Until numbers are measured on that phone, performance is reported as desktop-only and unverified on mobile |
 | Final title (QUALIA is a working title; the repository is Harmonic-Music) | QUALIA |
 | Who does listening and playtest reviews besides the director | Director alone |
 | Whether any real LLM provider is ever called at runtime (Milestone D) | No; fake provider only |

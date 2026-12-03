@@ -33,5 +33,11 @@ Newest entries at the bottom. Record decisions, measured results (with environme
 
 **Next**
 
-- Director: answer §17 where possible (at least the reference phone).
 - Milestone 0: harness.
+
+## 2026-12-04 — Reference phone (provisional)
+
+- Director proposed the Poco X3 as the reference phone. Recorded in design doc §17 as provisional.
+- Variant confirmed by the director: Poco X3 NFC (Snapdragon 732G, Adreno 618).
+- Open: its Android version, and whether Chrome on it exposes WebGPU. Chrome for Android's WebGPU support requires Android 12 or later, so this has to be checked on the actual device before it is treated as the target. Unverified.
+- Expectation, not a measurement: this is a mid-range GPU behind a 1080×2400 display, so the 60 FPS target will most likely depend on rendering below native resolution and on the quality tiers in design doc §11. Milestone 0 should include a one-page WebGPU capability check that can be opened on the phone.
