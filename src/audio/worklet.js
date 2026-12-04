@@ -1,4 +1,4 @@
-import { createEngine, enqueueEvents, renderBlock, setRoleMute, setQuality, warmUp } from './engine.js'
+import { createEngine, enqueueEvents, renderBlock, setRoleMute, setQuality, setSamples, setSamplesEnabled, aliasSamples, warmUp } from './engine.js'
 
 // Thin AudioWorklet shell around the pure engine. Bundled into a string and
 // loaded from a Blob URL by main.js. Messages are handled outside process().
@@ -13,6 +13,12 @@ class QualiaProcessor extends AudioWorkletProcessor {
       if (msg.type === 'events') enqueueEvents(this.engine, msg.events, msg.count)
       else if (msg.type === 'mute') setRoleMute(this.engine, msg.role, msg.muted)
       else if (msg.type === 'quality') setQuality(this.engine, msg.quality)
+      else if (msg.type === 'samples-alias') aliasSamples(this.engine, msg.patch, msg.from)
+      else if (msg.type === 'samples-enabled') setSamplesEnabled(this.engine, msg.on)
+      else if (msg.type === 'samples') {
+        setSamples(this.engine, msg.patch, msg.data, msg.zones, msg.rate)
+        this.port.postMessage({ type: 'samples-ready', patch: msg.patch })
+      }
       else if (msg.type === 'stats') this.port.postMessage({ type: 'stats', stats: this.engine.stats })
     }
   }

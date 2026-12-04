@@ -21,6 +21,8 @@ const { values } = parseArgs({
     baseline: { type: 'boolean', default: false },
     'no-travel': { type: 'boolean', default: false },
     solo: { type: 'string' },
+    synth: { type: 'boolean', default: false },
+    ensemble: { type: 'string', default: 'orchestra' },
     name: { type: 'string' },
   },
 })
@@ -30,7 +32,7 @@ const actions = parseActions(values.actions)
 const name = values.name || `${values.baseline ? 'baseline' : values.family}-seed${seed}${values.actions ? '-' + values.actions.replace(/[@,]/g, '_') : ''}${values.solo ? '-solo-' + values.solo : ''}`
 
 const t0 = performance.now()
-const r = runOffline({ seed, seconds, collect: true, family: values.family, baseline: values.baseline, actions, solo: values.solo || null, autoTravel: !values['no-travel'] })
+const r = runOffline({ seed, seconds, collect: true, family: values.family, baseline: values.baseline, actions, solo: values.solo || null, autoTravel: !values['no-travel'], samples: values.synth ? 'off' : 'auto', ensemble: values.ensemble })
 const ms = performance.now() - t0
 
 let sumSq = 0
@@ -46,6 +48,7 @@ writeFileSync(resolve(dir, `${name}.json`), JSON.stringify({ seed, seconds, fami
 const peakDb = toDbfs(r.samplePeak)
 console.log(`out/${name}.wav (+ .mid, .json)  ${seconds}s @ ${r.sampleRate} Hz, ${r.phrases.length} phrases, rendered in ${(ms / 1000).toFixed(1)} s`)
 console.log(`  sample peak ${peakDb.toFixed(2)} dBFS (ceiling -1: ${peakDb <= -1 ? 'within' : 'OVER'}), pre-limiter ${toDbfs(r.stats.peakPreLimiter).toFixed(2)} dBFS, RMS ${toDbfs(rms).toFixed(2)} dBFS`)
+console.log(`  orchestra: ${r.sampled ? `recorded (VSCO 2 CE, ${r.sampled} instruments; the rest synthesized)` : 'synthesized'}`)
 console.log(`  voices max ${r.stats.maxActive}, stolen ${r.stats.stolen}, late ${r.stats.late}, dropped ${r.stats.dropped}, non-finite ${r.stats.nonFinite}`)
 console.log(`  planning ${r.planMsAvg.toFixed(2)} ms/phrase avg, ${r.planMaxMs.toFixed(2)} ms max; validation fallbacks ${r.director.diagnostics.length}`)
 for (const c of r.phrases) {

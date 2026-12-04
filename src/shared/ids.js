@@ -9,6 +9,8 @@ export const PATCHES = [
   'horn', 'trumpet', 'trombone',
   'choir_aah', 'choir_ooh',
   'timpani', 'celesta', 'glockenspiel', 'cymbal', 'bass_drum',
+  // Brass band (appended in 1.4)
+  'cornet', 'flugelhorn', 'euphonium', 'tuba',
 ]
 export const ROLES = ['lead', 'counter', 'pad', 'arp', 'bass', 'accent', 'inner', 'perc']
 export const ARTICULATIONS = ['sustain', 'legato', 'marcato', 'staccato', 'pizzicato', 'tremolo']
@@ -21,7 +23,13 @@ export const PATCH_FELT_BASS = 3
 // Control "patches" carried in the same event stream.
 export const CONTROL_EXPRESSION = 250 // ramp a role's expression to `pitch` field (0..1) over `duration`
 export const CONTROL_SPACE = 251 // set the hall size to `pitch` field (0..1)
+export const CONTROL_PLAYER = 252 // live player dynamics, `pitch` field 0..1 (0.5 = neutral)
 
 // Compiled event layout, used everywhere after compilation:
 // [start, duration, midiPitch | value, velocity, patchId | control, roleId, articulationId]
 export const EVENT_STRIDE = 7
+
+// Recorded-sample zone layout (engine, loaders and pack tool):
+// [root, lo, hi, velLo, velHi, start, length, loopStart, loopEnd, gain, articulation]
+// start/length/loop in frames; loop relative to start; -1 = one-shot.
+export const ZONE_STRIDE = 11

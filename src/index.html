@@ -29,9 +29,11 @@
     <select id="midi-port" hidden></select>
     <label><input id="synth-on" type="checkbox" checked> Built-in orchestra</label>
     <label><input id="economy" type="checkbox"> Economy sound</label>
+    <label><input id="recorded" type="checkbox" checked> Recorded instruments</label>
   </div></div>
   <div class="row">
     <label>Seed <input id="seed" type="number" min="1" step="1"></label>
+    <label>Ensemble <select id="ensemble"><option value="orchestra">Orchestra</option><option value="brass">Brass band</option></select></label>
     <label><input id="baseline" type="checkbox"> Random baseline</label>
     <label><input id="hide-scene" type="checkbox"> Hide scene</label>
     <button id="restart" type="button">Restart</button>

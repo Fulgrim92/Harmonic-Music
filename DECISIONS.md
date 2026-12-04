@@ -171,3 +171,45 @@ The director asked to "be inspired by the most famous composers and build throug
 - Audio-thread timing during this session (the machine was under other load; see the review packet).
 
 **Left uncommitted on purpose:** the interactive-world files from the rewound turns (`src/game/`, `src/gpu/`, `docs/design-cards/conducting-the-world.md`, and the player-dynamics control in `src/audio/engine.js` and `src/shared/ids.js`).
+
+## 2026-12-05 — Recorded orchestra (VSCO 2 CE) and brass band (director decisions)
+
+The director found the synthesized orchestra "too synthetic", approved recorded samples, chose **VSCO 2 Community Edition** (Versilian Studios, CC0), and asked for a brass band too. Details: [review packet](docs/reviews/2026-12-05-sampled-orchestra.md), [design card](docs/design-cards/sampled-orchestra.md).
+
+**Decisions**
+
+- **Design doc §1 amended (1.4), approved by the director:**
+  - samples allowed from VSCO 2 CE only;
+  - shipped as a separate pack beside `index.html`;
+  - the synthesizer stays as the instant-start, offline and missing-instrument fallback (choir, celesta, pads).
+- **Source and build:** the source library (2.3 GB) lives git-ignored in `.samples/`, and the built pack in `dist/samples/` (also git-ignored). `npm run samples` rebuilds it with ffmpeg, which was already installed as a development tool.
+- **Pitch from the audio, not only the names.** VSCO file names mix two octave conventions, timpani and piano names carry no pitch, and the glockenspiel names are an octave low (measured). Each take is checked with YIN; undetectable takes follow their folder's majority convention; the piano uses the library's mapping chart.
+- **Memory over fidelity at the edges:**
+  - two loudness layers for sustains, one for short notes;
+  - sustains trimmed to 2.8 s with a baked 150 ms cross-fade loop;
+  - storage as 16-bit at 32 kHz.
+
+  This took decoded memory from 299 MB (first build, Float32 at 48 kHz) to 73.5 MB.
+- **Soft layer set 6 dB under the loud layer:** VSCO's soft takes are true pianissimo, so with the engine's own dynamics on top, pads and melodies were 10–18 dB too quiet.
+- **Recorded-voice balance lives in the engine** (per-instrument gain, brightness, role gain: lead +6 dB, counter +4 dB, pads −3 dB). The orchestrator's velocities stay tuned for the synthesizer, so both modes keep their balance.
+- **Brass band as a second ensemble** with per-realm palettes and the same composition:
+  - Cornet reuses the trumpet recordings, darkened; flugelhorn reuses the horn recordings (aliases, no extra memory).
+  - Euphonium comes from the vibrato tenor trombone, and the basses from the tuba.
+  - The cornet range includes the soprano cornet's top (MIDI 86). A lead line that fits no band instrument moves down by whole octaves rather than being split.
+- **Brass arpeggios** are short notes on the main pulses only: brass do not play running harp figures.
+
+**Measured** (desktop):
+- Pack 11.75 MB download, 73.5 MB decoded.
+- Tuning within ±16 cents (timpani +30).
+- 125 tests; causality 24 of 24.
+- 30-minute soak clean, audio block p99 0.082 ms.
+- Browser loads all 19 files and plays the recorded brass band.
+
+**Bug found by starting the server:** the dev server's `/samples/` file-name pattern lost its escape characters when written through the shell, so the server would not start. Fixed.
+
+**Unverified:**
+- All listening.
+- Phone download, decode time and memory.
+- Deployment of the pack (web host or APK).
+
+**Committed along with this:** the small player-dynamics control from the rewound interactive-world turns (`CONTROL_PLAYER` in `src/audio/engine.js` and `src/shared/ids.js`), because it shares the engine file and is covered by the tests. The rest of that work (`src/game/`, `src/gpu/`, `docs/design-cards/conducting-the-world.md`) stays uncommitted.

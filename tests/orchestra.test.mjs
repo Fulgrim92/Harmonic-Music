@@ -148,3 +148,34 @@ test('MIDI export is a well-formed type 1 file with every note, tempo and dynami
   assert.ok(tempos >= ps.length)
   assert.ok(cc1 > 20)
 })
+
+test('brass band: only band instruments and percussion play, every note in range, plans valid', () => {
+  const BAND = new Set(['cornet', 'flugelhorn', 'horn', 'euphonium', 'trombone', 'tuba', 'timpani', 'glockenspiel', 'cymbal', 'bass_drum'])
+  for (const family of ['lumen', 'river', 'vault']) {
+    const d = createDirector({ seed: 6, family, ensemble: 'brass' })
+    const used = new Set()
+    for (let i = 0; i < 30; i++) {
+      if (i % 5 === 2) setIntent(d, ['texture', 'ornament', 'foundation'][i % 3])
+      const c = nextCompiled(d)
+      assert.equal(validatePhrase(c.plan).ok, true)
+      for (const t of c.plan.tracks) {
+        used.add(t.patch)
+        assert.ok(BAND.has(t.patch), `${family}: ${t.patch} is not in a brass band`)
+        const [lo, hi] = RANGES[t.patch]
+        for (const n of t.notes) assert.ok(n[2] >= lo && n[2] <= hi, `${t.patch} ${n[2]}`)
+      }
+    }
+    assert.equal(d.diagnostics.length, 0)
+    for (const p of ['tuba', 'euphonium']) assert.ok(used.has(p), `${family} uses ${p}`)
+    assert.ok(used.has('cornet') || used.has('flugelhorn'))
+  }
+})
+
+test('the same score can be played by either ensemble', () => {
+  const notes = (ensemble) => {
+    const d = createDirector({ seed: 2, ensemble })
+    const c = nextCompiled(d)
+    return c.plan.tracks.filter((t) => t.role === 'lead').slice(0, 1).map((t) => t.notes.map((n) => [n[0], n[2]]))
+  }
+  assert.deepEqual(notes('brass'), notes('orchestra'), 'composition identical; only instrumentation differs')
+})

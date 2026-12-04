@@ -26,6 +26,9 @@ const PACK = [
     actions: [{ at: 25, intent: 'ornament' }, { at: 60, travel: 'river' }, { at: 110, intent: 'texture' }, { at: 150, intent: 'foundation' }, { at: 185, travel: 'vault' }, { at: 230, intent: 'texture' }],
     what: 'Five-minute slice (design doc §10): Genesis → Forest → Cathedral with six player choices; the Genesis motif can return in development',
   },
+  { name: '09-river-synthesized', family: 'river', seconds: 100, autoTravel: false, samples: 'off', what: 'A/B: exactly the score of 02, played by the synthesized orchestra instead of the recordings' },
+  { name: '10-vault-brass-band', family: 'vault', seconds: 100, autoTravel: false, ensemble: 'brass', what: 'The Cathedral theme played by a brass band: flugelhorn and cornets, tenor horns, euphoniums, trombones, tubas, timpani' },
+  { name: '11-journey-brass-band', family: 'lumen', seconds: 300, autoTravel: false, ensemble: 'brass', actions: [{ at: 25, intent: 'ornament' }, { at: 60, travel: 'river' }, { at: 110, intent: 'texture' }, { at: 150, intent: 'foundation' }, { at: 185, travel: 'vault' }, { at: 230, intent: 'texture' }], what: 'The five-minute journey of 07, same choices, played by the brass band' },
   { name: '08-baseline-random', family: 'river', seconds: 60, baseline: true, what: 'Scale-constrained random baseline through the same instruments, for comparison (rubric 5.1 item 7)' },
 ]
 
@@ -33,7 +36,7 @@ const dir = resolve(ROOT, 'out', 'listen')
 mkdirSync(dir, { recursive: true })
 const lines = ['# Milestone A listening pack', '', `Seed ${seed}. Rendered offline by the same engine the browser runs; 48 kHz, 16-bit stereo.`, 'Listen with the screen off, on phone speakers and on headphones, and score with WORKFLOW.md rubric 5.1.', '', 'Each .wav has a matching .mid with the identical score (General MIDI programs, dynamics on CC1 and CC11, tempo map with ritardandi). Load it into a DAW with an orchestral library to hear the same composition with sampled instruments.', '']
 for (const p of PACK) {
-  const r = runOffline({ seed, seconds: p.seconds, collect: true, family: p.family, baseline: !!p.baseline, autoTravel: p.autoTravel !== false, actions: (p.actions || []).slice().sort((a, b) => a.at - b.at) })
+  const r = runOffline({ seed, seconds: p.seconds, collect: true, family: p.family, baseline: !!p.baseline, autoTravel: p.autoTravel !== false, samples: p.samples || 'auto', ensemble: p.ensemble || 'orchestra', actions: (p.actions || []).slice().sort((a, b) => a.at - b.at) })
   writeFileSync(resolve(dir, `${p.name}.wav`), encodeWav(r.left, r.right, r.sampleRate))
   writeFileSync(resolve(dir, `${p.name}.mid`), exportSmf(r.phrases.map((c) => c.plan), { title: `QUALIA ${p.name}` }))
   writeFileSync(resolve(dir, `${p.name}.json`), JSON.stringify({ seed, ...p, phrases: r.phrases.map((c) => ({ info: c.info, plan: c.plan })) }, null, 1))
@@ -41,7 +44,7 @@ for (const p of PACK) {
   let sumSq = 0
   for (let i = 0; i < r.frames; i++) sumSq += (r.left[i] * r.left[i] + r.right[i] * r.right[i]) / 2
   const timeline = r.phrases.map((c) => `${c.info.family}:${c.info.slot}${c.info.intent ? '[' + c.info.intent + ']' : ''}`).join(' → ')
-  lines.push(`## ${p.name}.wav`, '', p.what, '', `- Peak ${toDbfs(r.samplePeak).toFixed(1)} dBFS, RMS ${toDbfs(Math.sqrt(sumSq / r.frames)).toFixed(1)} dBFS, voices max ${r.stats.maxActive}, late ${r.stats.late}`, `- Motif recurrence ${a.motifRecurrencePct}%, strong-beat consonance ${a.strongBeatConsonancePct}%, distinct phrases ${a.distinctPhrasePct}%`, `- Phrases: ${timeline}`, '')
+  lines.push(`## ${p.name}.wav`, '', p.what, '', `- Orchestra: ${r.sampled ? `recorded (VSCO 2 CE, ${r.sampled} instruments; choir, celesta and pads synthesized)` : 'synthesized'}`, `- Peak ${toDbfs(r.samplePeak).toFixed(1)} dBFS, RMS ${toDbfs(Math.sqrt(sumSq / r.frames)).toFixed(1)} dBFS, voices max ${r.stats.maxActive}, late ${r.stats.late}`, `- Motif recurrence ${a.motifRecurrencePct}%, strong-beat consonance ${a.strongBeatConsonancePct}%, distinct phrases ${a.distinctPhrasePct}%`, `- Phrases: ${timeline}`, '')
   console.log(`out/listen/${p.name}.wav  peak ${toDbfs(r.samplePeak).toFixed(1)} dBFS, motif ${a.motifRecurrencePct}%, consonance ${a.strongBeatConsonancePct}%, ${r.phrases.length} phrases`)
 }
 writeFileSync(resolve(dir, 'README.md'), lines.join('\n'))

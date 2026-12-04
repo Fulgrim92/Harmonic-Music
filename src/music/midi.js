@@ -14,11 +14,12 @@ export const GM_PROGRAM = {
   violins: 40, violas: 41, cellos: 42, contrabasses: 43, strings_pizz: 45,
   flute: 73, oboe: 68, clarinet: 71, horn: 60, trumpet: 56, trombone: 57,
   choir_aah: 52, choir_ooh: 53, timpani: 47, celesta: 8, glockenspiel: 9,
+  cornet: 56, flugelhorn: 56, euphonium: 58, tuba: 58,
 }
 export const DRUM_NOTE = { cymbal: 49, bass_drum: 35 }
 const DRUM_CHANNEL = 9
 // When more than 15 melodic instruments appear, fold rarer ones into a relative.
-const FOLD = { choir_ooh: 'choir_aah', glockenspiel: 'celesta', warm_pad: 'violas', felt_bass: 'contrabasses', strings_pizz: 'contrabasses', trumpet: 'horn', oboe: 'flute' }
+const FOLD = { flugelhorn: 'cornet', choir_ooh: 'choir_aah', glockenspiel: 'celesta', warm_pad: 'violas', felt_bass: 'contrabasses', strings_pizz: 'contrabasses', trumpet: 'horn', oboe: 'flute' }
 const ROLE_PRIORITY = ['lead', 'counter', 'bass', 'pad', 'arp', 'inner', 'accent', 'perc']
 
 function assignChannels(patches) {

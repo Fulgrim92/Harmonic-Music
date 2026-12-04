@@ -60,10 +60,11 @@ function clamp(x, lo, hi) {
 }
 
 // idioms: null = chosen by style; an array forces those idioms where applicable (showcase, tests).
-export function createDirector({ seed = 1, family = 'lumen', autoTravel = true, movementPhrases = 10, idioms = null } = {}) {
+// ensemble: 'orchestra' (default) or 'brass' (brass band).
+export function createDirector({ seed = 1, family = 'lumen', autoTravel = true, movementPhrases = 10, idioms = null, ensemble = 'orchestra' } = {}) {
   if (!FAMILIES[family]) throw new Error(`Unknown family ${family}`)
   return {
-    seed, autoTravel, movementPhrases, forcedIdioms: idioms, recentIdioms: [],
+    seed, autoTravel, movementPhrases, forcedIdioms: idioms, recentIdioms: [], ensemble,
     familyId: family, phrasesInFamily: 0, visits: { [family]: 1 }, visitedOrder: [family], revisit: false,
     queue: EXPOSITION.slice(), lastSlot: null,
     phraseIndex: 0, startBar: 0, revision: 0,
@@ -274,7 +275,7 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
   const ictx = { spans: chordSpans(sk), tonicMidi: sk.tonicMidi, mode: sk.mode, end: sk.bars * TICKS_PER_BAR }
   for (const name of idioms) if (!SKELETON_IDIOMS.includes(name) && applyPlanIdiom(functional, name, ictx)) applied.push(name)
   if (applied.length) functional.meta.transforms = sk.transforms.filter((t) => !applied.includes(t)).concat(applied).slice(-8)
-  const plan = orchestrate(functional, { familyId: fam.id, slotBase, arr })
+  const plan = orchestrate(functional, { familyId: fam.id, slotBase, arr, ensemble: d.ensemble })
   return { slot, slotBase, fam, sk, plan, prev, arr, idioms: applied }
 }
 
@@ -359,8 +360,8 @@ export function describeNext(d) {
 }
 
 // Scale-constrained random baseline for listening comparisons (design doc §14 rubric).
-export function createBaselineDirector({ seed = 1, family = 'lumen' } = {}) {
-  return { baseline: true, seed, familyId: family, phraseIndex: 0, startBar: 0, revision: 0, prev: { voicing: null, bassPitch: null, counterPitch: null, lastLeadPitch: null }, log: [], diagnostics: [] }
+export function createBaselineDirector({ seed = 1, family = 'lumen', ensemble = 'orchestra' } = {}) {
+  return { baseline: true, seed, ensemble, familyId: family, phraseIndex: 0, startBar: 0, revision: 0, prev: { voicing: null, bassPitch: null, counterPitch: null, lastLeadPitch: null }, log: [], diagnostics: [] }
 }
 
 export function nextBaselineCompiled(d) {
@@ -382,7 +383,7 @@ export function nextBaselineCompiled(d) {
     rng, prev: d.prev, startBar: d.startBar, revision: d.revision, formRole: 'variation', motifId: 'baseline',
     tension: [0.3, 0.3, 0.3, 0.3], quote: null, transition: null, meta: { family: fam.id, slot: 'baseline', transforms: [], intent: 'none', key: 'baseline' },
   })
-  const compiled = compilePhrase(orchestrate(plan, { familyId: fam.id, slotBase: 'baseline', arr: { bass: 1 } }))
+  const compiled = compilePhrase(orchestrate(plan, { familyId: fam.id, slotBase: 'baseline', arr: { bass: 1 }, ensemble: d.ensemble }))
   compiled.info = { index: d.phraseIndex, family: fam.id, realm: fam.realm, slot: 'baseline', intent: null, transforms: [], arrangement: null, chords: plan.chords.map((c) => c.symbol), warnings: [], repairs: [] }
   d.startBar += 4
   d.revision++

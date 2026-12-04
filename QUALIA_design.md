@@ -1,7 +1,7 @@
 # QUALIA — The Living Composition
 
 **Master design and implementation prompt for an autonomous coding LLM**  
-Version 1.3 · Working title · Mobile-first procedural musical exploration game
+Version 1.4 · Working title · Mobile-first procedural musical exploration game
 
 Companion files: [WORKFLOW.md](WORKFLOW.md) (how work moves through design, build and sign-off), [DECISIONS.md](DECISIONS.md) (decision and progress log, including what changed in each version), [CLAUDE.md](CLAUDE.md) (standing agent rules).
 
@@ -30,6 +30,7 @@ Musical quality, musical continuity, player agency and responsive interaction ar
 - Native WebGPU rendering, WGSL shaders, portrait-first full-screen phone layout. Desktop should remain usable for development.
 - No Three.js, Babylon.js, Unity, Unreal, or other game engines. No external runtime libraries in the core build. Development-only tooling is allowed.
 - All rendered assets and instrument sounds must be generated procedurally. No downloaded textures, meshes, soundfonts, samples, prerecorded loops, or soundtrack files. Compact symbolic scores, algorithm parameters and original LLM-authored note data are allowed; they are instructions, not audio assets. Generate internal wavetables, meshes and lookup tables in code.
+- **Amended in 1.4 (director decision, 2026-12-05):** recorded instrument samples are allowed for the orchestra, from **VSCO 2 Community Edition** (Versilian Studios, CC0 public domain) only, unless the director approves another library. They ship as a separate, compressed sample pack next to `index.html`, never inside it. The procedural synthesizer stays as the instant-start fallback, so the game plays at once and offline before or without the pack, and it remains the voice of anything the library lacks (for example the choir). Visual assets remain procedural.
 - Deliver a self-contained `index.html` with embedded JS, WGSL, CSS, music data and worklet source. A multi-file development source tree is encouraged; bundle it into a single artifact. Serve via HTTPS or localhost; a standalone file opened via `file://` is not guaranteed to have the required capabilities.
 - The complete core game must work offline after the HTML is available through a compatible runtime. No mandatory external API, network request, model download, or account.
 - Optional live LLM composition may use a separate authenticated server, but the HTML must remain usable without it. Never place a provider API key in HTML, local storage or an APK. Do not imply that a coding agent remains connected to the released game.
@@ -325,7 +326,7 @@ The same accepted score can leave the game as MIDI:
 - **Standard MIDI File export:** General MIDI programs, dynamics on CC1 and CC11, and a tempo map including ritardandi.
 - **Live Web MIDI output:** in browsers that support it.
 
-MIDI is the route to sampled-orchestra fidelity: an external library plays the identical composition. It is optional and never required for play. Bundling samples in the game remains excluded by §1 unless the director changes that constraint.
+MIDI is the route to sampled-orchestra fidelity: an external library plays the identical composition. It is optional and never required for play. Since 1.4 the game also plays sampled instruments from a VSCO 2 CE pack (§1 amendment); MIDI remains the route to commercial libraries, whose licences forbid embedding them.
 
 ### Audio implementation
 

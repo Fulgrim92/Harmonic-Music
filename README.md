@@ -28,6 +28,21 @@ Node.js 22 or later. No `npm install`: there are no dependencies.
 
 `dist/` and `out/` are generated and not committed.
 
+## Recorded orchestra (VSCO 2 CE)
+
+The game plays real instrument recordings from [VSCO 2 Community Edition](https://versilian-studios.com/vsco-community/) by Versilian Studios (CC0, public domain). They cover strings, woodwinds, brass, harp, timpani, glockenspiel, piano and percussion. The choir, celesta and pads stay synthesized.
+
+Two ensembles play the same compositions:
+- **Orchestra** (the default).
+- **Brass band:** cornets, flugelhorns, tenor horns, euphoniums, trombones, tubas and percussion. Select it with `?ensemble=brass`, the Audition panel, or `npm run render -- --ensemble brass`.
+
+The recordings are not in git. Build the pack once:
+
+1. `git clone --depth 1 https://github.com/sgossner/VSCO-2-CE.git .samples/VSCO-2-CE` (about 2.3 GB; git-ignored)
+2. `npm run samples` (needs ffmpeg) writes `dist/samples/`: one Opus file per instrument plus `manifest.json` and `ATTRIBUTION.txt`.
+
+`npm run serve` serves the pack next to the page. The game starts instantly with the synthesized orchestra and switches each instrument to its recordings as soon as it arrives. Use the **Recorded instruments** switch in the Audition panel, `?samples=0` in the URL, or `--synth` on `npm run render` to compare the two.
+
 ## Hearing it with a sampled orchestra (MIDI)
 
 Every render writes a `.mid` file next to its `.wav`: the identical score, with a General MIDI program per instrument, dynamics on CC1 and CC11, and a tempo map with ritardandi. Drag it into a DAW with any orchestral library.

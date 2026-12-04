@@ -1,5 +1,5 @@
 import { PATCH_PARAMS } from './patches.js'
-import { EVENT_STRIDE, ROLES, ARTICULATIONS, CONTROL_EXPRESSION, CONTROL_SPACE } from '../shared/ids.js'
+import { EVENT_STRIDE, ROLES, ARTICULATIONS, CONTROL_EXPRESSION, CONTROL_SPACE, CONTROL_PLAYER, ZONE_STRIDE } from '../shared/ids.js'
 
 // Pure DSP core, shared by the AudioWorklet and Node offline rendering.
 // Everything is allocated in createEngine; render paths only index typed arrays.
@@ -36,6 +36,15 @@ const K_PAD = 2
 const K_BASS = 3
 const K_ADD = 4
 const K_NOISE = 5
+const K_SAMPLE = 6
+const ART_SUSTAIN = 0
+// Recorded instruments sit about 6 dB above the synthesized ones at equal
+// score velocities (measured on the listening pack); this aligns the two.
+const SAMPLE_LEVEL = 0.45
+// Role balance for recorded voices only (measured per role on the listening
+// scenarios): the orchestrator's velocities were tuned for the synthesizer, whose
+// pads are lighter and leads brighter than real sections.
+const SAMPLE_ROLE_GAIN = ROLES.map((r) => ({ lead: 2.0, counter: 1.6, pad: 0.7, inner: 0.7 })[r] ?? 1)
 const KIND_IDS = { modal: K_MODAL, ks: K_KS, pad: K_PAD, bass: K_BASS, additive: K_ADD, noise: K_NOISE }
 const KIND = PATCH_PARAMS.map((p) => KIND_IDS[p.kind])
 const ART_LEGATO = ARTICULATIONS.indexOf('legato')
@@ -86,7 +95,12 @@ export function createEngine(sampleRate) {
     preBuf: new Float32Array(PRE_MAX), prePos: 0,
     fdnBuf: new Float32Array(FDN_N * FDN_MAX), fdnLen, fdnPos: new Int32Array(FDN_N), fdnG: new Float64Array(FDN_N), fdnLp: new Float64Array(FDN_N), fdnTmp: new Float64Array(FDN_N),
     space: 0.4, spaceTarget: 0.4, rt60: 0, wet: 0, preFrames: 0,
+    player: 0.5, playerTarget: 0.5,
     dcX: new Float64Array(2), dcY: new Float64Array(2),
+    // Sampled instruments, installed by setSamples (outside process()).
+    smp: new Array(PATCH_PARAMS.length).fill(null), samplesOn: true,
+    sPos: new Float64Array(V), sRate: new Float64Array(V), sEnd: new Float64Array(V), sLoopS: new Float64Array(V), sLoopE: new Float64Array(V),
+    sGain: new Float64Array(V), sGainNow: new Float64Array(V), sLp: new Float64Array(V),
     stats: { dropped: 0, late: 0, stolen: 0, maxActive: 0, maxPending: 0, peakPreLimiter: 0, nonFinite: 0 },
   }
   updateSpace(eng, true)
@@ -154,6 +168,7 @@ export function resetEngine(e) {
   e.exprT0.fill(0)
   e.exprT1.fill(0)
   e.space = e.spaceTarget = 0.4
+  e.player = e.playerTarget = 0.5
   updateSpace(e, true)
   const s = e.stats
   s.dropped = s.late = s.stolen = s.maxActive = s.maxPending = s.peakPreLimiter = s.nonFinite = 0
@@ -164,6 +179,75 @@ export function setRoleMute(eng, role, muted) {
 }
 
 // 1 = full partial counts, 0 = economy (at most 8 partials per voice).
+// Installs (or with data === null removes) recorded zones for one patch. Data is
+// mono Int16 (scaled by 1/32768) or Float32 at dataRate; zone positions are in
+// frames of that data, laid out per ZONE_STRIDE. Call from the message handler,
+// never from process().
+export function setSamples(eng, patch, data, zones, dataRate = eng.sampleRate) {
+  if (patch < 0 || patch >= PATCH_PARAMS.length) return
+  if (data === null) {
+    for (let v = 0; v < MAX_VOICES; v++) if (eng.vKind[v] === K_SAMPLE && eng.vPatch[v] === patch) eng.vState[v] = 0
+    eng.smp[patch] = null
+    return
+  }
+  eng.smp[patch] = { data, zones, count: Math.floor(zones.length / ZONE_STRIDE), scale: data instanceof Int16Array ? 1 / 32768 : 1, ratio: dataRate / eng.sampleRate }
+}
+
+// Picks the zone for a note: matching articulation (falling back to sustain),
+// key range containing the pitch (else nearest root), velocity layer.
+function pickZone(set, pitch, vel127, art) {
+  const z = set.zones
+  const want = art <= ART_MARCATO ? ART_SUSTAIN : art
+  let best = -1
+  let bestScore = Infinity
+  for (let pass = 0; pass < 2 && best < 0; pass++) {
+    const a = pass === 0 ? want : ART_SUSTAIN
+    for (let k = 0; k < set.count; k++) {
+      const o = k * ZONE_STRIDE
+      if (z[o + 10] !== a) continue
+      const inKey = pitch >= z[o + 1] && pitch <= z[o + 2]
+      const inVel = vel127 >= z[o + 3] && vel127 <= z[o + 4]
+      const score = (inKey ? 0 : 100) + (inVel ? 0 : 10) + Math.abs(pitch - z[o])
+      if (score < bestScore) { bestScore = score; best = k }
+    }
+  }
+  return best
+}
+
+function startSampled(eng, v, slot, pitch, vel, art) {
+  const set = eng.smp[eng.vPatch[v]]
+  const k = pickZone(set, pitch, eng.evVel[slot], art)
+  if (k < 0) return false
+  const z = set.zones
+  const o = k * ZONE_STRIDE
+  eng.vKind[v] = K_SAMPLE
+  eng.vBus[v] = 0 // recordings already sound like sections: no ensemble chorus
+  eng.sPos[v] = z[o + 5]
+  eng.sRate[v] = set.ratio * (z[o] < 0 ? 1 : Math.pow(2, (pitch - z[o]) / 12)) // root -1: unpitched, never transposed
+  eng.sEnd[v] = z[o + 5] + z[o + 6] - 3
+  eng.sLoopS[v] = z[o + 7] < 0 ? -1 : z[o + 5] + z[o + 7]
+  eng.sLoopE[v] = z[o + 7] < 0 ? -1 : z[o + 5] + z[o + 8]
+  // The recordings carry their own soft and loud layers; velocity only trims within a layer.
+  eng.sGain[v] = z[o + 9] * (0.6 + 0.4 * vel)
+  eng.sGainNow[v] = 0
+  eng.sLp[v] = 0
+  // Recordings carry their own attack; a 3 ms ramp only guards against a hard first sample.
+  eng.vAttackInc[v] = 1 / (0.003 * eng.sampleRate)
+  eng.vMaxAge[v] = Infinity
+  return true
+}
+
+// Lets `patch` play the recordings installed for `from` (no extra memory).
+export function aliasSamples(eng, patch, from) {
+  if (patch < 0 || patch >= PATCH_PARAMS.length || from < 0 || from >= PATCH_PARAMS.length) return
+  eng.smp[patch] = eng.smp[from]
+}
+
+// A/B switch: recorded instruments on, or the synthesized orchestra only.
+export function setSamplesEnabled(eng, on) {
+  eng.samplesOn = !!on
+}
+
 export function setQuality(eng, q) {
   eng.quality = q ? 1 : 0
 }
@@ -254,6 +338,8 @@ function applyControl(eng, slot) {
     eng.exprT1[r] = t0 + Math.max(1, eng.evDur[slot])
   } else if (kind === CONTROL_SPACE) {
     eng.spaceTarget = Math.max(0, Math.min(1, eng.evPitch[slot]))
+  } else if (kind === CONTROL_PLAYER) {
+    eng.playerTarget = Math.max(0, Math.min(1, eng.evPitch[slot]))
   }
 }
 
@@ -325,6 +411,13 @@ function startVoice(eng, v, slot) {
   eng.vGainL[v] = gain * Math.cos((pan + 1) * Math.PI * 0.25)
   eng.vGainR[v] = gain * Math.sin((pan + 1) * Math.PI * 0.25)
   eng.vSend[v] = P.reverb
+  if (eng.samplesOn && eng.smp[patch] !== null && startSampled(eng, v, slot, pitch, vel, art)) {
+    eng.vSend[v] = P.reverb * 0.7 // the recordings already contain some room
+    const sg = SAMPLE_LEVEL * SAMPLE_ROLE_GAIN[eng.vRole[v]] * (P.sampleGain === undefined ? 1 : P.sampleGain)
+    eng.vGainL[v] = sg * Math.cos((pan + 1) * Math.PI * 0.25)
+    eng.vGainR[v] = sg * Math.sin((pan + 1) * Math.PI * 0.25)
+    return
+  }
 
   if (kind === K_MODAL) {
     let count
@@ -518,6 +611,10 @@ function renderChunk(eng, blockFrame, outL, outR, off, n) {
     eng.exprNow[r] = exprAt(eng, r, mid)
   }
   eng.space += (eng.spaceTarget - eng.space) * Math.min(1, n / (1.5 * sr))
+  // Live player dynamics: fast enough to feel immediate, smooth enough not to zipper.
+  eng.player += (eng.playerTarget - eng.player) * Math.min(1, n / (0.06 * sr))
+  const playerGain = 0.8 + 0.4 * eng.player
+  const playerDyn = 0.75 + 0.5 * eng.player
   updateSpace(eng, false)
 
   const blockEnd = blockFrame + n
@@ -547,8 +644,8 @@ function renderChunk(eng, blockFrame, outL, outR, off, n) {
     const kind = eng.vKind[v]
     const role = eng.vRole[v]
     const rg = eng.roleGain[role]
-    const gl = eng.vGainL[v] * rg
-    const gr = eng.vGainR[v] * rg
+    const gl = eng.vGainL[v] * rg * playerGain
+    const gr = eng.vGainR[v] * rg * playerGain
     const sendAmt = eng.vSend[v]
     const toSection = eng.vBus[v] === 1
     const dL = toSection ? secL : mixL
@@ -567,7 +664,59 @@ function renderChunk(eng, blockFrame, outL, outR, off, n) {
     if (i >= n) continue
     const span = n - i
 
-    if (kind === K_KS) {
+    if (kind === K_SAMPLE) {
+      const set = eng.smp[eng.vPatch[v]]
+      if (set === null) { eng.vState[v] = 0; continue }
+      const data = set.data
+      let pos = eng.sPos[v]
+      const rate = eng.sRate[v]
+      const end = eng.sEnd[v]
+      const ls = eng.sLoopS[v]
+      const le = eng.sLoopE[v]
+      // Dynamics: level follows expression and velocity; softer is also darker.
+      const expr = eng.exprNow[role]
+      const dyn = Math.max(0.05, Math.min(1, eng.vVel[v] * (0.45 + 0.75 * expr) * playerDyn))
+      const target = eng.sGain[v] * (0.6 + 0.4 * dyn) * set.scale
+      let g = eng.sGainNow[v]
+      const gInc = (target - g) / span
+      const fc = (900 + 14000 * dyn * dyn) * PATCH_PARAMS[eng.vPatch[v]].sampleBright
+      const a = 1 - Math.exp((-TWO_PI * Math.min(fc, 0.45 * sr)) / sr)
+      let lp = eng.sLp[v]
+      for (; i < n; i++) {
+        if (state !== 3 && blockFrame + i >= offFrame) state = 3
+        if (state === 1) {
+          env += attackInc
+          if (env >= 1) { env = 1; state = 2 }
+        } else if (state === 3) {
+          env *= relCoef
+          if (env < 1e-3) { state = 0; break }
+        }
+        const ip = pos | 0
+        const f = pos - ip
+        // 4-point cubic Hermite interpolation.
+        const xm = data[ip - 1]
+        const x0 = data[ip]
+        const x1 = data[ip + 1]
+        const x2 = data[ip + 2]
+        const c1 = 0.5 * (x1 - xm)
+        const c2 = xm - 2.5 * x0 + 2 * x1 - 0.5 * x2
+        const c3 = 0.5 * (x2 - xm) + 1.5 * (x0 - x1)
+        const x = ((c3 * f + c2) * f + c1) * f + x0
+        lp += a * (x - lp)
+        g += gInc
+        const s = lp * g * env
+        dL[i] += s * gl
+        dR[i] += s * gr
+        send[i] += s * (gl + gr) * 0.5 * sendAmt
+        pos += rate
+        if (ls >= 0) {
+          if (pos >= le) pos -= le - ls
+        } else if (pos >= end) { state = 0; break }
+      }
+      eng.sPos[v] = pos
+      eng.sGainNow[v] = g
+      eng.sLp[v] = lp
+    } else if (kind === K_KS) {
       const kb = v * KS_LEN
       const D = eng.ksLen[v]
       let pos = eng.ksPos[v]
@@ -656,7 +805,7 @@ function renderChunk(eng, blockFrame, outL, outR, off, n) {
         const c1r = Math.cos(w0)
         const c1i = Math.sin(w0)
         const expr = eng.exprNow[role]
-        const dyn = Math.max(0, Math.min(1, eng.vVel[v] * (0.45 + 0.75 * expr)))
+        const dyn = Math.max(0, Math.min(1, eng.vVel[v] * (0.45 + 0.75 * expr) * playerDyn))
         const loud = 0.1 + 0.9 * Math.pow(dyn, 1.5)
         let trem = 1
         if (eng.vArt[v] === ART_TREMOLO) {

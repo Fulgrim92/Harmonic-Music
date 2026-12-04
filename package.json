@@ -16,6 +16,7 @@
     "check": "node --test && node scripts/build.mjs && node scripts/causality.mjs && node scripts/soak.mjs --minutes 5",
     "causality": "node scripts/causality.mjs",
     "listen": "node scripts/listen-pack.mjs",
-    "showcase": "node scripts/idiom-showcase.mjs"
+    "showcase": "node scripts/idiom-showcase.mjs",
+    "samples": "node scripts/build-samples.mjs"
   }
 }

@@ -4,6 +4,7 @@ import { FAMILIES, FAMILY_ORDER } from './music/families.js'
 import { nearestPcPitch } from './music/theory.js'
 import { EVENT_STRIDE, ROLES, PATCHES, ARTICULATIONS } from './shared/ids.js'
 import { exportSmf, createLiveMidi, liveMidiEvent } from './music/midi.js'
+import { loadSamplePack } from './audio/sample-loader.js'
 
 // Milestone A browser shell: the local director plays continuously; three
 // intents commit at the next phrase boundary with an immediate audible
@@ -14,6 +15,7 @@ const PARAMS = new URLSearchParams(location.search)
 const SEED = Number(PARAMS.get('seed')) || 1
 const START_FAMILY = FAMILIES[PARAMS.get('family')] ? PARAMS.get('family') : 'lumen'
 const BASELINE = PARAMS.get('baseline') === '1'
+const ENSEMBLE = PARAMS.get('ensemble') === 'brass' ? 'brass' : 'orchestra'
 const LOOKAHEAD_SECONDS = 0.2
 const TOPUP_MS = 25
 const START_DELAY_SECONDS = 0.15
@@ -39,7 +41,7 @@ const ui = {
   pause: $('pause'), auditionToggle: $('audition-toggle'), diagToggle: $('diag-toggle'),
   conductor: $('conductor'), travel: $('travel'), now: $('now'),
   audition: $('audition'), auditionInfo: $('audition-info'), mutes: $('mutes'), families: $('families'),
-  midiDownload: $('midi-download'), midiLive: $('midi-live'), midiPort: $('midi-port'), synthOn: $('synth-on'), economy: $('economy'),
+  midiDownload: $('midi-download'), midiLive: $('midi-live'), midiPort: $('midi-port'), synthOn: $('synth-on'), economy: $('economy'), recorded: $('recorded'), ensemble: $('ensemble'),
   seed: $('seed'), restart: $('restart'), baseline: $('baseline'), hideScene: $('hide-scene'),
   panel: $('diag-panel'), diag: $('diag'), copy: $('copy'),
 }
@@ -70,6 +72,7 @@ let gpu = null
 let audioStats = null
 let sceneHidden = PARAMS.get('audition') === '1'
 let shownPhrase = -1
+const sampleStatus = { state: 'idle', loaded: 0, total: 0 }
 const accentBatch = new Float64Array(EVENT_STRIDE)
 
 // ---------- WebGPU ----------
@@ -165,7 +168,7 @@ async function startAudio() {
   }
   await ctx.resume()
   const sr = ctx.sampleRate
-  const director = BASELINE ? createBaselineDirector({ seed: SEED, family: START_FAMILY }) : createDirector({ seed: SEED, family: START_FAMILY })
+  const director = BASELINE ? createBaselineDirector({ seed: SEED, family: START_FAMILY, ensemble: ENSEMBLE }) : createDirector({ seed: SEED, family: START_FAMILY, ensemble: ENSEMBLE })
   const plans = []
   const source = () => {
     const c = nextFrom(director)
@@ -176,6 +179,16 @@ async function startAudio() {
   const sched = createScheduler(source, sr, Math.round((ctx.currentTime + START_DELAY_SECONDS) * sr))
   audio = { ctx, node, sched, director, sr, plans, batch: new Float64Array(BATCH_CAP * EVENT_STRIDE), paused: false, muted: new Uint8Array(ROLES.length), midiOut: null, live: null }
   if (PARAMS.get('quality') === '0') setEconomy(true)
+  // Recorded orchestra (VSCO 2 CE pack): plays synthesized until each instrument arrives.
+  if (PARAMS.get('samples') === '0') setRecorded(false)
+  sampleStatus.state = 'loading'
+  loadSamplePack(ctx, node.port, 'samples/', (p) => {
+    sampleStatus.loaded = p.loaded
+    sampleStatus.total = p.total
+  }).then((n) => {
+    sampleStatus.state = n > 0 ? 'ready' : 'none'
+    sampleStatus.loaded = n
+  })
   topUp()
   setInterval(topUp, TOPUP_MS)
   setInterval(() => node.port.postMessage({ type: 'stats' }), 1000)
@@ -330,6 +343,12 @@ function setEconomy(on) {
   ui.economy.checked = on
 }
 
+function setRecorded(on) {
+  if (audio === null) return
+  audio.node.port.postMessage({ type: 'samples-enabled', on })
+  ui.recorded.checked = on
+}
+
 function setBuiltInSynth(on) {
   if (audio === null) return
   for (let r = 0; r < ROLES.length; r++) audio.node.port.postMessage({ type: 'mute', role: r, muted: !on || !!audio.muted[r] })
@@ -388,7 +407,7 @@ function renderAudition(snd) {
     lines.push(`pending ${d.pending || '-'}  travel ${d.travelTarget || '-'}  levels F${d.levels.foundation} T${d.levels.texture} O${d.levels.ornament}`)
     lines.push(`validation fallbacks ${d.diagnostics.length}`)
   } else lines.push('BASELINE: scale-constrained random notes and chords, same instruments')
-  lines.push(`seed ${SEED}`)
+  lines.push(`seed ${SEED}  ensemble ${ENSEMBLE === 'brass' ? 'brass band' : 'orchestra'}`)
   ui.auditionInfo.textContent = lines.join('\n')
 }
 
@@ -418,14 +437,17 @@ function buildAuditionControls() {
   ui.midiLive.addEventListener('click', enableLiveMidi)
   ui.synthOn.addEventListener('change', () => setBuiltInSynth(ui.synthOn.checked))
   ui.economy.addEventListener('change', () => setEconomy(ui.economy.checked))
+  ui.recorded.addEventListener('change', () => setRecorded(ui.recorded.checked))
   ui.seed.value = String(SEED)
   ui.baseline.checked = BASELINE
+  ui.ensemble.value = ENSEMBLE
   ui.hideScene.checked = sceneHidden
   ui.restart.addEventListener('click', () => {
     const q = new URLSearchParams()
     q.set('seed', String(Number(ui.seed.value) || 1))
     q.set('family', START_FAMILY)
     if (ui.baseline.checked) q.set('baseline', '1')
+    if (ui.ensemble.value === 'brass') q.set('ensemble', 'brass')
     q.set('audition', '1')
     location.search = q.toString()
   })
@@ -487,6 +509,7 @@ function renderDiag() {
     lines.push(`  maxTexture2D  ${caps.maxTex}`)
   }
   lines.push(`AudioWorklet    ${caps.worklet ? 'yes' : 'no'}${caps.audioError ? ' — ' + caps.audioError : ''}`)
+  lines.push(`orchestra       ${sampleStatus.state === 'ready' ? `recorded (VSCO 2 CE, ${sampleStatus.loaded} instruments)` : sampleStatus.state === 'loading' ? `loading recordings ${sampleStatus.loaded}/${sampleStatus.total || '?'}` : sampleStatus.state === 'none' ? 'synthesized (no sample pack found)' : 'synthesized'}`)
   if (audio !== null) {
     const c = audio.ctx
     lines.push(`  state ${c.state}, ${c.sampleRate} Hz, base ${(1000 * (c.baseLatency || 0)).toFixed(1)} ms, output ${c.outputLatency === undefined ? 'n/a' : (1000 * c.outputLatency).toFixed(1) + ' ms'}`)

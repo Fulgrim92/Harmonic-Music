@@ -4,15 +4,16 @@ import { createDirector, createBaselineDirector, nextFrom, setIntent, requestTra
 import { createScheduler, scheduleUntil } from '../../src/music/scheduler.js'
 import { createEngine, enqueueEvents, renderBlock, setRoleMute } from '../../src/audio/engine.js'
 import { EVENT_STRIDE, ROLES } from '../../src/shared/ids.js'
+import { installPack, packAvailable } from './samples-node.mjs'
 
 export const BLOCK = 128
 
 // actions: [{ at: seconds, intent } | { at: seconds, travel: true | familyId }], sorted by time.
 export function runOffline({
   seed = 1, seconds, sampleRate = 48000, collect = false, family = 'lumen', baseline = false,
-  autoTravel = true, actions = [], solo = null, render = true, onEvents = null, onPhrase = null, idioms = null,
+  autoTravel = true, actions = [], solo = null, render = true, onEvents = null, onPhrase = null, idioms = null, samples = 'auto', ensemble = 'orchestra',
 }) {
-  const director = baseline ? createBaselineDirector({ seed, family }) : createDirector({ seed, family, autoTravel, idioms })
+  const director = baseline ? createBaselineDirector({ seed, family, ensemble }) : createDirector({ seed, family, autoTravel, idioms, ensemble })
   const phrases = []
   let planMs = 0
   let planMaxMs = 0
@@ -28,6 +29,8 @@ export function runOffline({
   }
   const sched = createScheduler(source, sampleRate, 0)
   const eng = createEngine(sampleRate)
+  // samples: 'auto' uses the recorded pack when it has been built, 'off' forces the synthesizer.
+  const sampled = samples !== 'off' && packAvailable() ? installPack(eng) : 0
   if (solo) for (let r = 0; r < ROLES.length; r++) setRoleMute(eng, r, ROLES[r] !== solo)
   const total = Math.ceil((seconds * sampleRate) / BLOCK) * BLOCK
   const left = collect ? new Float32Array(total) : null
@@ -78,7 +81,7 @@ export function runOffline({
     }
   }
   return {
-    left, right, sampleRate, frames: total, samplePeak, stats: eng.stats, phrases, director, applied,
+    left, right, sampleRate, frames: total, samplePeak, stats: eng.stats, phrases, director, applied, sampled,
     planMsAvg: phrases.length ? planMs / phrases.length : 0, planMaxMs,
     blockBudgetMs: (BLOCK / sampleRate) * 1000, blockMaxMs: blockMax,
     blockP99Ms: Array.from(blockMs.subarray(0, Math.min(blockCount, blockMs.length))).sort((a, b) => a - b)[Math.floor(0.99 * Math.min(blockCount, blockMs.length))] || 0,

@@ -16,6 +16,7 @@ export const RANGES = {
   horn: [41, 77], trumpet: [54, 84], trombone: [40, 72],
   choir_aah: [48, 79], choir_ooh: [48, 77],
   timpani: [40, 55], celesta: [60, 108], glockenspiel: [79, 108], cymbal: [0, 127], bass_drum: [0, 127],
+  cornet: [55, 86], flugelhorn: [53, 80], euphonium: [40, 72], tuba: [28, 58], // cornet includes the soprano cornet's top
 }
 
 // Per realm: hall size and, per tier (0 quiet, 1 middle, 2 full), the
@@ -49,7 +50,43 @@ const PALETTES = {
     pizzBass: false,
   },
 }
+// Brass band (cornets, flugelhorns, tenor horns, euphoniums, trombones, tubas,
+// percussion). 'band' pads split by register: flugelhorn high, tenor horn
+// (horn) middle, euphonium low, tuba lowest; arpeggios become short brass
+// figures and glockenspiel sparkle, since a brass band has no harp.
+const BRASS_PALETTES = {
+  lumen: {
+    space: 0.45,
+    lead: [[['flugelhorn', 0]], [['flugelhorn', 0], ['cornet', 0]], [['cornet', 0], ['flugelhorn', -12]]],
+    counter: [['euphonium'], ['euphonium'], ['horn']],
+    pad: [['band'], ['band'], ['band', 'trombones']],
+    arp: [['glockenspiel'], ['flugelhorn'], ['cornet', 'glockenspiel']],
+    bass: [['tuba'], ['tuba'], ['tuba', 'euphonium']],
+    pizzBass: false,
+  },
+  river: {
+    space: 0.32,
+    lead: [[['cornet', 0]], [['cornet', 0]], [['cornet', 0], ['flugelhorn', 0]]],
+    counter: [['euphonium'], ['horn'], ['euphonium']],
+    pad: [['band'], ['band'], ['band']],
+    arp: [['flugelhorn'], ['cornet'], ['cornet', 'glockenspiel']],
+    bass: [['tuba'], ['tuba'], ['tuba', 'euphonium']],
+    pizzBass: false,
+  },
+  vault: {
+    space: 0.92,
+    lead: [[['flugelhorn', 0]], [['cornet', 0]], [['cornet', 0], ['trombone', -12]]],
+    counter: [['euphonium'], ['horn'], ['horn']],
+    pad: [['band'], ['band', 'trombones'], ['band', 'trombones']],
+    arp: [['glockenspiel'], ['glockenspiel'], ['cornet', 'glockenspiel']],
+    bass: [['tuba'], ['tuba', 'euphonium'], ['tuba', 'trombone']],
+    pizzBass: false,
+  },
+}
+export const ENSEMBLES = ['orchestra', 'brass']
 const LEAD_FALLBACK = ['violins', 'clarinet', 'flute', 'glass_piano']
+const BRASS_LEAD_FALLBACK = ['cornet', 'flugelhorn', 'euphonium', 'horn']
+const BRASS_SHORT = ['cornet', 'flugelhorn']
 const RITARDANDO = { R: 0.12, C: 0.08, T: 0.06, Aa: 0.04 }
 
 function inRange(patch, p) {
@@ -103,7 +140,10 @@ function dynamicsFor(tension, slotBase, tier, role, bars) {
 
 // plan: realized plan with functional tracks. ctx: { familyId, slotBase, arr }.
 export function orchestrate(plan, ctx) {
-  const pal = PALETTES[ctx.familyId] || PALETTES.lumen
+  const brass = ctx.ensemble === 'brass'
+  const palettes = brass ? BRASS_PALETTES : PALETTES
+  const pal = palettes[ctx.familyId] || palettes.lumen
+  const leadFallback = brass ? BRASS_LEAD_FALLBACK : LEAD_FALLBACK
   const tier = tierFor(plan.tension, ctx.slotBase)
   const bars = plan.bars
   const end = bars * TICKS_PER_BAR
@@ -115,8 +155,13 @@ export function orchestrate(plan, ctx) {
   if (src.lead) {
     const notes = src.lead.notes
     let primary = pal.lead[tier][0][0]
-    if (!notes.every((n) => inRange(primary, n[2]))) primary = LEAD_FALLBACK.find((p) => notes.every((n) => inRange(p, n[2]))) || 'glass_piano'
-    tracks.push({ role: 'lead', patch: primary, articulation: 'legato', dynamics: dyn('lead'), notes: notes.map((n) => n.slice()) })
+    let leadShift = 0
+    if (!notes.every((n) => inRange(primary, n[2]))) {
+      const fits = leadFallback.find((p) => notes.every((n) => inRange(p, n[2])))
+      if (fits) primary = fits
+      else leadShift = bestShift(primary, notes) // move the whole line by octaves; never split the melody
+    }
+    tracks.push({ role: 'lead', patch: primary, articulation: 'legato', dynamics: dyn('lead'), notes: notes.map((n) => [n[0], n[1], fit(primary, n[2] + leadShift), n[3]]) })
     for (const [patch, shift] of pal.lead[tier].slice(1)) {
       const doubled = notes.filter((n) => inRange(patch, n[2] + shift)).map((n) => [n[0], n[1], n[2] + shift, velClamp(n[3] - 10)])
       if (doubled.length >= notes.length * 0.6) tracks.push({ role: 'lead', patch, articulation: 'legato', notes: doubled })
@@ -142,6 +187,8 @@ export function orchestrate(plan, ctx) {
       const velDelta = li === 0 ? -6 : -14
       for (const n of src.pad.notes) {
         if (layer === 'strings') add(n[2] < 55 ? 'cellos' : n[2] < 64 ? 'violas' : 'violins', n, velDelta)
+        else if (layer === 'band') add(n[2] >= 66 ? 'flugelhorn' : n[2] >= 57 ? 'horn' : n[2] >= 46 ? 'euphonium' : 'tuba', n, velDelta - 4)
+        else if (layer === 'trombones') add('trombone', n, velDelta - 10)
         else if (layer === 'brass') add(n[2] >= 57 ? 'horn' : 'trombone', n, velDelta - 6)
         else if (layer === 'horns') add('horn', n, velDelta - 8)
         else add(layer, n, velDelta)
@@ -168,7 +215,11 @@ export function orchestrate(plan, ctx) {
   if (src.arp) {
     for (const patch of pal.arp[tier]) {
       if (patch === 'harp') tracks.push({ role: 'arp', patch, articulation: 'pizzicato', notes: src.arp.notes.map((n) => n.slice()) })
-      else if (patch === 'strings_pizz') tracks.push({ role: 'arp', patch, articulation: 'pizzicato', notes: src.arp.notes.filter((n, i) => i % 2 === 0 && n[2] >= 64).map((n) => [n[0], n[1], fit(patch, n[2] - 12), velClamp(n[3] - 14)]) })
+      else if (BRASS_SHORT.includes(patch)) {
+        // Brass arpeggio: short notes on the main pulses only, never a running figure.
+        const accents = src.arp.notes.filter((n) => n[0] % (TICKS_PER_BAR / 2) < 30 || n[0] % (TICKS_PER_BAR / 2) > 690)
+        tracks.push({ role: 'arp', patch, articulation: 'staccato', notes: accents.map((n) => [n[0], Math.min(n[1], 300), fit(patch, n[2]), velClamp(n[3] - 6)]) })
+      } else if (patch === 'strings_pizz') tracks.push({ role: 'arp', patch, articulation: 'pizzicato', notes: src.arp.notes.filter((n, i) => i % 2 === 0 && n[2] >= 64).map((n) => [n[0], n[1], fit(patch, n[2] - 12), velClamp(n[3] - 14)]) })
       else {
         const shift = patch === 'glockenspiel' ? 24 : 12
         const accents = src.arp.notes.filter((n) => n[0] % (TICKS_PER_BAR / 2) < 30)
@@ -186,7 +237,7 @@ export function orchestrate(plan, ctx) {
       let first = true
       for (const patch of pal.bass[tier]) {
         const notes = src.bass.notes.map((n) => {
-          const p = patch === 'cellos' && n[2] < 48 ? n[2] + 12 : n[2]
+          const p = (patch === 'cellos' || patch === 'euphonium') && n[2] < 48 ? n[2] + 12 : n[2]
           return [n[0], n[1], fit(patch, p), velClamp(n[3] - (first ? 0 : 12) - (patch === 'trombone' ? 6 : 0))]
         })
         const track = { role: 'bass', patch, articulation: pulsing ? 'marcato' : 'legato', notes }

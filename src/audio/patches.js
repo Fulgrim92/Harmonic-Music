@@ -76,7 +76,7 @@ const RECIPES = {
   },
 
   choir_aah: {
-    kind: 'additive', bus: 'section', gain: 0.26, reverb: 0.55, pan: 0, panSpread: 0.3, partials: 16, slopePP: 1.6, slopeFF: 1.2,
+    kind: 'additive', bus: 'section', gain: 0.21, reverb: 0.55, pan: 0, panSpread: 0.3, partials: 16, slopePP: 1.6, slopeFF: 1.2,
     formants: [[700, 1.0, 110], [1150, 0.55, 140], [2600, 0.3, 200], [3300, 0.18, 250]], floor: 0.04,
     vibrato: [22, 4.8, 0.3], attack: CHOIR_ATTACK, release: 0.45, noise: [0.02, 1500, 0.6],
   },
@@ -99,6 +99,29 @@ const RECIPES = {
     kind: 'modal', gain: 0.22, reverb: 0.42, pan: -0.35, attack: 0.001, release: 1.2,
     ratios: [1, 2.76, 5.4, 8.93], amps: [1, 0.45, 0.2, 0.08], decays: [2.8, 1.2, 0.6, 0.3], mallet: [0.04, 0.003],
   },
+  // Brass band. Synthesized fallbacks; with the sample pack, cornet plays the
+  // trumpet recordings darkened, flugelhorn the horn recordings, euphonium the
+  // vibrato trombone, tuba the tuba.
+  cornet: {
+    kind: 'additive', bus: 'dry', gain: 0.26, reverb: 0.4, pan: -0.25, panSpread: 0.05, partials: 14, slopePP: 2.4, slopeFF: 0.8,
+    formants: [[1000, 1.0, 450], [2200, 0.45, 800]], floor: 0.4,
+    vibrato: [7, 5.4, 0.35], scoop: [-18, 0.035], attack: BRASS_ATTACK, release: 0.16, noise: [0.004, 2200, 1],
+  },
+  flugelhorn: {
+    kind: 'additive', bus: 'dry', gain: 0.3, reverb: 0.45, pan: -0.1, panSpread: 0.05, partials: 12, slopePP: 2.9, slopeFF: 1.3,
+    formants: [[700, 1.0, 350], [1500, 0.3, 600]], floor: 0.4,
+    vibrato: [8, 5.2, 0.35], scoop: [-15, 0.04], attack: BRASS_ATTACK, release: 0.2, noise: [0.005, 1500, 1],
+  },
+  euphonium: {
+    kind: 'additive', bus: 'section', gain: 0.34, reverb: 0.45, pan: 0.2, panSpread: 0.05, partials: 12, slopePP: 2.8, slopeFF: 1.2,
+    formants: [[420, 1.0, 220], [900, 0.45, 400]], floor: 0.4,
+    vibrato: [9, 5.0, 0.35], scoop: [-20, 0.045], attack: BRASS_ATTACK, release: 0.26, noise: [0.004, 1100, 1],
+  },
+  tuba: {
+    kind: 'additive', bus: 'section', gain: 0.42, reverb: 0.3, pan: 0.35, panSpread: 0.05, partials: 10, slopePP: 3.0, slopeFF: 1.5,
+    formants: [[230, 1.0, 150], [500, 0.4, 250]], floor: 0.4,
+    vibrato: [4, 4.6, 0.5], scoop: [-25, 0.06], attack: BRASS_ATTACK, release: 0.3, noise: [0.004, 700, 1],
+  },
   cymbal: { kind: 'noise', gain: 0.16, reverb: 0.5, pan: 0.3, attack: 0.003, release: 1.5, center: 6500, q: 0.7, ring: 2.8 },
   bass_drum: {
     kind: 'modal', gain: 0.6, reverb: 0.4, pan: 0, attack: 0.001, release: 0.8,
@@ -106,10 +129,23 @@ const RECIPES = {
   },
 }
 
+// Level of each recorded instrument (VSCO 2 CE pack), measured on a single
+// velocity-100 note so that sections sit together before the orchestrator's
+// own balance. Re-measure after rebuilding the pack.
+const SAMPLE_GAIN = {
+  violins: 1.48, violas: 0.91, cellos: 0.81, contrabasses: 0.92, strings_pizz: 1.3,
+  flute: 0.5, oboe: 0.61, clarinet: 0.97, horn: 0.85, trumpet: 0.38, trombone: 2.6,
+  harp: 0.45, glass_piano: 1.95, timpani: 5.8, glockenspiel: 2.3, cymbal: 1, bass_drum: 1,
+  cornet: 0.42, flugelhorn: 0.95, euphonium: 1, tuba: 1,
+}
+// Brightness of recorded instruments (scales the dynamics low-pass). Cornet
+// and flugelhorn reuse brighter recordings and are darkened to their own tone.
+const SAMPLE_BRIGHT = { cornet: 0.5, flugelhorn: 0.6 }
+
 export const PATCH_PARAMS = PATCHES.map((name) => {
   const r = RECIPES[name]
   if (!r) throw new Error(`No recipe for patch ${name}`)
-  return { name, ...r }
+  return { name, sampleGain: SAMPLE_GAIN[name] ?? 1, sampleBright: SAMPLE_BRIGHT[name] ?? 1, ...r }
 })
 
 export const PATCH_BOUNDS = {
