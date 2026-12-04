@@ -371,3 +371,25 @@ Details: [review packet](docs/reviews/2026-12-05-tutorial-effects-environment.md
 - Frame timing. The sky shader is heavier; the phone measurement is now the priority.
 - Effects, foreshadowing and the later tutorial steps watched live.
 - The playtest and visual gates.
+
+## 2026-12-05 — Phone performance groundwork: lean sky, graphics levels, minifier
+
+Details: [review packet](docs/reviews/2026-12-05-performance-tiers.md), [design card](docs/design-cards/performance-tiers.md).
+
+**Decisions**
+
+- **Realm and landmark blocks in the sky shader run only while visible** (uniform branches). No visual change.
+- **Three graphics levels** (render scale 0.75/0.6/0.5, scenery thinning, sky detail). The game starts high and only ever steps down, one level per 2 s window with more than 20% of frames over 20 ms, waiting 4 s between steps. It never steps up, so it cannot flicker. `?gfx=` pins a level. Graphics level is separate from audio economy (`?quality=0`).
+- **Thinning only touches atmosphere** (air, ground detail, fireflies), never beings, motes, the conductor, trees, arches or shards.
+- **Own minifier instead of a dependency:** comments and whitespace only, no renaming. It is proven by token-stream equality and bit-identical worklet audio. Renaming is left for later if size ever needs it.
+
+**Measured:**
+- 179 tests.
+- Minified `index.html` 196,448 bytes (76.7% of 250 KiB); unminified 287,450.
+- Browser: all three levels render without errors.
+
+**Unverified:**
+- All frame timing (the pane was hidden, rAF throttled).
+- The Poco.
+- The automatic step-down in a real browser.
+- The visual gate for the low level.

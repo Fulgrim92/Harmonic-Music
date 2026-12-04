@@ -21,9 +21,9 @@ function run(phrases, { seed = 1, dynamics = 0.5, onFrame } = {}) {
   return s
 }
 
-function instances(s) {
+function instances(s, thin = 0) {
   const out = new Float32Array(96 * SCN_FLOATS)
-  const n = writeScenery(s, out, 96)
+  const n = writeScenery(s, out, 96, thin)
   const list = []
   for (let i = 0; i < n; i++) {
     const o = i * SCN_FLOATS
@@ -145,4 +145,20 @@ test('every realm has air, ground detail close by, and the forest has fireflies'
   }
   const forest = instances(run(Array.from({ length: 8 }, () => ({ realm: 'forest', seconds: 8 }))))
   assert.ok(forest.some((e) => e.kind === SCN_FIREFLY))
+})
+
+test('lower quality levels thin only air, ground detail and fireflies', () => {
+  const s = run(forest(4))
+  const count = (list, k) => list.filter((x) => x.kind === k).length
+  const [full, mid, low] = [0, 1, 2].map((thin) => instances(s, thin))
+  for (const k of [SCN_TREE, SCN_FILAMENT]) {
+    assert.equal(count(mid, k), count(full, k))
+    assert.equal(count(low, k), count(full, k))
+  }
+  assert.ok(count(full, SCN_DUST) > 0 && count(mid, SCN_DUST) < count(full, SCN_DUST))
+  assert.equal(count(mid, SCN_TUFT), count(full, SCN_TUFT))
+  assert.ok(count(low, SCN_TUFT) < count(full, SCN_TUFT))
+  assert.ok(low.length < mid.length && mid.length < full.length)
+  // The same pieces are dropped every frame: thinning is stable, never flickering.
+  assert.deepEqual(instances(s, 2).map((x) => x.x), low.map((x) => x.x))
 })

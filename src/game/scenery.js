@@ -161,7 +161,10 @@ export function updateScenery(s, now, phraseInfo, bpm, dynamics) {
 }
 
 // Writes instances far to near: [x, y, d, size, halfW, halfH, kind, growth, variant, alpha, realm, 0].
-export function writeScenery(s, out, max) {
+// thin: 0 writes everything; 1 drops half the air particles; 2 also drops
+// half the ground detail and fireflies (quality levels, src/game/quality.js).
+// The same pieces are dropped every frame, chosen by their variant.
+export function writeScenery(s, out, max, thin = 0) {
   let n = 0
   for (let j = s.count - 1; j >= 0 && n < max; j--) {
     const i = (s.head + j) % SCN_CAP
@@ -169,6 +172,7 @@ export function writeScenery(s, out, max) {
     const alpha = Math.min(1, (SPAWN_D - d) / 0.35) * Math.min(1, (d - GONE_D) / 0.1)
     if (alpha <= 0.002) continue
     const k = s.kind[i]
+    if (thin > 0 && s.variant[i] >= 0.5 && (k === SCN_DUST || (thin > 1 && (k === SCN_TUFT || k === SCN_FIREFLY)))) continue
     const o = n * SCN_FLOATS
     out[o] = s.x[i]
     out[o + 1] = s.y[i]

@@ -19,7 +19,8 @@ export const GRADE_FLOATS = 8
 // Shared by the sky and scenery shaders (96 bytes): time, pulse, aspect,
 // energy; sky top, horizon glow, ground colours; realm weights
 // (genesis, forest, cathedral) and the travelled distance in w; landmark
-// weights (the current realm's, plus the next realm's when a journey nears).
+// weights (the current realm's, plus the next realm's when a journey nears)
+// and, in lm.w, the sky detail of the quality level (1 full, 0 low).
 const U_WGSL = /* wgsl */ `
 struct U { time: f32, pulse: f32, aspect: f32, energy: f32, top: vec4f, glow: vec4f, ground: vec4f, rw: vec4f, lm: vec4f }
 @group(0) @binding(0) var<uniform> u: U;
@@ -44,72 +45,99 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
 
 // Horizon silhouette height (uv units above the horizon) for a ridge layer:
 // far = 1 is the distant range, far = 0 the nearer one. Shaped per realm.
+// Each realm's shape is computed only while that realm is visible (uniform
+// branches: every pixel takes the same path, so they cost nothing).
 fn ridge(x: f32, far: f32) -> f32 {
-  let gen = 0.01 + 0.016 * n1(x * 1.3 + far * 7.0) + 0.005 * n1(x * 4.0 + far * 3.0);
-  let hills = 0.016 + 0.03 * n1(x * 2.2 + far * 11.0) + 0.01 * n1(x * 19.0 + far * 5.0);
-  let sp = fract(x * (4.0 + far * 3.0) + far * 0.37);
-  let spire = 0.012 + 0.01 * n1(x * 1.7 + far * 5.0) + 0.07 * pow(max(0.0, 1.0 - abs(sp - 0.5) * 3.5), 3.0) * step(0.45, n1(x * 2.5 + far * 9.0));
-  return (gen * u.rw.x + hills * u.rw.y + spire * u.rw.z) * (0.75 + 0.55 * far);
+  var h = 0.0;
+  if (u.rw.x > 0.001) {
+    h += (0.01 + 0.016 * n1(x * 1.3 + far * 7.0) + 0.005 * n1(x * 4.0 + far * 3.0)) * u.rw.x;
+  }
+  if (u.rw.y > 0.001) {
+    h += (0.016 + 0.03 * n1(x * 2.2 + far * 11.0) + 0.01 * n1(x * 19.0 + far * 5.0)) * u.rw.y;
+  }
+  if (u.rw.z > 0.001) {
+    let sp = fract(x * (4.0 + far * 3.0) + far * 0.37);
+    h += (0.012 + 0.01 * n1(x * 1.7 + far * 5.0) + 0.07 * pow(max(0.0, 1.0 - abs(sp - 0.5) * 3.5), 3.0) * step(0.45, n1(x * 2.5 + far * 9.0))) * u.rw.z;
+  }
+  return h * (0.75 + 0.55 * far);
 }
 
 @fragment fn fs(v: VO) -> @location(0) vec4f {
   let x = (v.uv.x - 0.5) * u.aspect;
   let y = v.uv.y - 0.42;
   let fogC = fogColour();
+  // Quality level (src/game/quality.js): 0 drops the finest sky detail.
+  let detail = u.lm.w > 0.5;
   var col = mix(u.top.rgb * 1.6, u.top.rgb * 0.35, clamp(y * 1.7, 0.0, 1.0));
   // Distant light sources drifting above the horizon.
   let n = sin(x * 23.0 + u.time * 0.05) * sin(y * 31.0) * sin(x * 7.0 - y * 13.0);
   col += u.glow.rgb * smoothstep(0.985, 1.0, n) * 0.6 * clamp(y * 4.0, 0.0, 1.0);
   if (y >= 0.0) {
-    // Two ridge layers with rim light, then low mist.
-    // Light shafts fanning up from the horizon glow; they swell with the music.
-    let ang = atan2(y + 0.03, x);
-    let shafts = pow(n1(ang * 14.0 + u.time * 0.04), 4.0) * exp(-length(vec2f(x, y)) * 2.2) * (0.45 * u.rw.x + 0.15 * u.rw.y + 0.4 * u.rw.z) * (0.6 + 0.7 * u.pulse);
-    col += u.glow.rgb * shafts * 0.5;
-    // Genesis: a large, soft, low sun.
-    let sd = length(vec2f(x - 0.1 * min(u.aspect, 1.0), y - 0.02));
-    col += (u.glow.rgb * 1.1 + vec3f(0.2)) * u.rw.x * (sstep(0.045, 0.03, sd) * 0.4 + exp(-sd * 12.0) * 0.2);
-    // Forest: slow aurora curtains hanging from a drifting band.
-    let band = 0.3 + 0.05 * sin(x * 1.9 + u.time * 0.07) + 0.025 * sin(x * 5.3 - u.time * 0.11);
-    let hang = select(exp(-(y - band) * 60.0), exp(-(band - y) * 9.0), y < band);
-    let stripes = 0.55 + 0.45 * sin(x * 23.0 + n1(x * 4.0 + u.time * 0.05) * 6.0);
-    col += u.glow.rgb * vec3f(0.8, 1.15, 0.9) * hang * stripes * (0.7 + 0.3 * sin(u.time * 0.2 + x)) * 0.2 * u.rw.y * sstep(0.03, 0.14, y);
-    // Cathedral: a huge, slowly turning ring of stars, a rose window in the sky.
-    let rc = vec2f(x, y - 0.33);
-    let rr = length(rc);
-    let R1 = 0.12 + 0.1 * min(u.aspect, 1.0);
-    var ring = exp(-abs(rr - R1) * 500.0) * 0.12 + exp(-abs(rr - R1 * 0.55) * 500.0) * 0.08;
-    for (var j = 0; j < 2; j++) {
-      let rad = select(R1, R1 * 0.55, j == 1);
-      let cnt = select(24.0, 12.0, j == 1);
-      let turn = select(0.015, -0.025, j == 1) * u.time;
-      let cell = (atan2(rc.y, rc.x) + turn) / 6.2832 * cnt;
-      let arc = (fract(cell) - 0.5) * 6.2832 * rad / cnt;
-      let dd = length(vec2f(arc, rr - rad));
-      ring += exp(-dd * dd * 40000.0) * (0.7 + 0.3 * sin(u.time * 1.5 + floor(cell) * 2.1));
+    if (detail) {
+      // Light shafts fanning up from the horizon glow; they swell with the music.
+      let ang = atan2(y + 0.03, x);
+      let shafts = pow(n1(ang * 14.0 + u.time * 0.04), 4.0) * exp(-length(vec2f(x, y)) * 2.2) * (0.45 * u.rw.x + 0.15 * u.rw.y + 0.4 * u.rw.z) * (0.6 + 0.7 * u.pulse);
+      col += u.glow.rgb * shafts * 0.5;
     }
-    col += (u.glow.rgb + vec3f(0.2)) * ring * 0.6 * u.rw.z;
+    if (u.rw.x > 0.001) {
+      // Genesis: a soft, low sun.
+      let sd = length(vec2f(x - 0.1 * min(u.aspect, 1.0), y - 0.02));
+      col += (u.glow.rgb * 1.1 + vec3f(0.2)) * u.rw.x * (sstep(0.045, 0.03, sd) * 0.4 + exp(-sd * 12.0) * 0.2);
+    }
+    if (u.rw.y > 0.001) {
+      // Forest: slow aurora curtains hanging from a drifting band.
+      let band = 0.3 + 0.05 * sin(x * 1.9 + u.time * 0.07) + 0.025 * sin(x * 5.3 - u.time * 0.11);
+      let hang = select(exp(-(y - band) * 60.0), exp(-(band - y) * 9.0), y < band);
+      var stripes = 0.75;
+      if (detail) { stripes = 0.55 + 0.45 * sin(x * 23.0 + n1(x * 4.0 + u.time * 0.05) * 6.0); }
+      col += u.glow.rgb * vec3f(0.8, 1.15, 0.9) * hang * stripes * (0.7 + 0.3 * sin(u.time * 0.2 + x)) * 0.2 * u.rw.y * sstep(0.03, 0.14, y);
+    }
+    if (u.rw.z > 0.001) {
+      // Cathedral: a huge, slowly turning ring of stars, a rose window in the sky.
+      let rc = vec2f(x, y - 0.33);
+      let rr = length(rc);
+      let R1 = 0.12 + 0.1 * min(u.aspect, 1.0);
+      var ring = exp(-abs(rr - R1) * 500.0) * 0.12 + exp(-abs(rr - R1 * 0.55) * 500.0) * 0.08;
+      if (detail) {
+        for (var j = 0; j < 2; j++) {
+          let rad = select(R1, R1 * 0.55, j == 1);
+          let cnt = select(24.0, 12.0, j == 1);
+          let turn = select(0.015, -0.025, j == 1) * u.time;
+          let cell = (atan2(rc.y, rc.x) + turn) / 6.2832 * cnt;
+          let arc = (fract(cell) - 0.5) * 6.2832 * rad / cnt;
+          let dd = length(vec2f(arc, rr - rad));
+          ring += exp(-dd * dd * 40000.0) * (0.7 + 0.3 * sin(u.time * 1.5 + floor(cell) * 2.1));
+        }
+      }
+      col += (u.glow.rgb + vec3f(0.2)) * ring * 0.6 * u.rw.z;
+    }
     let rf = ridge(x, 1.0);
     let rn = ridge(x, 0.0);
     col = mix(col, mix(fogC, u.ground.rgb, 0.3) + u.glow.rgb * 0.3 * exp(-max(rf - y, 0.0) * 140.0), sstep(0.0015, -0.0015, y - rf));
     // Landmarks on the horizon. The next realm's rises before the journey.
     let silC = mix(fogC, u.ground.rgb, 0.65);
-    let beam = exp(-abs(x) * 50.0) * (1.0 - smoothstep(0.0, 0.42 * u.lm.x + 0.001, y)) * u.lm.x;
-    col += (u.glow.rgb + vec3f(0.2)) * beam * 0.55;
-    let ty = y + (1.0 - u.lm.y) * 0.3;
-    let trunk = step(0.0, ty) * step(ty, 0.13) * sstep(0.002, -0.002, abs(x) - (0.008 + 0.04 * max(0.0, 0.03 - ty)));
-    let cq = vec2f(x / 0.15, (ty - 0.17) / 0.07);
-    let canopy = sstep(1.03, 0.97, length(cq) + 0.12 * n1(atan2(cq.y, cq.x) * 5.0 + 3.0));
-    let tree = max(trunk, canopy) * u.lm.y;
-    let lcell = vec2f(x * 110.0, ty * 110.0);
-    let lantern = step(0.9, h2(floor(lcell))) * sstep(0.32, 0.05, length(fract(lcell) - 0.5)) * canopy * u.lm.y;
-    col = mix(col, silC, tree) + u.glow.rgb * lantern * (0.3 + 0.4 * u.pulse);
-    let sy = y + (1.0 - u.lm.z) * 0.34;
-    let sw = 0.03 * (1.0 - sy / 0.32);
-    let side = 0.016 * (1.0 - sy / 0.17);
-    let spireD = min(abs(x) - sw, abs(abs(x) - 0.06) - side);
-    let spire = step(0.0, sy) * sstep(0.002, -0.002, spireD) * u.lm.z;
-    col = mix(col, silC, spire) + u.glow.rgb * exp(-abs(spireD) * 300.0) * step(0.0, sy) * step(sy, 0.32) * 0.25 * u.lm.z;
+    if (u.lm.x > 0.001) {
+      let beam = exp(-abs(x) * 50.0) * (1.0 - smoothstep(0.0, 0.42 * u.lm.x + 0.001, y)) * u.lm.x;
+      col += (u.glow.rgb + vec3f(0.2)) * beam * 0.55;
+    }
+    if (u.lm.y > 0.001) {
+      let ty = y + (1.0 - u.lm.y) * 0.3;
+      let trunk = step(0.0, ty) * step(ty, 0.13) * sstep(0.002, -0.002, abs(x) - (0.008 + 0.04 * max(0.0, 0.03 - ty)));
+      let cq = vec2f(x / 0.15, (ty - 0.17) / 0.07);
+      let canopy = sstep(1.03, 0.97, length(cq) + 0.12 * n1(atan2(cq.y, cq.x) * 5.0 + 3.0));
+      let tree = max(trunk, canopy) * u.lm.y;
+      let lcell = vec2f(x * 110.0, ty * 110.0);
+      let lantern = step(0.9, h2(floor(lcell))) * sstep(0.32, 0.05, length(fract(lcell) - 0.5)) * canopy * u.lm.y;
+      col = mix(col, silC, tree) + u.glow.rgb * lantern * (0.3 + 0.4 * u.pulse);
+    }
+    if (u.lm.z > 0.001) {
+      let sy = y + (1.0 - u.lm.z) * 0.34;
+      let sw = 0.03 * (1.0 - sy / 0.32);
+      let side = 0.016 * (1.0 - sy / 0.17);
+      let spireD = min(abs(x) - sw, abs(abs(x) - 0.06) - side);
+      let spire = step(0.0, sy) * sstep(0.002, -0.002, spireD) * u.lm.z;
+      col = mix(col, silC, spire) + u.glow.rgb * exp(-abs(spireD) * 300.0) * step(0.0, sy) * step(sy, 0.32) * 0.25 * u.lm.z;
+    }
     col = mix(col, mix(fogC, u.ground.rgb, 0.68) + u.glow.rgb * 0.2 * exp(-max(rn - y, 0.0) * 220.0), sstep(0.0015, -0.0015, y - rn));
     col += fogC * 0.25 * exp(-y * 40.0);
   } else {
@@ -120,24 +148,33 @@ fn ridge(x: f32, far: f32) -> f32 {
     let Z = dd + u.rw.w;
     let fogK = 1.0 - exp(-max(dd, 0.0) * 0.9);
     let near = 1.0 - smoothstep(0.3, 1.6, dd);
-    // Genesis: pale luminous dunes with glitter.
-    let dune = 0.5 + 0.5 * sin(Z * 7.0 + sin(X * 0.9 + Z) * 1.8);
-    let cell = vec2f(X * 26.0, Z * 55.0);
-    let glit = step(0.986, h2(floor(cell))) * sstep(0.3, 0.0, length(fract(cell) - 0.5)) * (0.5 + 0.5 * sin(u.time * 3.0 + X * 40.0));
-    let gen = u.ground.rgb * (1.5 + 0.8 * dune) + u.glow.rgb * (0.05 * dune + 0.35 * glit * near);
-    // Forest: moss and a glowing river winding toward the horizon.
-    let rx = 0.5 * sin(Z * 2.3) + 0.22 * sin(Z * 5.1 + 1.3);
-    let rd = abs(X - rx);
-    let water = sstep(0.3, 0.24, rd);
-    let flow = 0.5 + 0.5 * sin(Z * 45.0 + u.time * 2.5 + sin(X * 9.0) * 2.0);
-    let moss = u.ground.rgb * (0.55 + 0.6 * n1(X * 3.0 + Z * 5.0));
-    let bank = exp(-abs(rd - 0.27) * 40.0) * near;
-    let fst = mix(moss, u.glow.rgb * (0.22 + 0.18 * flow * near) + u.top.rgb * 0.8, water) + u.glow.rgb * bank * 0.22;
-    // Cathedral: a polished floor of tiles that reflects the glow, a lit nave.
-    let gx = exp(-abs(fract(X * 1.25 + 0.5) - 0.5) * 30.0);
-    let gz = exp(-abs(fract(Z * 5.0) - 0.5) * 30.0);
-    let cat = u.ground.rgb * 1.3 + u.glow.rgb * ((gx + gz) * 0.1 * near + exp(-X * X * 3.0) * 0.1 + 0.12 * exp(y * 10.0));
-    var g = gen * u.rw.x + fst * u.rw.y + cat * u.rw.z;
+    var g = vec3f(0.0);
+    if (u.rw.x > 0.001) {
+      // Genesis: pale luminous dunes with glitter.
+      let dune = 0.5 + 0.5 * sin(Z * 7.0 + sin(X * 0.9 + Z) * 1.8);
+      var glit = 0.0;
+      if (detail) {
+        let cell = vec2f(X * 26.0, Z * 55.0);
+        glit = step(0.986, h2(floor(cell))) * sstep(0.3, 0.0, length(fract(cell) - 0.5)) * (0.5 + 0.5 * sin(u.time * 3.0 + X * 40.0));
+      }
+      g += (u.ground.rgb * (1.5 + 0.8 * dune) + u.glow.rgb * (0.05 * dune + 0.35 * glit * near)) * u.rw.x;
+    }
+    if (u.rw.y > 0.001) {
+      // Forest: moss and a glowing river winding toward the horizon.
+      let rx = 0.5 * sin(Z * 2.3) + 0.22 * sin(Z * 5.1 + 1.3);
+      let rd = abs(X - rx);
+      let water = sstep(0.3, 0.24, rd);
+      let flow = 0.5 + 0.5 * sin(Z * 45.0 + u.time * 2.5 + sin(X * 9.0) * 2.0);
+      let moss = u.ground.rgb * (0.55 + 0.6 * n1(X * 3.0 + Z * 5.0));
+      let bank = exp(-abs(rd - 0.27) * 40.0) * near;
+      g += (mix(moss, u.glow.rgb * (0.22 + 0.18 * flow * near) + u.top.rgb * 0.8, water) + u.glow.rgb * bank * 0.22) * u.rw.y;
+    }
+    if (u.rw.z > 0.001) {
+      // Cathedral: a polished floor of tiles that reflects the glow, a lit nave.
+      let gx = exp(-abs(fract(X * 1.25 + 0.5) - 0.5) * 30.0);
+      let gz = exp(-abs(fract(Z * 5.0) - 0.5) * 30.0);
+      g += (u.ground.rgb * 1.3 + u.glow.rgb * ((gx + gz) * 0.1 * near + exp(-X * X * 3.0) * 0.1 + 0.12 * exp(y * 10.0))) * u.rw.z;
+    }
     g = mix(g, fogC, fogK);
     col = g + fogC * 0.25 * exp(y * 30.0);
   }
@@ -145,7 +182,9 @@ fn ridge(x: f32, far: f32) -> f32 {
   let glow = exp(-abs(y) * 9.0) * (0.4 + 0.6 * u.pulse + 0.25 * u.energy);
   col += u.glow.rgb * glow * 0.45;
   // A whisper of noise removes banding in the gradients on phone screens.
-  return vec4f(tone(col) + (h2(v.pos.xy) - 0.5) / 255.0, 1.0);
+  var dither = 0.0;
+  if (detail) { dither = (h2(v.pos.xy) - 0.5) / 255.0; }
+  return vec4f(tone(col) + dither, 1.0);
 }
 `
 

@@ -4,6 +4,7 @@ import { chordAt } from './music/score.js'
 import { KIND_GATE, createWorld, updateWorld, writeInstances, unproject, ACTION_STRIDE, ACTION_INTENT, ACTION_CANCEL, ACTION_TRAVEL, ACTION_CANCEL_TRAVEL, ACTION_HARMONY, ACTION_PREVIEW, ACTION_CHOSEN, KIND_INTENT, KIND_FOUNDATION, KIND_TEXTURE, KIND_ORNAMENT } from './game/world.js'
 import { createRenderer, drawFrame, MAX_SPRITES, SPRITE_FLOATS, MAX_SCENERY, SKY_FLOATS, GRADE_FLOATS } from './gpu/renderer.js'
 import { createScenery, updateScenery, writeScenery, SCN_FLOATS, REALMS } from './game/scenery.js'
+import { createGfx, updateGfx, GFX_LEVELS } from './game/quality.js'
 import { createTutorial, updateTutorial } from './game/tutorial.js'
 import { createCues, updateCues } from './game/cues.js'
 import { FAMILIES, FAMILY_ORDER } from './music/families.js'
@@ -30,7 +31,6 @@ const BATCH_CAP = 256
 const ONSET_RING = 128
 const FRAME_RING = 240
 const LONG_FRAME_MS = 25
-const RENDER_SCALE = 0.75
 const MAX_DPR = 2
 const UI_INTERVAL_MS = 250
 const ROLE_LEAD = ROLES.indexOf('lead')
@@ -99,6 +99,8 @@ const EMOTION_TINT = {
 const look = Float32Array.from(LOOKS.lumen)
 const lookTarget = Float32Array.from(LOOKS.lumen)
 const skyData = new Float32Array(SKY_FLOATS)
+// Graphics level: automatic step-down from measured frames, or ?gfx=0|1|2.
+const gfx = createGfx({ fixed: PARAMS.has('gfx') ? Number(PARAMS.get('gfx')) : -1 })
 const sceneryInst = new Float32Array(MAX_SCENERY * SCN_FLOATS)
 // Realm places: travels with the frame clock, reads the phrase that is heard.
 const scenery = createScenery({ seed: SEED, sampleRate: 1000, growth: PARAMS.has('grow') ? Number(PARAMS.get('grow')) : -1 })
@@ -201,8 +203,9 @@ async function initGpu() {
 
 function resizeCanvas() {
   const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR)
-  const w = Math.max(1, Math.round(ui.canvas.clientWidth * dpr * RENDER_SCALE))
-  const h = Math.max(1, Math.round(ui.canvas.clientHeight * dpr * RENDER_SCALE))
+  const scale = GFX_LEVELS[gfx.level].scale
+  const w = Math.max(1, Math.round(ui.canvas.clientWidth * dpr * scale))
+  const h = Math.max(1, Math.round(ui.canvas.clientHeight * dpr * scale))
   if (ui.canvas.width !== w || ui.canvas.height !== h) {
     ui.canvas.width = w
     ui.canvas.height = h
@@ -620,6 +623,7 @@ function frame(t) {
   lastFrameT = t
   let count = 0
   if (audio !== null && world !== null && audio.ctx.state === 'running') {
+    if (!sceneHidden) updateGfx(gfx, frameDt)
     const a = audio
     const ahead = a.ctx.currentTime * a.sr
     const heard = (a.ctx.currentTime - (a.ctx.outputLatency || 0) - (a.ctx.baseLatency || 0)) * a.sr
@@ -681,7 +685,7 @@ function frame(t) {
     updateCues(cues, heardS, ci, progress, bars)
     if (running || audio === null) sceneryMs += Math.min(100, Math.max(0, frameDt))
     updateScenery(scenery, sceneryMs, info, bpm, world !== null ? world.dynamics : 0.5)
-    const sceneryCount = SCENERY_ON ? writeScenery(scenery, sceneryInst, MAX_SCENERY) : 0
+    const sceneryCount = SCENERY_ON ? writeScenery(scenery, sceneryInst, MAX_SCENERY, GFX_LEVELS[gfx.level].thin) : 0
     skyData[0] = t / 1000
     skyData[1] = scorePulse()
     skyData[2] = ui.canvas.width / ui.canvas.height
@@ -699,6 +703,7 @@ function frame(t) {
     skyData[19] = scenery.travel
     updateLandmarks(info, Math.min(0.1, frameDt / 1000))
     for (let c = 0; c < 3; c++) skyData[20 + c] = landmarks[c]
+    skyData[23] = GFX_LEVELS[gfx.level].detail
     let grade = null
     if (cues.flash > 0.003 || cues.vignette > 0.01 || cues.dim < 0.995) {
       gradeData[0] = skyData[2]
@@ -750,7 +755,8 @@ function renderDiag() {
     lines.push(`frame ms        p50 ${percentile(view, n, 0.5).toFixed(1)}  p95 ${percentile(view, n, 0.95).toFixed(1)}  p99 ${percentile(view, n, 0.99).toFixed(1)}  (last ${n})`)
     lines.push(`long frames     ${longFrames} over ${LONG_FRAME_MS} ms since load`)
   }
-  lines.push(`display         dpr ${window.devicePixelRatio}, css ${innerWidth}x${innerHeight}, render ${ui.canvas.width}x${ui.canvas.height} (scale ${RENDER_SCALE})`)
+  lines.push(`display         dpr ${window.devicePixelRatio}, css ${innerWidth}x${innerHeight}, render ${ui.canvas.width}x${ui.canvas.height} (scale ${GFX_LEVELS[gfx.level].scale})`)
+  lines.push(`graphics        ${GFX_LEVELS[gfx.level].name} (level ${gfx.level}, ${gfx.auto ? 'automatic' : 'fixed'}): ${gfx.reason}${gfx.auto ? `; last window ${Math.round(gfx.lastShare * 100)}% slow` : ''}`)
   lines.push(`browser         ${navigator.userAgent}`)
   ui.diag.textContent = lines.join('\n')
 }

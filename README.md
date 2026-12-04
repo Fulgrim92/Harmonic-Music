@@ -17,7 +17,7 @@ Node.js 22 or later. No `npm install`: there are no dependencies.
 | Command | What it does |
 |---|---|
 | `npm test` | Unit tests (theory, validator, director, engine, bundler) |
-| `npm run build` | Writes `dist/index.html` and prints exact raw, gzip and Brotli sizes |
+| `npm run build` | Writes the minified `dist/index.html` and prints exact unminified, minified, gzip and Brotli sizes (`QUALIA_MINIFY=0` keeps it readable, also for `serve`) |
 | `npm run serve` | Dev server at http://localhost:5173, rebuilds on every reload |
 | `npm run listen` | Renders the listening pack to `out/listen/`: eight WAVs, a matching `.mid` score for each, and a README |
 | `npm run showcase` | One render per composer technique (Pärt, Bach, Debussy, Chopin, Mozart, Glass/Reich, Purcell, Beethoven) in `out/showcase/`, with MIDI |
@@ -78,6 +78,7 @@ URL options:
 - `&scenery=0` turns the realm scenery off (for A/B frame timing on the phone).
 - `&cue=riser|hit|drop|lift|pedal|amen` shows that film technique's visuals on every phrase (review aid; the music is unchanged).
 - `&tutorial=1` replays the in-world tutorial (it runs once, then is remembered); `&tutorial=0` skips it.
+- `&gfx=0|1|2` pins the graphics level (low, medium, high). Without it the game starts high and steps down by itself if frames are slow; diagnostics show the level and why.
 
 ## Testing on the phone (Poco X3 NFC)
 
@@ -90,6 +91,6 @@ WebGPU and AudioWorklet only work in a secure context. A phone opening `http://<
    ```
    (`adb` comes with Android SDK Platform Tools.) Alternatively, open `chrome://inspect/#devices` in desktop Chrome and add `5173 → localhost:5173` under Port forwarding.
 3. On the phone, open Chrome at `http://localhost:5173`.
-4. The diagnostics panel shows **DEVICE CHECK: OK** or what is missing. Tap **Tap to begin**, let it play for a minute, then use **Copy report** and paste the report into `DECISIONS.md` or a chat.
+4. The diagnostics panel shows **DEVICE CHECK: OK** or what is missing. Tap **Tap to begin**, let it play for a minute, then use **Copy report** (it includes frame ms p50/p95 and the graphics level the game settled on; for a clean comparison, repeat with `&gfx=2`, `&gfx=1`, `&gfx=0` and `&scenery=0`) and paste the report into `DECISIONS.md` or a chat.
 
 If it says WebGPU is missing, check Settings → About phone → Android version (Chrome needs Android 12 or later for WebGPU) and that Chrome is up to date.
