@@ -10,6 +10,7 @@ import { runOffline, toDbfs, parseActions } from './lib/offline.mjs'
 import { analyzePhrases } from './lib/analyze.mjs'
 import { encodeWav } from './lib/wav.mjs'
 import { ROOT } from './lib/build-html.mjs'
+import { exportSmf } from '../src/music/midi.js'
 
 const { values } = parseArgs({
   options: {
@@ -39,10 +40,11 @@ const rms = Math.sqrt(sumSq / r.frames)
 const dir = resolve(ROOT, 'out')
 mkdirSync(dir, { recursive: true })
 writeFileSync(resolve(dir, `${name}.wav`), encodeWav(r.left, r.right, r.sampleRate))
+writeFileSync(resolve(dir, `${name}.mid`), exportSmf(r.phrases.map((c) => c.plan), { title: `QUALIA ${name}` }))
 writeFileSync(resolve(dir, `${name}.json`), JSON.stringify({ seed, seconds, family: values.family, baseline: values.baseline, actions: r.applied, phrases: r.phrases.map((c) => ({ info: c.info, plan: c.plan })) }, null, 1))
 
 const peakDb = toDbfs(r.samplePeak)
-console.log(`out/${name}.wav  ${seconds}s @ ${r.sampleRate} Hz, ${r.phrases.length} phrases, rendered in ${(ms / 1000).toFixed(1)} s`)
+console.log(`out/${name}.wav (+ .mid, .json)  ${seconds}s @ ${r.sampleRate} Hz, ${r.phrases.length} phrases, rendered in ${(ms / 1000).toFixed(1)} s`)
 console.log(`  sample peak ${peakDb.toFixed(2)} dBFS (ceiling -1: ${peakDb <= -1 ? 'within' : 'OVER'}), pre-limiter ${toDbfs(r.stats.peakPreLimiter).toFixed(2)} dBFS, RMS ${toDbfs(rms).toFixed(2)} dBFS`)
 console.log(`  voices max ${r.stats.maxActive}, stolen ${r.stats.stolen}, late ${r.stats.late}, dropped ${r.stats.dropped}, non-finite ${r.stats.nonFinite}`)
 console.log(`  planning ${r.planMsAvg.toFixed(2)} ms/phrase avg, ${r.planMaxMs.toFixed(2)} ms max; validation fallbacks ${r.director.diagnostics.length}`)

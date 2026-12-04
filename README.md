@@ -6,7 +6,7 @@ A mobile-first game in which you compose a world: every choice is a musical deci
 - Process: [WORKFLOW.md](WORKFLOW.md)
 - Progress and decisions: [DECISIONS.md](DECISIONS.md)
 
-Status: **Milestone A (music-first proof)** built; the listening gate is pending. The scene is still the Milestone 0 placeholder.
+Status: **Milestone A (music-first proof)** built with a synthesized orchestra and MIDI output; the listening gate is pending. The scene is still the Milestone 0 placeholder.
 
 ## Requirements
 
@@ -19,13 +19,19 @@ Node.js 22 or later. No `npm install`: there are no dependencies.
 | `npm test` | Unit tests (theory, validator, director, engine, bundler) |
 | `npm run build` | Writes `dist/index.html` and prints exact raw, gzip and Brotli sizes |
 | `npm run serve` | Dev server at http://localhost:5173, rebuilds on every reload |
-| `npm run listen` | Renders the listening pack to `out/listen/` (eight WAVs and a README) |
+| `npm run listen` | Renders the listening pack to `out/listen/`: eight WAVs, a matching `.mid` score for each, and a README |
 | `npm run render -- --family river --seconds 60 --actions texture@10,travel@40` | Renders any scenario offline; also `--baseline`, `--solo lead`, `--seed N` |
 | `npm run causality` | Checks that each player intent changes the score structurally |
 | `npm run soak -- --minutes 30` | Simulates a long session with a virtual player (`--idle` for no input) |
 | `npm run check` | Tests, build, causality and a 5-minute soak in one go |
 
 `dist/` and `out/` are generated and not committed.
+
+## Hearing it with a sampled orchestra (MIDI)
+
+Every render writes a `.mid` file next to its `.wav`: the identical score, with a General MIDI program per instrument, dynamics on CC1 and CC11, and a tempo map with ritardandi. Drag it into a DAW with any orchestral library.
+
+In the browser, the Audition panel has **Download score (.mid)** and **Live MIDI out**. Live output needs Web MIDI (desktop Chrome or Edge) and a MIDI port; on Windows a virtual port such as loopMIDI routes it into a DAW. Untick **Built-in orchestra** to hear only the external instruments, or tick **Economy sound** on slower phones.
 
 ## Playing it
 

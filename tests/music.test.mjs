@@ -38,8 +38,9 @@ test('compilePhrase orders events deterministically with patch and role ids', ()
   const c = compilePhrase(plan)
   assert.equal(c.eventCount, 4)
   // Same tick: lead (role 0) before pad (role 2), then by pitch.
-  assert.deepEqual(Array.from(c.events.subarray(0, EVENT_STRIDE)), [0, 240, 67, 80, 0, 0])
-  assert.deepEqual(Array.from(c.events.subarray(EVENT_STRIDE, 2 * EVENT_STRIDE)), [0, 1920, 60, 40, 2, 2])
+  // [start, dur, pitch, vel, patch, role, articulation]; lead defaults to legato (1), pad to sustain (0).
+  assert.deepEqual(Array.from(c.events.subarray(0, EVENT_STRIDE)), [0, 240, 67, 80, 0, 0, 1])
+  assert.deepEqual(Array.from(c.events.subarray(EVENT_STRIDE, 2 * EVENT_STRIDE)), [0, 1920, 60, 40, 2, 2, 0])
   assert.equal(c.chordTimeline[0].symbol, 'C')
 })
 

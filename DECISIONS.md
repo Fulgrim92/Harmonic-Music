@@ -121,3 +121,26 @@ Done autonomously at the director's request ("nightshift mode"). Full details: [
 
 - Director: listening gate with `npm run listen` (review packet section "For the director").
 - Agent, after the gate: rework anything scored 2 or lower, then Milestone B (world) per WORKFLOW.md.
+
+## 2026-12-05 — Orchestra and MIDI (director request)
+
+The director asked for "a proper orchestra with MIDI if needed, or solutions which use the full spectrum of music generation". Interpreted "fidi" as MIDI. Details: [review packet](docs/reviews/2026-12-05-orchestra.md), [design card](docs/design-cards/orchestra.md). Design doc now 1.3 (§7 "Orchestra and MIDI").
+
+**Decisions**
+
+- **Samples stay out of the game.** Design doc §1 forbids them, and bundle size and offline play depend on that rule. Changing it is the director's call, so it was not done unasked. Instead:
+  - a synthesized orchestra is the built-in sound;
+  - MIDI (file export and live output) is the route to sampled fidelity through the player's own DAW and libraries.
+- **One synthesis model for all sustained instruments:** source-filter additive. Separate pianissimo and fortissimo spectra are cross-faded by dynamics, so brass brightens when loud. This was chosen over per-family physical models to keep one optimized inner loop and data-only instrument recipes that an authoring tool or remote composer can propose within bounds.
+- **One voice per section note,** with an ensemble chorus on the section bus instead of several detuned voices per note. The cost is about a third.
+- **Orchestration is a separate stage after the arranger.** Composition (notes, harmony) and instrumentation stay independent, so intents still change the composition, and the orchestrator adds who plays and how. Palettes are per realm with three tension-driven tiers. Percussion appears only at cadences, development climaxes and transitions (restraint pillar).
+- **Score contract additions (v1, optional):** track `articulation` and `dynamics` breakpoints; phrase `ritardando` (0–0.35, final bar) and `space` (hall size); roles `inner` and `perc`; limits raised to 16 tracks and 44 simultaneous notes. Ritardando is compiled by warping ticks, so scheduler and engine stay tempo-agnostic.
+- **Event format grew to 7 fields** (articulation), with control events for expression ramps and hall size sharing the same queue.
+- **Warm-up in place:** the worklet renders every instrument once on its own engine and resets it. This removed first-appearance stutter (17 over-budget blocks to 0 on desktop). A throwaway warm-up engine was tried first and caused a later garbage-collection spike.
+- **MIDI channel mapping:** one channel per instrument; if more than 15 melodic instruments appear, the rarest fold into a relative (for example "ooh" into "aah"). The highest-priority role on a channel owns its CC1/CC11 per phrase.
+
+**Measured** (desktop): 92 tests; causality 24 of 24; 30-minute soak clean with at most 37 of 56 voices; audio block p99 0.19 ms against a 2.67 ms budget, worst 2.53 ms; bundle 164,812 bytes raw.
+
+**Unverified:** all listening, phone CPU, live MIDI into a DAW.
+
+**Next:** director listening (orchestral pack plus the MIDI comparison), then decide on samples. Then Milestone B.

@@ -1,4 +1,4 @@
-import { createEngine, enqueueEvents, renderBlock, setRoleMute } from './engine.js'
+import { createEngine, enqueueEvents, renderBlock, setRoleMute, setQuality, warmUp } from './engine.js'
 
 // Thin AudioWorklet shell around the pure engine. Bundled into a string and
 // loaded from a Blob URL by main.js. Messages are handled outside process().
@@ -7,10 +7,12 @@ class QualiaProcessor extends AudioWorkletProcessor {
   constructor() {
     super()
     this.engine = createEngine(sampleRate)
+    warmUp(this.engine) // compile every render path before the first real block
     this.port.onmessage = (e) => {
       const msg = e.data
       if (msg.type === 'events') enqueueEvents(this.engine, msg.events, msg.count)
       else if (msg.type === 'mute') setRoleMute(this.engine, msg.role, msg.muted)
+      else if (msg.type === 'quality') setQuality(this.engine, msg.quality)
       else if (msg.type === 'stats') this.port.postMessage({ type: 'stats', stats: this.engine.stats })
     }
   }

@@ -1,5 +1,5 @@
 import { MODE_NAMES, isDiatonic, mod } from './theory.js'
-import { PATCHES, ROLES } from '../shared/ids.js'
+import { PATCHES, ROLES, ARTICULATIONS } from '../shared/ids.js'
 import { TICKS_PER_BAR, PPQ } from './transport.js'
 
 // Score contract validation (design doc §6.2). Every plan, authored, generated
@@ -10,21 +10,22 @@ export const SCORE_VERSION = 1
 export const LIMITS = {
   maxJsonBytes: 65536,
   maxBars: 16,
-  maxTracks: 8,
+  maxTracks: 16,
   maxNotesPerTrack: 256,
-  maxTotalNotes: 768,
+  maxTotalNotes: 1600,
   maxChords: 64,
   maxChordPitches: 6,
   maxTrackPolyphony: 8,
-  maxTotalPolyphony: 24,
-  maxNotesPerBarPerTrack: 24,
+  maxTotalPolyphony: 44,
+  maxNotesPerBarPerTrack: 32,
+  maxDynamics: 32,
   bpm: [50, 160],
 }
 export const FORM_ROLES = ['intro', 'question', 'answer', 'contrast', 'development', 'variation', 'reprise', 'cadence', 'connective', 'transition']
-const ROLE_RANGES = { lead: [55, 96], counter: [48, 88], pad: [45, 88], arp: [48, 96], bass: [26, 62], accent: [55, 100] }
+const ROLE_RANGES = { lead: [55, 100], counter: [40, 88], pad: [40, 88], arp: [48, 108], bass: [26, 62], accent: [36, 100], inner: [36, 91], perc: [24, 100] }
 const STRONG_TOLERANCE = 24 // ticks; humanization never moves an onset further
 const ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/
-const TOP_KEYS = ['version', 'stateRevision', 'startBar', 'bars', 'ppq', 'meter', 'bpm', 'tonicMidi', 'mode', 'motifId', 'formRole', 'tension', 'chords', 'tracks', 'transition', 'meta']
+const TOP_KEYS = ['version', 'stateRevision', 'startBar', 'bars', 'ppq', 'meter', 'bpm', 'tonicMidi', 'mode', 'motifId', 'formRole', 'tension', 'chords', 'tracks', 'transition', 'meta', 'ritardando', 'space']
 const REQUIRED = ['version', 'stateRevision', 'startBar', 'bars', 'ppq', 'meter', 'bpm', 'tonicMidi', 'mode', 'motifId', 'formRole', 'tension', 'chords', 'tracks']
 
 const isInt = (x) => Number.isInteger(x)
@@ -84,7 +85,14 @@ export function checkStructure(p) {
     p.tracks.forEach((t, i) => {
       const path = `tracks[${i}]`
       if (!isObj(t)) return e.push(`${path}: object required`)
-      unknownKeys(t, ['role', 'patch', 'notes'], path, e)
+      unknownKeys(t, ['role', 'patch', 'notes', 'articulation', 'dynamics'], path, e)
+      if ('articulation' in t && !ARTICULATIONS.includes(t.articulation)) e.push(`${path}.articulation: one of ${ARTICULATIONS.join(', ')}`)
+      if ('dynamics' in t) {
+        const d = t.dynamics
+        const ok = Array.isArray(d) && d.length >= 1 && d.length <= LIMITS.maxDynamics &&
+          d.every((x, j) => Array.isArray(x) && x.length === 2 && isInt(x[0]) && x[0] >= 0 && x[0] <= end && isNum(x[1]) && x[1] >= 0 && x[1] <= 1 && (j === 0 || x[0] >= d[j - 1][0]))
+        if (!ok) e.push(`${path}.dynamics: up to ${LIMITS.maxDynamics} ascending [tick, level 0..1] breakpoints inside the phrase`)
+      }
       if (!ROLES.includes(t.role)) e.push(`${path}.role: one of ${ROLES.join(', ')}`)
       if (!PATCHES.includes(t.patch)) e.push(`${path}.patch: unknown patch "${String(t.patch).slice(0, 32)}"`)
       if (!Array.isArray(t.notes) || t.notes.length > LIMITS.maxNotesPerTrack) return e.push(`${path}.notes: up to ${LIMITS.maxNotesPerTrack} notes`)
@@ -102,6 +110,8 @@ export function checkStructure(p) {
     if (total > LIMITS.maxTotalNotes) e.push(`tracks: more than ${LIMITS.maxTotalNotes} notes in total`)
   }
 
+  if ('ritardando' in p && (!isNum(p.ritardando) || p.ritardando < 0 || p.ritardando > 0.35)) e.push('ritardando: number 0..0.35')
+  if ('space' in p && (!isNum(p.space) || p.space < 0 || p.space > 1)) e.push('space: number 0..1')
   if ('transition' in p) {
     const t = p.transition
     if (!isObj(t)) e.push('transition: object required')
@@ -213,8 +223,8 @@ export function analyzeMusic(plan, ctx = {}) {
       if (n[2] < lo - 6 || n[2] > hi + 6) errors.push(`${t.role}: pitch ${n[2]} far outside range ${lo}..${hi}`)
       else if (n[2] < lo || n[2] > hi) warnings.push(`${t.role}: pitch ${n[2]} outside range ${lo}..${hi}`)
     }
-    // Chromatic notes must be chord tones or resolve by semitone.
-    for (let i = 0; i < t.notes.length; i++) {
+    // Chromatic notes must be chord tones or resolve by semitone (unpitched percussion is exempt).
+    for (let i = 0; i < t.notes.length && t.role !== 'perc'; i++) {
       const n = t.notes[i]
       const pc = mod(n[2], 12)
       if (isDiatonic(pc, tonicPc, plan.mode)) continue

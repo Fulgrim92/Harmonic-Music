@@ -1,6 +1,7 @@
 import { FAMILIES, FAMILY_ORDER } from './families.js'
 import { cloneSkeleton, applyTransform, repairLead } from './transform.js'
 import { realize } from './arranger.js'
+import { orchestrate } from './orchestrator.js'
 import { validatePhrase, contourOf } from './validator.js'
 import { compilePhrase } from './score.js'
 import { createRng, rngNext } from './rng.js'
@@ -211,12 +212,13 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
   let arr = arrangementFor(d, fam, slotBase, idx)
   if (sparse) arr = { bass: Math.min(arr.bass, 1), pad: 1, arp: 0, counter: 0 }
   const prev = structuredClone(d.prev)
-  const plan = realize(sk, fam, arr, {
+  const functional = realize(sk, fam, arr, {
     rng, prev, startBar: d.startBar, revision: d.revision,
     formRole: SLOT_ROLE[slotBase], motifId: `${fam.id}-${sk.motif || 'a'}`,
     tension, quote, transition,
     meta: { family: fam.id, slot, transforms: sk.transforms.slice(0, 8), intent: intent || 'none', key: `${fam.tonicMidi}-${fam.mode}` },
   })
+  const plan = orchestrate(functional, { familyId: fam.id, slotBase, arr })
   return { slot, slotBase, fam, sk, plan, prev, arr }
 }
 
@@ -322,7 +324,7 @@ export function nextBaselineCompiled(d) {
     rng, prev: d.prev, startBar: d.startBar, revision: d.revision, formRole: 'variation', motifId: 'baseline',
     tension: [0.3, 0.3, 0.3, 0.3], quote: null, transition: null, meta: { family: fam.id, slot: 'baseline', transforms: [], intent: 'none', key: 'baseline' },
   })
-  const compiled = compilePhrase(plan)
+  const compiled = compilePhrase(orchestrate(plan, { familyId: fam.id, slotBase: 'baseline', arr: { bass: 1 } }))
   compiled.info = { index: d.phraseIndex, family: fam.id, realm: fam.realm, slot: 'baseline', intent: null, transforms: [], arrangement: null, chords: plan.chords.map((c) => c.symbol), warnings: [], repairs: [] }
   d.startBar += 4
   d.revision++

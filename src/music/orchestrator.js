@@ -1,0 +1,229 @@
+import { TICKS_PER_BAR, PPQ } from './transport.js'
+import { pcAtOrAbove, mod } from './theory.js'
+
+// Orchestration: turns the arranger's functional lines (lead, counter, pad, arp,
+// bass) into sections of the orchestra, by realm palette and intensity tier.
+// Adds doublings (only inside each instrument's range), articulations,
+// hairpin dynamics, structural percussion, ritardando and hall size.
+// Deterministic; the score's notes and harmony are unchanged, only who plays
+// them and how.
+
+// Sounding ranges (MIDI).
+export const RANGES = {
+  glass_piano: [21, 108], harp: [24, 103], warm_pad: [24, 96], felt_bass: [24, 64],
+  violins: [55, 100], violas: [48, 88], cellos: [36, 76], contrabasses: [28, 60], strings_pizz: [28, 88],
+  flute: [60, 98], oboe: [58, 91], clarinet: [50, 91],
+  horn: [41, 77], trumpet: [54, 84], trombone: [40, 72],
+  choir_aah: [48, 79], choir_ooh: [48, 77],
+  timpani: [40, 55], celesta: [60, 108], glockenspiel: [79, 108], cymbal: [0, 127], bass_drum: [0, 127],
+}
+
+// Per realm: hall size and, per tier (0 quiet, 1 middle, 2 full), the
+// instruments for each function. Lead entries are [patch, octave shift] doublings.
+const PALETTES = {
+  lumen: {
+    space: 0.45,
+    lead: [[['glass_piano', 0]], [['glass_piano', 0], ['flute', 12]], [['violins', 0], ['flute', 12]]],
+    counter: [['flute'], ['clarinet'], ['horn']],
+    pad: [['strings'], ['strings'], ['strings', 'choir_ooh']],
+    arp: [['harp'], ['harp'], ['harp', 'celesta']],
+    bass: [['cellos'], ['cellos', 'contrabasses'], ['cellos', 'contrabasses']],
+    pizzBass: false,
+  },
+  river: {
+    space: 0.32,
+    lead: [[['clarinet', 0]], [['flute', 0]], [['violins', 0], ['flute', 12]]],
+    counter: [['horn'], ['horn'], ['cellos']],
+    pad: [['strings'], ['strings'], ['strings', 'horns']],
+    arp: [['harp'], ['harp', 'strings_pizz'], ['harp', 'strings_pizz']],
+    bass: [['contrabasses'], ['contrabasses'], ['cellos', 'contrabasses']],
+    pizzBass: true,
+  },
+  vault: {
+    space: 0.92,
+    lead: [[['oboe', 0]], [['violins', 0]], [['violins', 0], ['trumpet', 0]]],
+    counter: [['horn'], ['cellos'], ['horn']],
+    pad: [['choir_aah'], ['choir_aah', 'strings'], ['choir_aah', 'brass']],
+    arp: [['harp'], ['harp', 'glockenspiel'], ['harp', 'glockenspiel']],
+    bass: [['cellos', 'contrabasses'], ['cellos', 'contrabasses'], ['contrabasses', 'trombone']],
+    pizzBass: false,
+  },
+}
+const LEAD_FALLBACK = ['violins', 'clarinet', 'flute', 'glass_piano']
+const RITARDANDO = { R: 0.12, C: 0.08, T: 0.06, Aa: 0.04 }
+
+function inRange(patch, p) {
+  const r = RANGES[patch]
+  return p >= r[0] && p <= r[1]
+}
+
+function fit(patch, p) {
+  const [lo, hi] = RANGES[patch]
+  while (p < lo) p += 12
+  while (p > hi) p -= 12
+  return p
+}
+
+function bestShift(patch, notes) {
+  let best = 0
+  let bestCount = -1
+  for (const s of [0, -12, 12, -24]) {
+    const c = notes.filter((n) => inRange(patch, n[2] + s)).length
+    if (c > bestCount) { bestCount = c; best = s }
+  }
+  return best
+}
+
+function velClamp(v) {
+  return Math.max(1, Math.min(127, Math.round(v)))
+}
+
+export function tierFor(tension, slotBase) {
+  const t = tension.reduce((a, b) => a + b, 0) / tension.length
+  let tier = t < 0.36 ? 0 : t < 0.58 ? 1 : 2
+  if (slotBase === 'C') tier = 0
+  if (slotBase === 'Dev' || slotBase === 'T') tier = Math.max(tier, 1)
+  return tier
+}
+
+function dynamicsFor(tension, slotBase, tier, role, bars) {
+  const boost = [0, 0.05, 0.1][tier] + (role === 'lead' ? 0.12 : role === 'pad' ? -0.12 : role === 'bass' ? -0.08 : 0)
+  const level = (b) => Math.max(0.15, Math.min(1, 0.35 + 0.55 * tension[Math.min(b, tension.length - 1)] + boost))
+  const out = []
+  for (let b = 0; b < bars; b++) {
+    out.push([b * TICKS_PER_BAR, level(b)])
+    if (role === 'pad') out.push([b * TICKS_PER_BAR + TICKS_PER_BAR / 2, Math.min(1, level(b) + 0.06)])
+  }
+  const end = bars * TICKS_PER_BAR
+  const lastLevel = level(bars - 1)
+  if (['R', 'C', 'Aa'].includes(slotBase)) out.push([end - PPQ / 2, lastLevel * 0.72])
+  else if (slotBase === 'Dev' || slotBase === 'T') out.push([end - PPQ / 2, Math.min(1, lastLevel + 0.15)])
+  return out.map(([t, l]) => [t, Math.round(l * 100) / 100])
+}
+
+// plan: realized plan with functional tracks. ctx: { familyId, slotBase, arr }.
+export function orchestrate(plan, ctx) {
+  const pal = PALETTES[ctx.familyId] || PALETTES.lumen
+  const tier = tierFor(plan.tension, ctx.slotBase)
+  const bars = plan.bars
+  const end = bars * TICKS_PER_BAR
+  const src = Object.fromEntries(plan.tracks.map((t) => [t.role, t]))
+  const tracks = []
+  const dyn = (role) => dynamicsFor(plan.tension, ctx.slotBase, tier, role, bars)
+
+  // Lead: primary instrument (first lead track, which the validator reads), then doublings.
+  if (src.lead) {
+    const notes = src.lead.notes
+    let primary = pal.lead[tier][0][0]
+    if (!notes.every((n) => inRange(primary, n[2]))) primary = LEAD_FALLBACK.find((p) => notes.every((n) => inRange(p, n[2]))) || 'glass_piano'
+    tracks.push({ role: 'lead', patch: primary, articulation: 'legato', dynamics: dyn('lead'), notes: notes.map((n) => n.slice()) })
+    for (const [patch, shift] of pal.lead[tier].slice(1)) {
+      const doubled = notes.filter((n) => inRange(patch, n[2] + shift)).map((n) => [n[0], n[1], n[2] + shift, velClamp(n[3] - 10)])
+      if (doubled.length >= notes.length * 0.6) tracks.push({ role: 'lead', patch, articulation: 'legato', notes: doubled })
+    }
+  }
+
+  // Counter-line.
+  if (src.counter) {
+    const patch = pal.counter[tier][0]
+    const shift = bestShift(patch, src.counter.notes)
+    tracks.push({ role: 'counter', patch, articulation: 'legato', dynamics: dyn('counter'), notes: src.counter.notes.map((n) => [n[0], n[1], fit(patch, n[2] + shift), n[3]]) })
+  }
+
+  // Pad: split by register across sections.
+  if (src.pad) {
+    const byPatch = new Map()
+    const add = (patch, n, velDelta) => {
+      if (!byPatch.has(patch)) byPatch.set(patch, [])
+      byPatch.get(patch).push([n[0], n[1], fit(patch, n[2]), velClamp(n[3] + velDelta)])
+    }
+    const tremolo = tier === 2 && ctx.slotBase === 'Dev' && ctx.familyId !== 'river'
+    pal.pad[tier].forEach((layer, li) => {
+      const velDelta = li === 0 ? -6 : -14
+      for (const n of src.pad.notes) {
+        if (layer === 'strings') add(n[2] < 55 ? 'cellos' : n[2] < 64 ? 'violas' : 'violins', n, velDelta)
+        else if (layer === 'brass') add(n[2] >= 57 ? 'horn' : 'trombone', n, velDelta - 6)
+        else if (layer === 'horns') add('horn', n, velDelta - 8)
+        else add(layer, n, velDelta)
+      }
+    })
+    let first = true
+    for (const [patch, notes] of byPatch) {
+      // Remove octave collisions created by folding into range.
+      const seen = new Set()
+      const unique = notes.filter((n) => {
+        const k = `${n[0]}:${n[2]}`
+        if (seen.has(k)) return false
+        seen.add(k)
+        return true
+      })
+      const isString = ['violins', 'violas', 'cellos'].includes(patch)
+      const track = { role: 'pad', patch, articulation: tremolo && isString ? 'tremolo' : 'sustain', notes: unique }
+      if (first) { track.dynamics = dyn('pad'); first = false }
+      tracks.push(track)
+    }
+  }
+
+  // Arpeggio: harp, with pizzicato or mallet sparkle at higher tiers.
+  if (src.arp) {
+    for (const patch of pal.arp[tier]) {
+      if (patch === 'harp') tracks.push({ role: 'arp', patch, articulation: 'pizzicato', notes: src.arp.notes.map((n) => n.slice()) })
+      else if (patch === 'strings_pizz') tracks.push({ role: 'arp', patch, articulation: 'pizzicato', notes: src.arp.notes.filter((_, i) => i % 2 === 0).map((n) => [n[0], n[1], fit(patch, n[2] - 12), velClamp(n[3] - 14)]) })
+      else {
+        const shift = patch === 'glockenspiel' ? 24 : 12
+        const accents = src.arp.notes.filter((n) => n[0] % (TICKS_PER_BAR / 2) < 30)
+        tracks.push({ role: 'arp', patch, articulation: 'staccato', notes: accents.map((n) => [n[0], n[1], fit(patch, n[2] + shift), velClamp(n[3] - 8)]) })
+      }
+    }
+  }
+
+  // Bass: sustained sections, or pizzicato basses when the pattern pulses.
+  if (src.bass) {
+    const pulsing = ctx.arr && ctx.arr.bass >= 2
+    if (pulsing && pal.pizzBass) {
+      tracks.push({ role: 'bass', patch: 'strings_pizz', articulation: 'pizzicato', dynamics: dyn('bass'), notes: src.bass.notes.map((n) => [n[0], n[1], fit('strings_pizz', n[2]), n[3]]) })
+    } else {
+      let first = true
+      for (const patch of pal.bass[tier]) {
+        const notes = src.bass.notes.map((n) => {
+          const p = patch === 'cellos' && n[2] < 48 ? n[2] + 12 : n[2]
+          return [n[0], n[1], fit(patch, p), velClamp(n[3] - (first ? 0 : 12) - (patch === 'trombone' ? 6 : 0))]
+        })
+        const track = { role: 'bass', patch, articulation: pulsing ? 'marcato' : 'legato', notes }
+        if (first) { track.dynamics = dyn('bass'); first = false }
+        tracks.push(track)
+      }
+    }
+  }
+
+  // Percussion, only at structural moments.
+  const perc = []
+  const rootAt = (tick) => {
+    let c = plan.chords[0]
+    for (const ch of plan.chords) if (ch.bar * TICKS_PER_BAR + (ch.beat || 0) * PPQ <= tick) c = ch
+    return mod(c.pitches[0], 12)
+  }
+  const timp = (tick) => pcAtOrAbove(rootAt(tick), 40) > 55 ? pcAtOrAbove(rootAt(tick), 40) - 12 : pcAtOrAbove(rootAt(tick), 40)
+  if (tier >= 1 && ['R', 'Aa'].includes(ctx.slotBase)) {
+    const rollStart = 2 * TICKS_PER_BAR + TICKS_PER_BAR / 2
+    for (let t = rollStart, k = 0; t < 3 * TICKS_PER_BAR; t += 120, k++) perc.push(['timpani', t, 110, timp(rollStart), 40 + k * 6, 'marcato'])
+    perc.push(['timpani', 3 * TICKS_PER_BAR, 900, timp(3 * TICKS_PER_BAR), 92, 'marcato'])
+    if (ctx.familyId === 'vault' && tier === 2) perc.push(['bass_drum', 3 * TICKS_PER_BAR, 900, 36, 64, 'marcato'])
+  }
+  if (tier === 2 && ctx.slotBase === 'Dev') {
+    for (let b = 0; b < bars; b++) perc.push(['timpani', b * TICKS_PER_BAR, 700, timp(b * TICKS_PER_BAR), 70 + 6 * b, 'marcato'])
+    perc.push(['cymbal', 3 * TICKS_PER_BAR, TICKS_PER_BAR, 60, 58, 'tremolo'])
+  }
+  if (tier >= 1 && ctx.slotBase === 'T') perc.push(['cymbal', 3 * TICKS_PER_BAR, TICKS_PER_BAR, 60, 64, 'tremolo'])
+  const percByPatch = new Map()
+  for (const [patch, t, d, p, v, art] of perc) {
+    if (!percByPatch.has(patch)) percByPatch.set(patch, { art, notes: [] })
+    percByPatch.get(patch).notes.push([t, Math.min(d, end + TICKS_PER_BAR - t), p, velClamp(v)])
+  }
+  for (const [patch, { art, notes }] of percByPatch) tracks.push({ role: 'perc', patch, articulation: art, notes })
+
+  const out = { ...plan, tracks, space: pal.space }
+  const rit = RITARDANDO[ctx.slotBase]
+  if (rit) out.ritardando = rit
+  return out
+}

@@ -1,96 +1,171 @@
 import { PATCH_PARAMS } from './patches.js'
-import { EVENT_STRIDE, ROLES, PATCH_GLASS_PIANO, PATCH_HARP, PATCH_WARM_PAD, PATCH_FELT_BASS } from '../shared/ids.js'
+import { EVENT_STRIDE, ROLES, ARTICULATIONS, CONTROL_EXPRESSION, CONTROL_SPACE } from '../shared/ids.js'
 
 // Pure DSP core, shared by the AudioWorklet and Node offline rendering.
 // Everything is allocated in createEngine; render paths only index typed arrays.
 //
-// Patches (design doc §7):
-//   glass_piano  damped modal partials (rotating phasors, no per-sample sin)
-//   harp         Karplus–Strong string, fractional-delay tuning, body resonance
-//   warm_pad     two detuned additive stacks with slow breathing
-//   felt_bass    three partials with decay-to-sustain and soft saturation
-// Bus: per-role smoothed gains, 8-line FDN reverb, DC blocker, soft limiter.
+// Voice kinds (see patches.js): modal, ks, pad, bass, additive, noise.
+// All phasor-based kinds share one bank: z = re + i*im is rotated by c each
+// sample and contributes im * amp. Additive voices keep |z| = 1 and ramp amp
+// per block (dynamics, vibrato, scoop, tremolo); modal voices decay through |c| < 1.
+// Buses: dry, section (ensemble chorus), plucked-string body, early reflections +
+// 8-line FDN hall whose size follows CONTROL_SPACE, DC blocker, soft limiter.
 
-export const MAX_VOICES = 32
-export const EVENT_CAP = 2048
+export const MAX_VOICES = 56
+export const EVENT_CAP = 4096
 const MAX_BLOCK = 1024
-const NP = 7 // piano partials: 6 harmonic + strike
-const NH = 8 // pad harmonics per stack
-const NPAD = NH * 2
-const NB = 3 // bass partials
+const HMAX = 16
 const KS_LEN = 4096
 const FDN_N = 8
 const FDN_MS = [29.7, 37.1, 41.1, 43.7, 47.9, 53.3, 59.1, 67.3]
 const FDN_MAX = 8192
-const PREDELAY_MAX = 4096
-const PREDELAY_S = 0.018
-const RT60 = 2.6
-const REVERB_DAMP = 0.32
-const REVERB_WET = 0.55
-const MASTER_GAIN = 1.1
+const PRE_MAX = 8192
+const CHORUS_MAX = 4096
+const ER_MS = [7.1, 11.3, 17.9, 23.4, 31.7, 41.2]
+const ER_GAIN = [0.5, -0.42, 0.36, -0.3, 0.25, -0.2]
+const REVERB_DAMP = 0.3
+const MASTER_GAIN = 0.6
 const TWO_PI = Math.PI * 2
 const PAD_FORMANT = [1, 1.35, 1.15, 0.8, 0.6, 0.45, 0.35, 0.28]
 const BASS_AMPS = [1, 0.32, 0.1]
+const MAX_PARTIAL_HZ = 9000
+
+const K_MODAL = 0
+const K_KS = 1
+const K_PAD = 2
+const K_BASS = 3
+const K_ADD = 4
+const K_NOISE = 5
+const KIND_IDS = { modal: K_MODAL, ks: K_KS, pad: K_PAD, bass: K_BASS, additive: K_ADD, noise: K_NOISE }
+const KIND = PATCH_PARAMS.map((p) => KIND_IDS[p.kind])
+const ART_LEGATO = ARTICULATIONS.indexOf('legato')
+const ART_MARCATO = ARTICULATIONS.indexOf('marcato')
+const ART_STACCATO = ARTICULATIONS.indexOf('staccato')
+const ART_TREMOLO = ARTICULATIONS.indexOf('tremolo')
 
 export function createEngine(sampleRate) {
   const sr = sampleRate
+  const V = MAX_VOICES
+  const B = V * HMAX
   const fdnLen = new Int32Array(FDN_N)
-  const fdnG = new Float64Array(FDN_N)
-  for (let j = 0; j < FDN_N; j++) {
-    fdnLen[j] = Math.min(FDN_MAX - 1, Math.round((FDN_MS[j] / 1000) * sr))
-    fdnG[j] = Math.pow(10, (-3 * fdnLen[j]) / (RT60 * sr))
-  }
-  return {
+  for (let j = 0; j < FDN_N; j++) fdnLen[j] = Math.min(FDN_MAX - 1, Math.round((FDN_MS[j] / 1000) * sr))
+  const eng = {
     sampleRate: sr,
-    // Pending events; a slot is free when evUsed is 0.
+    quality: 1,
     evStart: new Float64Array(EVENT_CAP), evDur: new Float64Array(EVENT_CAP),
     evPitch: new Float32Array(EVENT_CAP), evVel: new Float32Array(EVENT_CAP),
-    evPatch: new Uint8Array(EVENT_CAP), evRole: new Uint8Array(EVENT_CAP),
+    evPatch: new Uint8Array(EVENT_CAP), evRole: new Uint8Array(EVENT_CAP), evArt: new Uint8Array(EVENT_CAP),
     evUsed: new Uint8Array(EVENT_CAP), evCount: 0,
-    // Voice state. vState: 0 idle, 1 attack, 2 sustain, 3 release.
-    vState: new Uint8Array(MAX_VOICES), vPatch: new Uint8Array(MAX_VOICES), vRole: new Uint8Array(MAX_VOICES),
-    vStart: new Float64Array(MAX_VOICES), vOff: new Float64Array(MAX_VOICES), vAge: new Float64Array(MAX_VOICES), vMaxAge: new Float64Array(MAX_VOICES),
-    vEnv: new Float64Array(MAX_VOICES), vAttackInc: new Float64Array(MAX_VOICES), vRelCoef: new Float64Array(MAX_VOICES),
-    vLevel: new Float64Array(MAX_VOICES), vLevelCoef: new Float64Array(MAX_VOICES), vSustain: new Float64Array(MAX_VOICES),
-    vGainL: new Float64Array(MAX_VOICES), vGainR: new Float64Array(MAX_VOICES), vSend: new Float64Array(MAX_VOICES),
-    vLfo: new Float64Array(MAX_VOICES), vLfoInc: new Float64Array(MAX_VOICES),
-    // Phasor banks (piano, pad, bass): z = re + i*im, rotated by c each sample.
-    pRe: new Float64Array(MAX_VOICES * NP), pIm: new Float64Array(MAX_VOICES * NP), pCr: new Float64Array(MAX_VOICES * NP), pCi: new Float64Array(MAX_VOICES * NP),
-    hRe: new Float64Array(MAX_VOICES * NPAD), hIm: new Float64Array(MAX_VOICES * NPAD), hCr: new Float64Array(MAX_VOICES * NPAD), hCi: new Float64Array(MAX_VOICES * NPAD), hAmp: new Float64Array(MAX_VOICES * NPAD),
-    bRe: new Float64Array(MAX_VOICES * NB), bIm: new Float64Array(MAX_VOICES * NB), bCr: new Float64Array(MAX_VOICES * NB), bCi: new Float64Array(MAX_VOICES * NB), bAmp: new Float64Array(MAX_VOICES * NB),
+    // Voices. vState: 0 idle, 1 attack, 2 sustain, 3 release.
+    vState: new Uint8Array(V), vPatch: new Uint8Array(V), vKind: new Uint8Array(V), vRole: new Uint8Array(V), vArt: new Uint8Array(V), vBus: new Uint8Array(V),
+    vStart: new Float64Array(V), vOff: new Float64Array(V), vAge: new Float64Array(V), vMaxAge: new Float64Array(V),
+    vEnv: new Float64Array(V), vAttackInc: new Float64Array(V), vRelCoef: new Float64Array(V),
+    vLevel: new Float64Array(V), vLevelCoef: new Float64Array(V), vSustain: new Float64Array(V),
+    vGainL: new Float64Array(V), vGainR: new Float64Array(V), vSend: new Float64Array(V), vVel: new Float64Array(V),
+    vH: new Int32Array(V), vF0: new Float64Array(V),
+    vVibPhase: new Float64Array(V), vVibInc: new Float64Array(V), vVibDepth: new Float64Array(V), vVibDelay: new Float64Array(V),
+    vScoop: new Float64Array(V), vScoopCoef: new Float64Array(V), vTrem: new Float64Array(V), vAccent: new Float64Array(V),
+    vLfo: new Float64Array(V), vLfoInc: new Float64Array(V),
+    vNoiseAmp: new Float64Array(V), vNa1: new Float64Array(V), vNa2: new Float64Array(V), vNa3: new Float64Array(V), vN1: new Float64Array(V), vN2: new Float64Array(V),
+    vMallet: new Float64Array(V), vMalletCoef: new Float64Array(V), vMalletLp: new Float64Array(V),
+    // Shared phasor bank.
+    zRe: new Float64Array(B), zIm: new Float64Array(B), cRe: new Float64Array(B), cIm: new Float64Array(B),
+    pAmp: new Float64Array(B), pInc: new Float64Array(B), pPP: new Float64Array(B), pFF: new Float64Array(B),
     // Karplus–Strong strings.
-    ksBuf: new Float32Array(MAX_VOICES * KS_LEN), ksLen: new Int32Array(MAX_VOICES), ksPos: new Int32Array(MAX_VOICES),
-    ksA: new Float64Array(MAX_VOICES), ksX1: new Float64Array(MAX_VOICES), ksY1: new Float64Array(MAX_VOICES), ksLast: new Float64Array(MAX_VOICES), ksG: new Float64Array(MAX_VOICES),
+    ksBuf: new Float32Array(V * KS_LEN), ksLen: new Int32Array(V), ksPos: new Int32Array(V),
+    ksA: new Float64Array(V), ksX1: new Float64Array(V), ksY1: new Float64Array(V), ksLast: new Float64Array(V), ksG: new Float64Array(V),
     noise: new Uint32Array([0x9e3779b9]),
     // Buses.
-    mixL: new Float32Array(MAX_BLOCK), mixR: new Float32Array(MAX_BLOCK), send: new Float32Array(MAX_BLOCK), body: new Float32Array(MAX_BLOCK),
+    mixL: new Float32Array(MAX_BLOCK), mixR: new Float32Array(MAX_BLOCK), secL: new Float32Array(MAX_BLOCK), secR: new Float32Array(MAX_BLOCK),
+    send: new Float32Array(MAX_BLOCK), body: new Float32Array(MAX_BLOCK),
     bodyState: new Float64Array(8), bodyCoef: bodyCoefficients(sr),
     roleGain: new Float64Array(ROLES.length).fill(1), roleTarget: new Float64Array(ROLES.length).fill(1),
-    preBuf: new Float32Array(PREDELAY_MAX), prePos: 0, preLen: Math.min(PREDELAY_MAX - 1, Math.round(PREDELAY_S * sr)),
-    fdnBuf: new Float32Array(FDN_N * FDN_MAX), fdnLen, fdnPos: new Int32Array(FDN_N), fdnG, fdnLp: new Float64Array(FDN_N), fdnTmp: new Float64Array(FDN_N),
+    exprFrom: new Float64Array(ROLES.length).fill(0.6), exprTo: new Float64Array(ROLES.length).fill(0.6),
+    exprT0: new Float64Array(ROLES.length), exprT1: new Float64Array(ROLES.length), exprNow: new Float64Array(ROLES.length).fill(0.6),
+    chL: new Float32Array(CHORUS_MAX), chR: new Float32Array(CHORUS_MAX), chPos: 0, chPhase: 0,
+    preBuf: new Float32Array(PRE_MAX), prePos: 0,
+    fdnBuf: new Float32Array(FDN_N * FDN_MAX), fdnLen, fdnPos: new Int32Array(FDN_N), fdnG: new Float64Array(FDN_N), fdnLp: new Float64Array(FDN_N), fdnTmp: new Float64Array(FDN_N),
+    space: 0.4, spaceTarget: 0.4, rt60: 0, wet: 0, preFrames: 0,
     dcX: new Float64Array(2), dcY: new Float64Array(2),
     stats: { dropped: 0, late: 0, stolen: 0, maxActive: 0, maxPending: 0, peakPreLimiter: 0, nonFinite: 0 },
   }
+  updateSpace(eng, true)
+  return eng
 }
 
-// Two band-pass resonances (RBJ constant-peak) that give the harp a wooden body.
+function updateSpace(eng, force) {
+  const s = eng.space
+  const rt = 1.3 + 3.7 * s
+  if (!force && Math.abs(rt - eng.rt60) < 0.01) return
+  eng.rt60 = rt
+  eng.wet = 0.28 + 0.5 * s
+  eng.preFrames = Math.round((0.012 + 0.02 * s) * eng.sampleRate)
+  for (let j = 0; j < FDN_N; j++) eng.fdnG[j] = Math.pow(10, (-3 * eng.fdnLen[j]) / (rt * eng.sampleRate))
+}
+
+// Two band-pass resonances (RBJ constant-peak) that give plucked strings a body.
 function bodyCoefficients(sr) {
-  const out = new Float64Array(10)
+  const out = new Float64Array(6)
   const set = (o, f, q) => {
     const w = (TWO_PI * f) / sr
     const alpha = Math.sin(w) / (2 * q)
     const a0 = 1 + alpha
-    out[o] = alpha / a0 // b0 (b1 = 0, b2 = -b0)
-    out[o + 1] = (-2 * Math.cos(w)) / a0 // a1
-    out[o + 2] = (1 - alpha) / a0 // a2
+    out[o] = alpha / a0
+    out[o + 1] = (-2 * Math.cos(w)) / a0
+    out[o + 2] = (1 - alpha) / a0
   }
   set(0, 190, 2.2)
   set(3, 440, 3.0)
   return out
 }
 
+// Exercises every patch, articulation and control on the given engine so the
+// JavaScript engine compiles all render paths before real playback, then resets
+// it to silence. Without it the first appearance of an instrument kind costs a
+// few over-budget blocks. Warming the real engine (not a throwaway copy) means
+// no large buffers become garbage later. Call once at startup, never from process().
+export function warmUp(e, seconds = 0.6) {
+  const sampleRate = e.sampleRate
+  const n = PATCH_PARAMS.length * ARTICULATIONS.length + 2
+  const batch = new Float64Array(n * EVENT_STRIDE)
+  let k = 0
+  const put = (start, dur, pitch, vel, patch, role, art) => batch.set([start, dur, pitch, vel, patch, role, art], EVENT_STRIDE * k++)
+  put(0, sampleRate * 0.2, 0.5, 0, CONTROL_EXPRESSION, 0, 0)
+  put(0, 0, 0.8, 0, CONTROL_SPACE, 0, 0)
+  for (let p = 0; p < PATCH_PARAMS.length; p++) {
+    for (let a = 0; a < ARTICULATIONS.length; a++) put((p * 7 + a) * 64, sampleRate * 0.15, 48 + ((p * 5 + a) % 24), 90, p, a % ROLES.length, a)
+  }
+  enqueueEvents(e, batch, k)
+  const L = new Float32Array(128)
+  const R = new Float32Array(128)
+  for (let f = 0; f < seconds * sampleRate; f += 128) renderBlock(e, f, L, R, 128)
+  resetEngine(e)
+}
+
+// Returns an engine to silence without reallocating anything.
+export function resetEngine(e) {
+  e.vState.fill(0)
+  e.evUsed.fill(0)
+  e.evCount = 0
+  for (const buf of [e.ksBuf, e.chL, e.chR, e.preBuf, e.fdnBuf, e.fdnLp, e.bodyState, e.dcX, e.dcY]) buf.fill(0)
+  e.exprFrom.fill(0.6)
+  e.exprTo.fill(0.6)
+  e.exprNow.fill(0.6)
+  e.exprT0.fill(0)
+  e.exprT1.fill(0)
+  e.space = e.spaceTarget = 0.4
+  updateSpace(e, true)
+  const s = e.stats
+  s.dropped = s.late = s.stolen = s.maxActive = s.maxPending = s.peakPreLimiter = s.nonFinite = 0
+}
+
 export function setRoleMute(eng, role, muted) {
   if (role >= 0 && role < ROLES.length) eng.roleTarget[role] = muted ? 0 : 1
+}
+
+// 1 = full partial counts, 0 = economy (at most 8 partials per voice).
+export function setQuality(eng, q) {
+  eng.quality = q ? 1 : 0
 }
 
 export function enqueueEvents(eng, batch, count) {
@@ -108,6 +183,7 @@ export function enqueueEvents(eng, batch, count) {
     eng.evVel[slot] = batch[b + 3]
     eng.evPatch[slot] = batch[b + 4]
     eng.evRole[slot] = batch[b + 5]
+    eng.evArt[slot] = batch[b + 6]
     eng.evUsed[slot] = 1
     eng.evCount++
   }
@@ -128,8 +204,7 @@ function allocVoice(eng) {
   let bestScore = Infinity
   for (let v = 0; v < MAX_VOICES; v++) {
     if (eng.vState[v] === 0) return v
-    const loud = eng.vEnv[v] * eng.vLevel[v]
-    const score = loud * (eng.vState[v] === 3 ? 0.25 : 1)
+    const score = eng.vEnv[v] * eng.vLevel[v] * (eng.vState[v] === 3 ? 0.25 : 1)
     if (score < bestScore) {
       bestScore = score
       best = v
@@ -139,61 +214,162 @@ function allocVoice(eng) {
   return best
 }
 
+function setNoiseFilter(eng, v, fc, q) {
+  const g = Math.tan((Math.PI * Math.min(fc, 0.45 * eng.sampleRate)) / eng.sampleRate)
+  const k = 1 / q
+  const a1 = 1 / (1 + g * (g + k))
+  eng.vNa1[v] = a1
+  eng.vNa2[v] = g * a1
+  eng.vNa3[v] = g * g * a1
+  eng.vN1[v] = 0
+  eng.vN2[v] = 0
+}
+
+function formantGain(P, f) {
+  let e = P.floor
+  for (const [F, g, bw] of P.formants) {
+    const x = (f - F) / bw
+    e += g / (1 + x * x)
+  }
+  return e
+}
+
+function exprAt(eng, role, frame) {
+  const t1 = eng.exprT1[role]
+  if (frame >= t1) return eng.exprTo[role]
+  const t0 = eng.exprT0[role]
+  if (frame <= t0) return eng.exprFrom[role]
+  return eng.exprFrom[role] + ((eng.exprTo[role] - eng.exprFrom[role]) * (frame - t0)) / (t1 - t0)
+}
+
+function applyControl(eng, slot) {
+  const kind = eng.evPatch[slot]
+  if (kind === CONTROL_EXPRESSION) {
+    const r = eng.evRole[slot]
+    if (r >= ROLES.length) return
+    const t0 = eng.evStart[slot]
+    eng.exprFrom[r] = exprAt(eng, r, t0)
+    eng.exprTo[r] = Math.max(0, Math.min(1, eng.evPitch[slot]))
+    eng.exprT0[r] = t0
+    eng.exprT1[r] = t0 + Math.max(1, eng.evDur[slot])
+  } else if (kind === CONTROL_SPACE) {
+    eng.spaceTarget = Math.max(0, Math.min(1, eng.evPitch[slot]))
+  }
+}
+
+function setDecayingPartial(eng, i, fk, amp, t60) {
+  const r = Math.exp(-6.9078 / (t60 * eng.sampleRate))
+  const w = (TWO_PI * fk) / eng.sampleRate
+  eng.cRe[i] = r * Math.cos(w)
+  eng.cIm[i] = r * Math.sin(w)
+  eng.zRe[i] = amp
+  eng.zIm[i] = 0
+  eng.pAmp[i] = 1
+  eng.pInc[i] = 0
+}
+
+function setUnitPartial(eng, i, fk, phase) {
+  const w = (TWO_PI * fk) / eng.sampleRate
+  eng.cRe[i] = Math.cos(w)
+  eng.cIm[i] = Math.sin(w)
+  eng.zRe[i] = Math.cos(phase)
+  eng.zIm[i] = Math.sin(phase)
+  eng.pInc[i] = 0
+}
+
 function startVoice(eng, v, slot) {
   const sr = eng.sampleRate
   const pitch = eng.evPitch[slot]
   const vel = Math.max(0.01, Math.min(1, eng.evVel[slot] / 127))
-  const patch = eng.evPatch[slot] < PATCH_PARAMS.length ? eng.evPatch[slot] : PATCH_GLASS_PIANO
+  const patch = eng.evPatch[slot] < PATCH_PARAMS.length ? eng.evPatch[slot] : 0
   const P = PATCH_PARAMS[patch]
-  const f = 440 * Math.pow(2, (pitch - 69) / 12)
-  const nyq = 0.45 * sr
+  const kind = KIND[patch]
+  const art = eng.evArt[slot]
+  const f = P.fixedHz || 440 * Math.pow(2, (pitch - 69) / 12)
+  const nyq = Math.min(0.45 * sr, MAX_PARTIAL_HZ)
+  const base = v * HMAX
   eng.vPatch[v] = patch
+  eng.vKind[v] = kind
   eng.vRole[v] = eng.evRole[slot]
+  eng.vArt[v] = art
+  eng.vBus[v] = P.bus === 'section' ? 1 : 0
   eng.vStart[v] = eng.evStart[slot]
   eng.vOff[v] = eng.evStart[slot] + eng.evDur[slot]
   eng.vAge[v] = 0
   eng.vMaxAge[v] = Infinity
   eng.vEnv[v] = 0
   eng.vState[v] = 1
-  eng.vAttackInc[v] = P.attack > 0 ? 1 / (P.attack * sr) : 1
-  eng.vRelCoef[v] = Math.exp(-6.9078 / (P.release * sr)) // release = seconds to -60 dB
+  eng.vVel[v] = vel
+  eng.vF0[v] = f
+  eng.vH[v] = 0
+  eng.vNoiseAmp[v] = 0
+  eng.vMallet[v] = 0
+  eng.vAccent[v] = 0
+  eng.vScoop[v] = 0
+  eng.vScoopCoef[v] = 1
   eng.vLevel[v] = 1
   eng.vLevelCoef[v] = 1
   eng.vSustain[v] = 1
-  const pan = Math.max(-1, Math.min(1, (pitch - 64) / 30)) * P.pan
-  const gain = P.gain * Math.pow(vel, 1.5)
+  let attack = P.attack
+  let release = P.release
+  if (kind === K_ADD) {
+    attack = P.attack[ARTICULATIONS[art]] || P.attack.legato
+    if (art === ART_STACCATO) release = Math.min(release, 0.09)
+  }
+  eng.vAttackInc[v] = attack > 0 ? 1 / (attack * sr) : 1
+  eng.vRelCoef[v] = Math.exp(-6.9078 / (release * sr))
+  const seat = P.panSpread !== undefined
+  const pos = Math.max(-1, Math.min(1, (pitch - 64) / 30))
+  const pan = Math.max(-1, Math.min(1, seat ? P.pan + pos * P.panSpread : pos * P.pan))
+  const gain = kind === K_ADD || kind === K_NOISE ? P.gain : P.gain * Math.pow(vel, kind === K_MODAL && !P.harmonicPiano ? 1.3 : 1.5)
   eng.vGainL[v] = gain * Math.cos((pan + 1) * Math.PI * 0.25)
   eng.vGainR[v] = gain * Math.sin((pan + 1) * Math.PI * 0.25)
   eng.vSend[v] = P.reverb
 
-  if (patch === PATCH_GLASS_PIANO) {
-    const t1 = Math.max(0.5, Math.min(10, P.decay * Math.pow(2, -(pitch - 60) / 30)))
-    const bright = Math.min(0.92, P.brightness * (0.55 + 0.6 * vel))
-    for (let k = 1; k <= NP; k++) {
-      const i = v * NP + k - 1
-      let fk
-      let amp
-      let t
-      if (k < NP) {
-        fk = f * k * Math.sqrt(1 + P.inharmonicity * k * k)
-        amp = Math.pow(k, -1.35) * Math.pow(bright, k - 1)
-        t = t1 / (1 + 0.55 * Math.pow(k - 1, 1.3))
-      } else {
-        fk = f * 11.3 // inharmonic strike component, gone in ~30 ms
-        amp = 0.06 * vel
-        t = 0.03
+  if (kind === K_MODAL) {
+    let count
+    let maxT = 0
+    if (P.harmonicPiano) {
+      count = 7
+      const t1 = Math.max(0.5, Math.min(10, P.decay * Math.pow(2, -(pitch - 60) / 30)))
+      const bright = Math.min(0.92, P.brightness * (0.55 + 0.6 * vel))
+      for (let k = 1; k <= count; k++) {
+        let fk
+        let amp
+        let t
+        if (k < count) {
+          fk = f * k * Math.sqrt(1 + P.inharmonicity * k * k)
+          amp = Math.pow(k, -1.35) * Math.pow(bright, k - 1)
+          t = t1 / (1 + 0.55 * Math.pow(k - 1, 1.3))
+        } else {
+          fk = f * 11.3 // inharmonic strike component, gone in ~30 ms
+          amp = 0.06 * vel
+          t = 0.03
+        }
+        if (fk >= 0.45 * sr) amp = 0
+        setDecayingPartial(eng, base + k - 1, fk, amp, t)
+        if (t > maxT) maxT = t
       }
-      if (fk >= nyq) amp = 0
-      const r = Math.exp(-6.9078 / (t * sr))
-      const w = (TWO_PI * fk) / sr
-      eng.pCr[i] = r * Math.cos(w)
-      eng.pCi[i] = r * Math.sin(w)
-      eng.pRe[i] = amp
-      eng.pIm[i] = 0
+    } else {
+      count = P.ratios.length
+      const pitchScale = P.fixedHz ? 1 : Math.pow(2, -(pitch - 60) / 48)
+      const bright = 0.5 + 0.5 * vel
+      for (let k = 0; k < count; k++) {
+        const fk = f * P.ratios[k]
+        let amp = P.amps[k] * (k === 0 ? 1 : Math.pow(bright, k))
+        if (fk >= 0.45 * sr) amp = 0
+        const t = P.decays[k] * pitchScale
+        setDecayingPartial(eng, base + k, fk, amp, t)
+        if (t > maxT) maxT = t
+      }
+      eng.vMallet[v] = P.mallet[0] * vel
+      eng.vMalletCoef[v] = Math.exp(-1 / (P.mallet[1] * sr))
+      eng.vMalletLp[v] = 0
     }
-    eng.vMaxAge[v] = t1 * 1.2 * sr
-  } else if (patch === PATCH_HARP) {
-    const t60 = Math.max(0.4, P.t60 * Math.pow(2, -(pitch - 60) / 36))
+    eng.vH[v] = count
+    eng.vMaxAge[v] = maxT * 1.2 * sr
+  } else if (kind === K_KS) {
+    const t60 = Math.max(0.3, P.t60 * Math.pow(2, -(pitch - 60) / 36))
     const d = Math.min(KS_LEN - 2, sr / f - 0.5)
     let D = Math.floor(d)
     let frac = d - D
@@ -201,79 +377,119 @@ function startVoice(eng, v, slot) {
     eng.ksLen[v] = D
     eng.ksPos[v] = 0
     eng.ksA[v] = (1 - frac) / (1 + frac)
-    eng.ksX1[v] = 0
-    eng.ksY1[v] = 0
-    eng.ksLast[v] = 0
     eng.ksG[v] = Math.pow(10, -3 / (f * t60))
-    // Excitation: the string's initial displacement, a triangle peaking at the
-    // pick position (continuous across the loop wrap, so no per-period click),
-    // plus a little windowed noise for finger texture. Then a periodic one-pole
+    // Excitation: triangle displacement at the pick point (continuous across
+    // the loop wrap) plus a little windowed noise, then a periodic one-pole
     // low-pass whose cutoff rises with velocity. Zero mean, unit peak.
-    const base = v * KS_LEN
+    const kb = v * KS_LEN
     const beta = P.pickPosition
     const grit = 0.08 * P.brightness
     for (let n = 0; n < D; n++) {
       const x = n / D
       const tri = x < beta ? x / beta : (1 - x) / (1 - beta)
-      eng.ksBuf[base + n] = tri + grit * noise(eng) * Math.sin(Math.PI * x)
+      eng.ksBuf[kb + n] = tri + grit * noise(eng) * Math.sin(Math.PI * x)
     }
     const c = 0.15 + 0.5 * vel * P.brightness
-    let y = eng.ksBuf[base + D - 1]
+    let y = eng.ksBuf[kb + D - 1]
     for (let pass = 0; pass < 2; pass++) {
       for (let n = 0; n < D; n++) {
-        y += c * (eng.ksBuf[base + n] - y)
-        if (pass === 1) eng.ksBuf[base + n] = y
+        y += c * (eng.ksBuf[kb + n] - y)
+        if (pass === 1) eng.ksBuf[kb + n] = y
       }
     }
     let mean = 0
-    for (let n = 0; n < D; n++) mean += eng.ksBuf[base + n]
+    for (let n = 0; n < D; n++) mean += eng.ksBuf[kb + n]
     mean /= D
     let peak = 1e-9
     for (let n = 0; n < D; n++) {
-      eng.ksBuf[base + n] -= mean
-      const a = Math.abs(eng.ksBuf[base + n])
+      eng.ksBuf[kb + n] -= mean
+      const a = Math.abs(eng.ksBuf[kb + n])
       if (a > peak) peak = a
     }
-    for (let n = 0; n < D; n++) eng.ksBuf[base + n] /= peak
+    for (let n = 0; n < D; n++) eng.ksBuf[kb + n] /= peak
     // Start the loop filters in their periodic steady state (no glitch at the first wrap).
-    eng.ksLast[v] = eng.ksBuf[base + D - 1]
-    eng.ksX1[v] = eng.ksBuf[base + D - 1]
-    eng.ksY1[v] = eng.ksBuf[base + D - 1]
+    eng.ksLast[v] = eng.ksBuf[kb + D - 1]
+    eng.ksX1[v] = eng.ksBuf[kb + D - 1]
+    eng.ksY1[v] = eng.ksBuf[kb + D - 1]
     eng.vMaxAge[v] = t60 * 1.1 * sr
-  } else if (patch === PATCH_WARM_PAD) {
+  } else if (kind === K_PAD) {
     const bright = 0.6 + 0.4 * vel
+    const nh = 8
     for (let s = 0; s < 2; s++) {
       const detune = Math.pow(2, ((s === 0 ? -0.5 : 0.5) * P.detuneCents) / 1200)
-      for (let k = 1; k <= NH; k++) {
-        const i = v * NPAD + s * NH + k - 1
+      for (let k = 1; k <= nh; k++) {
+        const i = base + s * nh + k - 1
         const fk = f * k * detune
         let amp = (Math.pow(k, -P.tilt) * PAD_FORMANT[k - 1] * Math.pow(bright, k - 1)) / 2
-        if (k > P.harmonics || fk >= nyq) amp = 0
-        const w = (TWO_PI * fk) / sr
-        const phase = k * 1.7 + s * 2.3 + v * 0.61
-        eng.hCr[i] = Math.cos(w)
-        eng.hCi[i] = Math.sin(w)
-        eng.hRe[i] = amp * Math.cos(phase)
-        eng.hIm[i] = amp * Math.sin(phase)
-        eng.hAmp[i] = amp
+        if (k > P.harmonics || fk >= 0.45 * sr) amp = 0
+        setUnitPartial(eng, i, fk, k * 1.7 + s * 2.3 + v * 0.61)
+        eng.pAmp[i] = amp
       }
     }
+    eng.vH[v] = 2 * nh
     eng.vLfo[v] = v * 0.9
     eng.vLfoInc[v] = (TWO_PI * (0.13 + 0.01 * (v % 8))) / sr
-  } else {
-    for (let k = 1; k <= NB; k++) {
-      const i = v * NB + k - 1
+  } else if (kind === K_BASS) {
+    for (let k = 1; k <= 3; k++) {
+      const i = base + k - 1
       const fk = f * k
-      const amp = fk < nyq ? BASS_AMPS[k - 1] * (k === 1 ? 1 : 0.6 + 0.4 * vel) : 0
-      const w = (TWO_PI * fk) / sr
-      eng.bCr[i] = Math.cos(w)
-      eng.bCi[i] = Math.sin(w)
-      eng.bRe[i] = amp
-      eng.bIm[i] = 0
-      eng.bAmp[i] = amp
+      setUnitPartial(eng, i, fk, 0)
+      eng.pAmp[i] = fk < 0.45 * sr ? BASS_AMPS[k - 1] * (k === 1 ? 1 : 0.6 + 0.4 * vel) : 0
     }
+    eng.vH[v] = 3
     eng.vSustain[v] = P.sustain
     eng.vLevelCoef[v] = Math.exp(-1 / (P.decay * sr))
+  } else if (kind === K_ADD) {
+    // Source-filter spectrum at pp and ff; amplitudes ramp from 0 under the envelope.
+    let count = Math.min(P.partials, eng.quality ? HMAX : 8)
+    while (count > 1 && f * count > nyq) count--
+    let sumPP = 0
+    let sumFF = 0
+    for (let k = 1; k <= count; k++) {
+      const i = base + k - 1
+      const fk = f * k
+      let shape = formantGain(P, fk)
+      if (P.evenLow !== undefined && k % 2 === 0) shape *= pitch < P.evenSplit ? P.evenLow : P.evenHigh
+      const pp = Math.pow(k, -P.slopePP) * shape
+      const ff = Math.pow(k, -P.slopeFF) * shape
+      eng.pPP[i] = pp
+      eng.pFF[i] = ff
+      sumPP += pp * pp
+      sumFF += ff * ff
+      setUnitPartial(eng, i, fk, k * 0.83 + v * 1.37)
+      eng.pAmp[i] = 0
+    }
+    const nPP = 1 / Math.sqrt(sumPP || 1)
+    const nFF = 1 / Math.sqrt(sumFF || 1)
+    for (let k = 0; k < count; k++) {
+      eng.pPP[base + k] *= nPP
+      eng.pFF[base + k] *= nFF
+    }
+    eng.vH[v] = count
+    const vib = P.vibrato
+    eng.vVibDepth[v] = vib[0]
+    eng.vVibInc[v] = (TWO_PI * vib[1] * (0.96 + (0.08 * ((v * 7) % 5)) / 4)) / sr
+    eng.vVibPhase[v] = v * 1.9
+    eng.vVibDelay[v] = vib[2] * sr
+    if (P.scoop) {
+      eng.vScoop[v] = art === ART_LEGATO ? P.scoop[0] * 0.4 : P.scoop[0]
+      eng.vScoopCoef[v] = Math.exp(-1 / (P.scoop[1] * sr))
+    }
+    eng.vAccent[v] = art === ART_MARCATO ? 0.45 : 0
+    eng.vTrem[v] = 0
+    if (P.noise) {
+      eng.vNoiseAmp[v] = P.noise[0]
+      setNoiseFilter(eng, v, P.noise[1], P.noise[2])
+    }
+  } else {
+    // Noise (cymbal): roll/swell when tremolo, otherwise a crash.
+    const swell = art === ART_TREMOLO ? Math.max(0.05, eng.evDur[slot] / sr) : P.attack
+    eng.vAttackInc[v] = 1 / (swell * sr)
+    eng.vOff[v] = eng.evStart[slot] + Math.max(eng.evDur[slot], swell * sr) + P.ring * sr * 0.5
+    eng.vLevelCoef[v] = Math.exp(-6.9078 / (P.ring * sr))
+    eng.vNoiseAmp[v] = vel
+    setNoiseFilter(eng, v, P.center, P.q)
+    eng.vMaxAge[v] = (swell + P.ring * 1.5) * sr
   }
 }
 
@@ -290,34 +506,53 @@ function renderChunk(eng, blockFrame, outL, outR, off, n) {
   const stats = eng.stats
   const mixL = eng.mixL
   const mixR = eng.mixR
+  const secL = eng.secL
+  const secR = eng.secR
   const send = eng.send
   const body = eng.body
-  for (let i = 0; i < n; i++) { mixL[i] = 0; mixR[i] = 0; send[i] = 0; body[i] = 0 }
-  for (let r = 0; r < eng.roleGain.length; r++) {
+  for (let i = 0; i < n; i++) { mixL[i] = 0; mixR[i] = 0; secL[i] = 0; secR[i] = 0; send[i] = 0; body[i] = 0 }
+  const mid = blockFrame + n * 0.5
+  for (let r = 0; r < ROLES.length; r++) {
     const g = eng.roleGain[r] + (eng.roleTarget[r] - eng.roleGain[r]) * 0.25
     eng.roleGain[r] = Math.abs(g - eng.roleTarget[r]) < 1e-4 ? eng.roleTarget[r] : g
+    eng.exprNow[r] = exprAt(eng, r, mid)
   }
+  eng.space += (eng.spaceTarget - eng.space) * Math.min(1, n / (1.5 * sr))
+  updateSpace(eng, false)
 
   const blockEnd = blockFrame + n
   if (eng.evCount > 0) {
     for (let slot = 0; slot < EVENT_CAP; slot++) {
       if (eng.evUsed[slot] === 0 || eng.evStart[slot] >= blockEnd) continue
-      if (eng.evStart[slot] < blockFrame - 1) stats.late++
-      startVoice(eng, allocVoice(eng), slot)
+      if (eng.evPatch[slot] >= 250) applyControl(eng, slot)
+      else {
+        if (eng.evStart[slot] < blockFrame - 1) stats.late++
+        startVoice(eng, allocVoice(eng), slot)
+      }
       eng.evUsed[slot] = 0
       eng.evCount--
     }
   }
 
+  const zRe = eng.zRe
+  const zIm = eng.zIm
+  const cRe = eng.cRe
+  const cIm = eng.cIm
+  const pAmp = eng.pAmp
+  const pInc = eng.pInc
   let active = 0
   for (let v = 0; v < MAX_VOICES; v++) {
     if (eng.vState[v] === 0) continue
     active++
-    const patch = eng.vPatch[v]
-    const rg = eng.roleGain[eng.vRole[v]]
+    const kind = eng.vKind[v]
+    const role = eng.vRole[v]
+    const rg = eng.roleGain[role]
     const gl = eng.vGainL[v] * rg
     const gr = eng.vGainR[v] * rg
     const sendAmt = eng.vSend[v]
+    const toSection = eng.vBus[v] === 1
+    const dL = toSection ? secL : mixL
+    const dR = toSection ? secR : mixR
     let state = eng.vState[v]
     let env = eng.vEnv[v]
     let level = eng.vLevel[v]
@@ -330,9 +565,10 @@ function renderChunk(eng, blockFrame, outL, outR, off, n) {
     const maxAge = eng.vMaxAge[v]
     let i = Math.max(0, Math.ceil(eng.vStart[v] - blockFrame))
     if (i >= n) continue
+    const span = n - i
 
-    if (patch === PATCH_HARP) {
-      const base = v * KS_LEN
+    if (kind === K_KS) {
+      const kb = v * KS_LEN
       const D = eng.ksLen[v]
       let pos = eng.ksPos[v]
       const a = eng.ksA[v]
@@ -349,17 +585,17 @@ function renderChunk(eng, blockFrame, outL, outR, off, n) {
           env *= relCoef
           if (env < 1e-3) { state = 0; break }
         }
-        const x = eng.ksBuf[base + pos]
+        const x = eng.ksBuf[kb + pos]
         const lp = 0.5 * (x + last)
         last = x
         const y = a * lp + x1 - a * y1
         x1 = lp
         y1 = y
-        eng.ksBuf[base + pos] = y * g
+        eng.ksBuf[kb + pos] = y * g
         if (++pos >= D) pos = 0
         const s = x * env
-        mixL[i] += s * gl
-        mixR[i] += s * gr
+        dL[i] += s * gl
+        dR[i] += s * gr
         body[i] += s * (gl + gr) * 0.5
         send[i] += s * (gl + gr) * 0.5 * sendAmt
         if (++age > maxAge) { state = 0; break }
@@ -368,25 +604,92 @@ function renderChunk(eng, blockFrame, outL, outR, off, n) {
       eng.ksX1[v] = x1
       eng.ksY1[v] = y1
       eng.ksLast[v] = last
+    } else if (kind === K_NOISE) {
+      const a1 = eng.vNa1[v]
+      const a2 = eng.vNa2[v]
+      const a3 = eng.vNa3[v]
+      let ic1 = eng.vN1[v]
+      let ic2 = eng.vN2[v]
+      const amp = eng.vNoiseAmp[v]
+      for (; i < n; i++) {
+        if (state !== 3 && blockFrame + i >= offFrame) state = 3
+        if (state === 1) {
+          env += attackInc
+          if (env >= 1) { env = 1; state = 2 }
+        } else if (state === 2) env *= levelCoef
+        else {
+          env *= relCoef
+          if (env < 1e-3) { state = 0; break }
+        }
+        const x = noise(eng)
+        const v3 = x - ic2
+        const v1 = a1 * ic1 + a2 * v3
+        const v2 = ic2 + a2 * ic1 + a3 * v3
+        ic1 = 2 * v1 - ic1
+        ic2 = 2 * v2 - ic2
+        const s = v1 * env * amp
+        dL[i] += s * gl
+        dR[i] += s * gr
+        send[i] += s * (gl + gr) * 0.5 * sendAmt
+        if (++age > maxAge) { state = 0; break }
+      }
+      eng.vN1[v] = ic1
+      eng.vN2[v] = ic2
     } else {
-      // Phasor-bank patches.
-      let re
-      let im
-      let cr
-      let ci
-      let first
-      let count
-      if (patch === PATCH_GLASS_PIANO) { re = eng.pRe; im = eng.pIm; cr = eng.pCr; ci = eng.pCi; first = v * NP; count = NP }
-      else if (patch === PATCH_WARM_PAD) { re = eng.hRe; im = eng.hIm; cr = eng.hCr; ci = eng.hCi; first = v * NPAD; count = NPAD }
-      else { re = eng.bRe; im = eng.bIm; cr = eng.bCr; ci = eng.bCi; first = v * NB; count = NB }
-      const last = first + count
+      const first = v * HMAX
+      const last = first + eng.vH[v]
       let lfoGain = 1
-      if (patch === PATCH_WARM_PAD) {
+      let noiseAmp = 0
+      if (kind === K_PAD) {
         eng.vLfo[v] += eng.vLfoInc[v] * n
         if (eng.vLfo[v] > TWO_PI) eng.vLfo[v] -= TWO_PI
-        lfoGain = 1 + PATCH_PARAMS[PATCH_WARM_PAD].breath * Math.sin(eng.vLfo[v])
+        lfoGain = 1 + PATCH_PARAMS[eng.vPatch[v]].breath * Math.sin(eng.vLfo[v])
+      } else if (kind === K_ADD) {
+        // Per-block expression: vibrato, scoop, dynamics, tremolo, accent.
+        const vibDepth = eng.vVibDepth[v] * Math.min(1, age / Math.max(1, eng.vVibDelay[v]))
+        eng.vVibPhase[v] += eng.vVibInc[v] * n
+        if (eng.vVibPhase[v] > TWO_PI) eng.vVibPhase[v] -= TWO_PI
+        const scoop = eng.vScoop[v]
+        eng.vScoop[v] = scoop * Math.pow(eng.vScoopCoef[v], n)
+        const cents = vibDepth * Math.sin(eng.vVibPhase[v]) + scoop
+        const w0 = (TWO_PI * eng.vF0[v] * Math.pow(2, cents / 1200)) / sr
+        const c1r = Math.cos(w0)
+        const c1i = Math.sin(w0)
+        const expr = eng.exprNow[role]
+        const dyn = Math.max(0, Math.min(1, eng.vVel[v] * (0.45 + 0.75 * expr)))
+        const loud = 0.1 + 0.9 * Math.pow(dyn, 1.5)
+        let trem = 1
+        if (eng.vArt[v] === ART_TREMOLO) {
+          eng.vTrem[v] += (TWO_PI * 12.5 * n) / sr
+          if (eng.vTrem[v] > TWO_PI) eng.vTrem[v] -= TWO_PI
+          trem = 1 - 0.4 * (0.5 + 0.5 * Math.sin(eng.vTrem[v]))
+        }
+        const accent = eng.vAccent[v]
+        eng.vAccent[v] = accent * Math.exp(-n / (0.12 * sr))
+        const g = loud * trem * (1 + accent)
+        let kr = c1r
+        let ki = c1i
+        const inv = 1 / span
+        for (let k = first; k < last; k++) {
+          cRe[k] = kr
+          cIm[k] = ki
+          const nr = kr * c1r - ki * c1i
+          ki = kr * c1i + ki * c1r
+          kr = nr
+          const target = g * (eng.pPP[k] + (eng.pFF[k] - eng.pPP[k]) * dyn)
+          pInc[k] = (target - pAmp[k]) * inv
+        }
+        noiseAmp = eng.vNoiseAmp[v] * g
       }
-      const drive = patch === PATCH_FELT_BASS ? PATCH_PARAMS[PATCH_FELT_BASS].drive : 0
+      const drive = kind === K_BASS ? PATCH_PARAMS[eng.vPatch[v]].drive : 0
+      let mallet = eng.vMallet[v]
+      const malletCoef = eng.vMalletCoef[v]
+      let malletLp = eng.vMalletLp[v]
+      const a1 = eng.vNa1[v]
+      const a2 = eng.vNa2[v]
+      const a3 = eng.vNa3[v]
+      let ic1 = eng.vN1[v]
+      let ic2 = eng.vN2[v]
       for (; i < n; i++) {
         if (state !== 3 && blockFrame + i >= offFrame) state = 3
         if (state === 1) {
@@ -399,29 +702,46 @@ function renderChunk(eng, blockFrame, outL, outR, off, n) {
         if (levelCoef !== 1) level = sustain + (level - sustain) * levelCoef
         let s = 0
         for (let k = first; k < last; k++) {
-          const r0 = re[k]
-          const i0 = im[k]
-          re[k] = r0 * cr[k] - i0 * ci[k]
-          im[k] = r0 * ci[k] + i0 * cr[k]
-          s += i0
+          const r0 = zRe[k]
+          const i0 = zIm[k]
+          zRe[k] = r0 * cRe[k] - i0 * cIm[k]
+          zIm[k] = r0 * cIm[k] + i0 * cRe[k]
+          s += i0 * pAmp[k]
+          pAmp[k] += pInc[k]
+        }
+        if (noiseAmp > 0) {
+          const v3 = noise(eng) - ic2
+          const v1 = a1 * ic1 + a2 * v3
+          const v2 = ic2 + a2 * ic1 + a3 * v3
+          ic1 = 2 * v1 - ic1
+          ic2 = 2 * v2 - ic2
+          s += v1 * noiseAmp
+        }
+        if (mallet > 1e-5) {
+          malletLp += 0.35 * (noise(eng) - malletLp)
+          s += malletLp * mallet
+          mallet *= malletCoef
         }
         if (drive > 0) s = (s * (1 + drive)) / (1 + drive * (s < 0 ? -s : s))
         s *= env * level * lfoGain
-        mixL[i] += s * gl
-        mixR[i] += s * gr
+        dL[i] += s * gl
+        dR[i] += s * gr
         send[i] += s * (gl + gr) * 0.5 * sendAmt
         if (++age > maxAge) { state = 0; break }
       }
-      // Undamped phasors drift in magnitude over time; renormalize per block.
-      if (patch !== PATCH_GLASS_PIANO && state !== 0) {
-        const amps = patch === PATCH_WARM_PAD ? eng.hAmp : eng.bAmp
+      // Ramps are recomputed every block; clear them so a voice that ended mid-block cannot drift.
+      if (kind === K_ADD) for (let k = first; k < last; k++) pInc[k] = 0
+      eng.vMallet[v] = mallet
+      eng.vMalletLp[v] = malletLp
+      eng.vN1[v] = ic1
+      eng.vN2[v] = ic2
+      // Unit phasors drift slightly in magnitude; renormalize once per block.
+      if (state !== 0 && kind !== K_MODAL) {
         for (let k = first; k < last; k++) {
-          const m = Math.sqrt(re[k] * re[k] + im[k] * im[k])
-          if (m > 1e-12) {
-            const fix = amps[k] / m
-            re[k] *= fix
-            im[k] *= fix
-          }
+          const m2 = zRe[k] * zRe[k] + zIm[k] * zIm[k]
+          const fix = 1.5 - 0.5 * m2
+          zRe[k] *= fix
+          zIm[k] *= fix
         }
       }
     }
@@ -433,10 +753,9 @@ function renderChunk(eng, blockFrame, outL, outR, off, n) {
   }
   if (active > stats.maxActive) stats.maxActive = active
 
-  // Harp body resonance (two parallel band-passes), mixed to both channels.
+  // Plucked-string body resonance (two parallel band-passes) into both channels.
   const bc = eng.bodyCoef
   const bs = eng.bodyState
-  const bodyAmt = PATCH_PARAMS[PATCH_HARP].body
   for (let i = 0; i < n; i++) {
     const x = body[i]
     let y = 0
@@ -450,29 +769,65 @@ function renderChunk(eng, blockFrame, outL, outR, off, n) {
       bs[z + 2] = out
       y += out
     }
-    mixL[i] += y * bodyAmt
-    mixR[i] += y * bodyAmt
+    mixL[i] += y * 0.25
+    mixR[i] += y * 0.25
   }
 
-  // Reverb: pre-delay into an 8-line FDN with Hadamard feedback and damping.
+  // Ensemble chorus on the section bus: one slowly modulated tap per side, cross-fed.
+  const chL = eng.chL
+  const chR = eng.chR
+  const ph0 = eng.chPhase
+  const ph1 = ph0 + (TWO_PI * 0.37 * n) / sr
+  eng.chPhase = ph1 > TWO_PI ? ph1 - TWO_PI : ph1
+  for (let i = 0; i < n; i++) {
+    chL[eng.chPos] = secL[i]
+    chR[eng.chPos] = secR[i]
+    const ph = ph0 + ((ph1 - ph0) * i) / n
+    const dl = (0.013 + 0.0035 * Math.sin(ph)) * sr
+    const dr = (0.016 + 0.0035 * Math.sin(ph + 1.9)) * sr
+    let rl = eng.chPos - dl
+    if (rl < 0) rl += CHORUS_MAX
+    let rr = eng.chPos - dr
+    if (rr < 0) rr += CHORUS_MAX
+    const il = rl | 0
+    const ir = rr | 0
+    const fl = rl - il
+    const fr = rr - ir
+    const tl = chL[il] + (chL[(il + 1) & (CHORUS_MAX - 1)] - chL[il]) * fl
+    const tr = chR[ir] + (chR[(ir + 1) & (CHORUS_MAX - 1)] - chR[ir]) * fr
+    if (++eng.chPos >= CHORUS_MAX) eng.chPos = 0
+    mixL[i] += 0.72 * secL[i] + 0.5 * tr
+    mixR[i] += 0.72 * secR[i] + 0.5 * tl
+  }
+
+  // Hall: pre-delay, early reflections, then an 8-line FDN with Hadamard feedback.
   const pre = eng.preBuf
   const fdn = eng.fdnBuf
   const lp = eng.fdnLp
   const tmp = eng.fdnTmp
+  const wet = eng.wet
+  const erScale = (0.6 + eng.space) * sr * 0.001
   for (let i = 0; i < n; i++) {
     pre[eng.prePos] = send[i]
-    let rp = eng.prePos - eng.preLen
-    if (rp < 0) rp += PREDELAY_MAX
+    let erL = 0
+    let erR = 0
+    for (let t = 0; t < ER_MS.length; t++) {
+      let p = eng.prePos - ((ER_MS[t] * erScale) | 0)
+      if (p < 0) p += PRE_MAX
+      if (t & 1) erR += pre[p] * ER_GAIN[t]
+      else erL += pre[p] * ER_GAIN[t]
+    }
+    let rp = eng.prePos - eng.preFrames
+    if (rp < 0) rp += PRE_MAX
     const x = pre[rp]
-    if (++eng.prePos >= PREDELAY_MAX) eng.prePos = 0
+    if (++eng.prePos >= PRE_MAX) eng.prePos = 0
     for (let j = 0; j < FDN_N; j++) {
       const d = fdn[j * FDN_MAX + eng.fdnPos[j]]
-      lp[j] += REVERB_DAMP * (d - lp[j])
+      lp[j] += (1 - REVERB_DAMP) * (d - lp[j])
       tmp[j] = lp[j]
     }
     const yl = tmp[0] + tmp[2] + tmp[4] + tmp[6]
     const yr = tmp[1] + tmp[3] + tmp[5] + tmp[7]
-    // Fast Walsh–Hadamard transform, normalized.
     for (let h = 1; h < FDN_N; h <<= 1) {
       for (let k = 0; k < FDN_N; k += h << 1) {
         for (let m = k; m < k + h; m++) {
@@ -488,8 +843,8 @@ function renderChunk(eng, blockFrame, outL, outR, off, n) {
       fdn[p] = 0.3535533906 * tmp[j] * eng.fdnG[j] + x * ((j & 1) ? -0.5 : 0.5)
       if (++eng.fdnPos[j] >= eng.fdnLen[j]) eng.fdnPos[j] = 0
     }
-    mixL[i] += yl * REVERB_WET * 0.5
-    mixR[i] += yr * REVERB_WET * 0.5
+    mixL[i] += (yl * 0.5 + erL * 0.6) * wet
+    mixR[i] += (yr * 0.5 + erR * 0.6) * wet
   }
 
   // DC blocker, master gain, soft limiter.

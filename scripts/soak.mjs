@@ -7,6 +7,7 @@ import { runOffline, toDbfs } from './lib/offline.mjs'
 import { analyzePhrases } from './lib/analyze.mjs'
 import { EVENT_CAP, MAX_VOICES } from '../src/audio/engine.js'
 import { INTENTS } from '../src/music/director.js'
+import { EVENT_STRIDE } from '../src/shared/ids.js'
 import { createRng, rngNext } from '../src/music/rng.js'
 
 const { values } = parseArgs({ options: { minutes: { type: 'string', default: '30' }, seed: { type: 'string', default: '1' }, idle: { type: 'boolean', default: false } } })
@@ -25,7 +26,7 @@ let lastStart = -Infinity
 let outOfOrder = 0
 const onEvents = (batch, n) => {
   for (let i = 0; i < n; i++) {
-    const start = batch[i * 6]
+    const start = batch[i * EVENT_STRIDE]
     if (start < lastStart) outOfOrder++
     lastStart = start
   }
@@ -56,6 +57,7 @@ console.log(`Soak: ${minutes} simulated minutes, seed ${seed}, ${values.idle ? '
 console.log(`  phrases ${r.phrases.length} (${a.bars} bars), transitions ${transitions}, phrases per realm ${JSON.stringify(families)}`)
 console.log(`  queue max ${s.maxPending}/${EVENT_CAP}, voices max ${s.maxActive}/${MAX_VOICES}, stolen ${s.stolen}, late ${s.late}, dropped ${s.dropped}, out of order ${outOfOrder}, non-finite ${s.nonFinite}`)
 console.log(`  sample peak ${toDbfs(r.samplePeak).toFixed(2)} dBFS, pre-limiter ${toDbfs(s.peakPreLimiter).toFixed(2)} dBFS`)
+console.log(`  audio block (${r.blockBudgetMs.toFixed(2)} ms budget): p99 of last 4096 blocks ${r.blockP99Ms.toFixed(3)} ms, worst ${r.blockMaxMs.toFixed(3)} ms (this machine, single thread)`)
 console.log(`  planning ${r.planMsAvg.toFixed(2)} ms/phrase avg, ${r.planMaxMs.toFixed(2)} ms max (main thread, this machine)`)
 console.log(`  diversity: ${a.distinctPhrasePct}% distinct phrases, most repeated phrase x${a.mostRepeatedPhraseCount}, longest identical run ${a.longestIdenticalRun}, ${a.distinctChord4grams} distinct 4-chord sequences`)
 console.log(`  musical: motif recurs in ${a.motifRecurrencePct}% of phrases, strong-beat consonance ${a.strongBeatConsonancePct}%, lead leaps > 5th ${a.leadLeapsOverFifthPct}%`)

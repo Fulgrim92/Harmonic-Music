@@ -1,14 +1,27 @@
-// Identifiers shared by the score format, the arranger and the DSP engine.
-// Order matters: the index is the numeric id carried in compiled events.
+// Identifiers shared by the score format, the orchestrator, MIDI and the DSP
+// engine. Order matters: the index is the numeric id carried in compiled events.
+// Append only, so saved scores keep their meaning.
 
-export const PATCHES = ['glass_piano', 'harp', 'warm_pad', 'felt_bass']
-export const ROLES = ['lead', 'counter', 'pad', 'arp', 'bass', 'accent']
+export const PATCHES = [
+  'glass_piano', 'harp', 'warm_pad', 'felt_bass',
+  'violins', 'violas', 'cellos', 'contrabasses', 'strings_pizz',
+  'flute', 'oboe', 'clarinet',
+  'horn', 'trumpet', 'trombone',
+  'choir_aah', 'choir_ooh',
+  'timpani', 'celesta', 'glockenspiel', 'cymbal', 'bass_drum',
+]
+export const ROLES = ['lead', 'counter', 'pad', 'arp', 'bass', 'accent', 'inner', 'perc']
+export const ARTICULATIONS = ['sustain', 'legato', 'marcato', 'staccato', 'pizzicato', 'tremolo']
 
 export const PATCH_GLASS_PIANO = 0
 export const PATCH_HARP = 1
 export const PATCH_WARM_PAD = 2
 export const PATCH_FELT_BASS = 3
 
+// Control "patches" carried in the same event stream.
+export const CONTROL_EXPRESSION = 250 // ramp a role's expression to `pitch` field (0..1) over `duration`
+export const CONTROL_SPACE = 251 // set the hall size to `pitch` field (0..1)
+
 // Compiled event layout, used everywhere after compilation:
-// [start, duration, midiPitch, velocity, patchId, roleId]
-export const EVENT_STRIDE = 6
+// [start, duration, midiPitch | value, velocity, patchId | control, roleId, articulationId]
+export const EVENT_STRIDE = 7

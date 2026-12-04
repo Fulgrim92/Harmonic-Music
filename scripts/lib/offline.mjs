@@ -41,6 +41,9 @@ export function runOffline({
   let samplePeak = 0
   let block = 0
   let nextAction = 0
+  const blockMs = new Float64Array(4096)
+  let blockCount = 0
+  let blockMax = 0
   const applied = []
   for (let frame = 0; frame < total; frame += BLOCK, block++) {
     while (nextAction < actions.length && actions[nextAction].at * sampleRate <= frame) {
@@ -60,7 +63,11 @@ export function runOffline({
       } while (n === CAP)
     }
     if (!render) continue
+    const b0 = performance.now()
     renderBlock(eng, frame, blockL, blockR, BLOCK)
+    const bt = performance.now() - b0
+    if (bt > blockMax) blockMax = bt
+    blockMs[blockCount++ % blockMs.length] = bt
     for (let i = 0; i < BLOCK; i++) {
       const a = Math.max(Math.abs(blockL[i]), Math.abs(blockR[i]))
       if (a > samplePeak) samplePeak = a
@@ -73,6 +80,8 @@ export function runOffline({
   return {
     left, right, sampleRate, frames: total, samplePeak, stats: eng.stats, phrases, director, applied,
     planMsAvg: phrases.length ? planMs / phrases.length : 0, planMaxMs,
+    blockBudgetMs: (BLOCK / sampleRate) * 1000, blockMaxMs: blockMax,
+    blockP99Ms: Array.from(blockMs.subarray(0, Math.min(blockCount, blockMs.length))).sort((a, b) => a - b)[Math.floor(0.99 * Math.min(blockCount, blockMs.length))] || 0,
   }
 }
 

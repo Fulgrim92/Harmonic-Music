@@ -2,7 +2,8 @@ import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelInte
 import { createScheduler, scheduleUntil, soundingAt } from './music/scheduler.js'
 import { FAMILIES, FAMILY_ORDER } from './music/families.js'
 import { nearestPcPitch } from './music/theory.js'
-import { EVENT_STRIDE, ROLES, PATCH_GLASS_PIANO, PATCH_HARP, PATCH_FELT_BASS } from './shared/ids.js'
+import { EVENT_STRIDE, ROLES, PATCHES, ARTICULATIONS } from './shared/ids.js'
+import { exportSmf, createLiveMidi, liveMidiEvent } from './music/midi.js'
 
 // Milestone A browser shell: the local director plays continuously; three
 // intents commit at the next phrase boundary with an immediate audible
@@ -28,7 +29,9 @@ const ROLE_ACCENT = ROLES.indexOf('accent')
 const ROLE_ARP = ROLES.indexOf('arp')
 const INTENT_LABEL = { foundation: 'Foundation', texture: 'Texture', ornament: 'Ornament' }
 // Immediate acknowledgement per intent: [patch, register target, velocity, seconds].
-const ACCENT = { foundation: [PATCH_FELT_BASS, 43, 84, 0.6], texture: [PATCH_GLASS_PIANO, 72, 70, 0.8], ornament: [PATCH_HARP, 81, 80, 0.6] }
+const ACCENT = { foundation: [PATCHES.indexOf('timpani'), 47, 88, 0.8], texture: [PATCHES.indexOf('harp'), 67, 82, 0.8], ornament: [PATCHES.indexOf('celesta'), 84, 80, 0.6] }
+const ART_MARCATO = ARTICULATIONS.indexOf('marcato')
+const MAX_KEPT_PLANS = 2000
 
 const $ = (id) => document.getElementById(id)
 const ui = {
@@ -36,6 +39,7 @@ const ui = {
   pause: $('pause'), auditionToggle: $('audition-toggle'), diagToggle: $('diag-toggle'),
   conductor: $('conductor'), travel: $('travel'), now: $('now'),
   audition: $('audition'), auditionInfo: $('audition-info'), mutes: $('mutes'), families: $('families'),
+  midiDownload: $('midi-download'), midiLive: $('midi-live'), midiPort: $('midi-port'), synthOn: $('synth-on'), economy: $('economy'),
   seed: $('seed'), restart: $('restart'), baseline: $('baseline'), hideScene: $('hide-scene'),
   panel: $('diag-panel'), diag: $('diag'), copy: $('copy'),
 }
@@ -162,8 +166,16 @@ async function startAudio() {
   await ctx.resume()
   const sr = ctx.sampleRate
   const director = BASELINE ? createBaselineDirector({ seed: SEED, family: START_FAMILY }) : createDirector({ seed: SEED, family: START_FAMILY })
-  const sched = createScheduler(() => nextFrom(director), sr, Math.round((ctx.currentTime + START_DELAY_SECONDS) * sr))
-  audio = { ctx, node, sched, director, sr, batch: new Float64Array(BATCH_CAP * EVENT_STRIDE), paused: false, muted: new Uint8Array(ROLES.length) }
+  const plans = []
+  const source = () => {
+    const c = nextFrom(director)
+    plans.push(c.plan)
+    if (plans.length > MAX_KEPT_PLANS) plans.shift()
+    return c
+  }
+  const sched = createScheduler(source, sr, Math.round((ctx.currentTime + START_DELAY_SECONDS) * sr))
+  audio = { ctx, node, sched, director, sr, plans, batch: new Float64Array(BATCH_CAP * EVENT_STRIDE), paused: false, muted: new Uint8Array(ROLES.length), midiOut: null, live: null }
+  if (PARAMS.get('quality') === '0') setEconomy(true)
   topUp()
   setInterval(topUp, TOPUP_MS)
   setInterval(() => node.port.postMessage({ type: 'stats' }), 1000)
@@ -180,6 +192,7 @@ function topUp() {
     n = scheduleUntil(a.sched, until, a.batch, BATCH_CAP)
     if (n === 0) break
     const events = a.batch.slice(0, n * EVENT_STRIDE)
+    if (a.midiOut !== null) sendLiveMidi(a, n)
     a.node.port.postMessage({ type: 'events', events, count: n }, [events.buffer])
     for (let i = 0; i < n; i++) {
       const o = i * EVENT_STRIDE
@@ -228,6 +241,7 @@ function playAccent(intent) {
   accentBatch[3] = vel
   accentBatch[4] = patch
   accentBatch[5] = ROLE_ACCENT
+  accentBatch[6] = ART_MARCATO
   a.node.port.postMessage({ type: 'events', events: accentBatch, count: 1 })
   pushOnset(start / a.sr, 0.8)
   if (navigator.vibrate) navigator.vibrate(12)
@@ -248,6 +262,77 @@ function onTravel() {
   if (audio === null || audio.director.baseline) return
   if (requestTravel(audio.director)) playAccent('ornament')
   renderConductor()
+}
+
+// ---------- MIDI ----------
+
+// Sends the batch just scheduled to the live MIDI port, timestamped against the
+// audio clock so the external instrument plays in time with the score.
+function sendLiveMidi(a, n) {
+  const ts = a.ctx.getOutputTimestamp ? a.ctx.getOutputTimestamp() : null
+  const ctxTime = ts && ts.contextTime ? ts.contextTime : a.ctx.currentTime
+  const perfTime = ts && ts.performanceTime ? ts.performanceTime : performance.now()
+  const frameToMs = (frame) => perfTime + (frame / a.sr - ctxTime) * 1000
+  const out = a.midiOut
+  for (let i = 0; i < n; i++) liveMidiEvent(a.live, a.batch, i * EVENT_STRIDE, a.sr, frameToMs, (bytes, t) => out.send(bytes, t))
+}
+
+async function enableLiveMidi() {
+  if (audio === null) return
+  if (!navigator.requestMIDIAccess) {
+    ui.midiLive.textContent = 'Web MIDI unavailable'
+    return
+  }
+  try {
+    const access = await navigator.requestMIDIAccess()
+    const outputs = [...access.outputs.values()]
+    if (!outputs.length) {
+      ui.midiLive.textContent = 'No MIDI outputs found'
+      return
+    }
+    ui.midiPort.innerHTML = ''
+    for (const o of outputs) {
+      const opt = document.createElement('option')
+      opt.value = o.id
+      opt.textContent = o.name
+      ui.midiPort.appendChild(opt)
+    }
+    ui.midiPort.hidden = false
+    const pick = () => {
+      if (audio.midiOut) for (let ch = 0; ch < 16; ch++) audio.midiOut.send([0xb0 | ch, 123, 0]) // all notes off
+      audio.midiOut = access.outputs.get(ui.midiPort.value) || outputs[0]
+      audio.live = createLiveMidi()
+      ui.midiLive.textContent = 'MIDI out: on'
+    }
+    ui.midiPort.onchange = pick
+    pick()
+  } catch (err) {
+    ui.midiLive.textContent = `MIDI blocked: ${err && err.message ? err.message : err}`
+  }
+}
+
+function downloadMidi() {
+  if (audio === null || audio.plans.length === 0) return
+  const bytes = exportSmf(audio.plans, { title: `QUALIA seed ${SEED}` })
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/midi' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `qualia-seed${SEED}-${audio.plans.length}phrases.mid`
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 2000)
+}
+
+function setEconomy(on) {
+  if (audio === null) return
+  audio.node.port.postMessage({ type: 'quality', quality: on ? 0 : 1 })
+  ui.economy.checked = on
+}
+
+function setBuiltInSynth(on) {
+  if (audio === null) return
+  for (let r = 0; r < ROLES.length; r++) audio.node.port.postMessage({ type: 'mute', role: r, muted: !on || !!audio.muted[r] })
 }
 
 // ---------- UI ----------
@@ -315,7 +400,7 @@ function buildAuditionControls() {
     b.addEventListener('click', () => {
       if (audio === null) return
       audio.muted[r] = audio.muted[r] ? 0 : 1
-      audio.node.port.postMessage({ type: 'mute', role: r, muted: !!audio.muted[r] })
+      audio.node.port.postMessage({ type: 'mute', role: r, muted: !!audio.muted[r] || !ui.synthOn.checked })
       b.classList.toggle('off', !!audio.muted[r])
     })
     ui.mutes.appendChild(b)
@@ -329,6 +414,10 @@ function buildAuditionControls() {
     })
     ui.families.appendChild(b)
   }
+  ui.midiDownload.addEventListener('click', downloadMidi)
+  ui.midiLive.addEventListener('click', enableLiveMidi)
+  ui.synthOn.addEventListener('change', () => setBuiltInSynth(ui.synthOn.checked))
+  ui.economy.addEventListener('change', () => setEconomy(ui.economy.checked))
   ui.seed.value = String(SEED)
   ui.baseline.checked = BASELINE
   ui.hideScene.checked = sceneHidden

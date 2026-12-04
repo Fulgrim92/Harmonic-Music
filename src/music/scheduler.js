@@ -6,7 +6,7 @@ import { chordAt } from './score.js'
 // audio clock. `source()` returns the next compiled phrase; it is called only
 // when the previous phrase is fully emitted, which is the commitment boundary
 // for pending player intents. Output layout per event (stride 6):
-// [startFrame, durationFrames, midiPitch, velocity, patchId, roleId].
+// [startFrame, durationFrames, ...the compiled event's remaining fields].
 
 export function createScheduler(source, sampleRate, startFrame) {
   return {
@@ -45,10 +45,7 @@ export function scheduleUntil(s, untilFrame, out, maxEvents) {
       const o = n * EVENT_STRIDE
       out[o] = start
       out[o + 1] = ev[base + 1] * s.fpt
-      out[o + 2] = ev[base + 2]
-      out[o + 3] = ev[base + 3]
-      out[o + 4] = ev[base + 4]
-      out[o + 5] = ev[base + 5]
+      for (let k = 2; k < EVENT_STRIDE; k++) out[o + k] = ev[base + k]
       n++
       s.cursor++
     }

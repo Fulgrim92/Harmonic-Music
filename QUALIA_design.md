@@ -1,7 +1,7 @@
 # QUALIA — The Living Composition
 
 **Master design and implementation prompt for an autonomous coding LLM**  
-Version 1.2 · Working title · Mobile-first procedural musical exploration game
+Version 1.3 · Working title · Mobile-first procedural musical exploration game
 
 Companion files: [WORKFLOW.md](WORKFLOW.md) (how work moves through design, build and sign-off), [DECISIONS.md](DECISIONS.md) (decision and progress log, including what changed in each version), [CLAUDE.md](CLAUDE.md) (standing agent rules).
 
@@ -304,6 +304,28 @@ Start with three excellent-sounding patches before implementing seven mediocre o
 Use appropriate mixing, gain staging, EQ/filtering, room-like algorithmic reverb, delay where appropriate, and soft limiting or a simple compressor. Keep the mix warm and legible on phone speakers and headphones. Use bounded delay buffers and fixed-size voice pools. Provide master volume, pause/mute and safe initial volume; do not create sudden extreme loudness or unpleasant high-frequency spikes. Target an offline-rendered true-peak or sample-peak margin (state which you measure), and assess loudness and clipping with actual audio. A suggested initial peak ceiling is -1 dBFS sample peak; this is a target, not a guarantee of mastering quality.
 
 The LLM may propose bounded patch parameter sets in a separate authoring format (envelopes, spectral decay, filter cutoff, detuning, articulation, reverb send). Audition and constrain patches before use; live composition selects from approved patches rather than inventing arbitrary DSP code. Provide a composer audition/debug screen that can solo instruments, hear candidate phrases and loop transitions without the graphics. If available, use offline rendering to produce temporary WAV previews for development only; never bundle them as game assets.
+
+### Orchestra and MIDI (implemented in 1.3)
+
+The built-in sound is a synthesized orchestra, so the no-sample rule still holds:
+- **Strings:** violins, violas, cellos, contrabasses, plus pizzicato.
+- **Woodwinds:** flute, oboe, clarinet.
+- **Brass:** horn, trumpet, trombone.
+- **Choir:** "aah" and "ooh".
+- **Percussion:** timpani, celesta, glockenspiel, suspended cymbal, bass drum.
+- **Kept from before:** glass piano, harp, pad, felt bass.
+
+Sustained instruments use one source-filter additive model. Each has a harmonic slope at pianissimo and at fortissimo, cross-faded by dynamics so brass opens up as it gets louder. Body or vowel formants, vibrato, a brass pitch scoop, bow or breath noise and articulation-specific attacks complete the model. Struck instruments use damped modes; pizzicato uses a plucked string.
+
+A section bus adds ensemble chorus. The hall's size is score data (`space`) and changes per realm; the cathedral is the largest.
+
+An orchestrator (`src/music/orchestrator.js`) assigns the arranger's functional lines to instruments. Each realm has a palette with three intensity tiers. Doublings are range-checked. Dynamics follow hairpins from the tension curve, ritardandi slow the cadences, and percussion enters only at structural moments.
+
+The same accepted score can leave the game as MIDI:
+- **Standard MIDI File export:** General MIDI programs, dynamics on CC1 and CC11, and a tempo map including ritardandi.
+- **Live Web MIDI output:** in browsers that support it.
+
+MIDI is the route to sampled-orchestra fidelity: an external library plays the identical composition. It is optional and never required for play. Bundling samples in the game remains excluded by §1 unless the director changes that constraint.
 
 ### Audio implementation
 

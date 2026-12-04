@@ -23,6 +23,13 @@
   <pre id="audition-info"></pre>
   <div class="row"><span>Mute</span><div id="mutes"></div></div>
   <div class="row"><span>Travel</span><div id="families"></div></div>
+  <div class="row"><span>MIDI</span><div>
+    <button id="midi-download" type="button">Download score (.mid)</button>
+    <button id="midi-live" type="button">Live MIDI out</button>
+    <select id="midi-port" hidden></select>
+    <label><input id="synth-on" type="checkbox" checked> Built-in orchestra</label>
+    <label><input id="economy" type="checkbox"> Economy sound</label>
+  </div></div>
   <div class="row">
     <label>Seed <input id="seed" type="number" min="1" step="1"></label>
     <label><input id="baseline" type="checkbox"> Random baseline</label>

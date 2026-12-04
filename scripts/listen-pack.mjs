@@ -9,6 +9,7 @@ import { runOffline, toDbfs } from './lib/offline.mjs'
 import { analyzePhrases } from './lib/analyze.mjs'
 import { encodeWav } from './lib/wav.mjs'
 import { ROOT } from './lib/build-html.mjs'
+import { exportSmf } from '../src/music/midi.js'
 
 const { values } = parseArgs({ options: { seed: { type: 'string', default: '1' } } })
 const seed = Number(values.seed)
@@ -30,10 +31,11 @@ const PACK = [
 
 const dir = resolve(ROOT, 'out', 'listen')
 mkdirSync(dir, { recursive: true })
-const lines = ['# Milestone A listening pack', '', `Seed ${seed}. Rendered offline by the same engine the browser runs; 48 kHz, 16-bit stereo.`, 'Listen with the screen off, on phone speakers and on headphones, and score with WORKFLOW.md rubric 5.1.', '']
+const lines = ['# Milestone A listening pack', '', `Seed ${seed}. Rendered offline by the same engine the browser runs; 48 kHz, 16-bit stereo.`, 'Listen with the screen off, on phone speakers and on headphones, and score with WORKFLOW.md rubric 5.1.', '', 'Each .wav has a matching .mid with the identical score (General MIDI programs, dynamics on CC1 and CC11, tempo map with ritardandi). Load it into a DAW with an orchestral library to hear the same composition with sampled instruments.', '']
 for (const p of PACK) {
   const r = runOffline({ seed, seconds: p.seconds, collect: true, family: p.family, baseline: !!p.baseline, autoTravel: p.autoTravel !== false, actions: (p.actions || []).slice().sort((a, b) => a.at - b.at) })
   writeFileSync(resolve(dir, `${p.name}.wav`), encodeWav(r.left, r.right, r.sampleRate))
+  writeFileSync(resolve(dir, `${p.name}.mid`), exportSmf(r.phrases.map((c) => c.plan), { title: `QUALIA ${p.name}` }))
   writeFileSync(resolve(dir, `${p.name}.json`), JSON.stringify({ seed, ...p, phrases: r.phrases.map((c) => ({ info: c.info, plan: c.plan })) }, null, 1))
   const a = analyzePhrases(r.phrases)
   let sumSq = 0
