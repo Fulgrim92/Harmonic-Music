@@ -437,3 +437,26 @@ Details: [review packet](docs/reviews/2026-12-05-synesthesia.md), [design card](
 **Unverified:**
 - Frame time (the field adds about 5 noise lookups per sky pixel).
 - The visual and playtest gates.
+
+## 2026-12-05 — Lean colour: the abstract picture at a phone's price
+
+Details: [review packet](docs/reviews/2026-12-05-lean-colour.md), [design card](docs/design-cards/lean-colour.md). Director: "Integriere all" (six techniques from shipped mobile games).
+
+**Decisions**
+
+- **Replace, don't layer:** both pictures are paid for only during the hand-over (abstraction 0.85–0.97). Above that only the colour field and a plain gradient are drawn.
+- **The colour field is split:** the smooth flow values are rendered at low resolution from baked noise, and the sharp contour lines are made per screen pixel. The ground's reflection reuses the same values.
+- **Readability by brightness:** the field is 40% darker in the lanes on the ground. This is a visual change, pending the director's eye.
+- **Measure per feature:** `?off=` switches and a `?bench=1` table with GPU timestamps where available. Budgets in ms are targets until the Poco fills them in.
+- **Resolution recovers:** a six-rung ladder that drops resolution before detail and steps back up with a doubling back-off. This supersedes "never steps up" from the performance-tiers card.
+
+**Measured:**
+- 202 tests.
+- Minified build 216,615 bytes (84.6%).
+- Desktop GPU (AMD RDNA 2): field pass under 0.1 ms; main pass 0.75 ms at abstraction 0.6 and 0.45 ms at 1.
+- Browser: three realms and the low rung render without errors.
+
+**Unverified:**
+- Everything on the Poco, including whether Android Chrome offers GPU timestamps.
+- The visual gate: sharpness of the low-res field, the hand-over, the lane darkening.
+

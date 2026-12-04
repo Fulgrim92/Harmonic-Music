@@ -1,51 +1,76 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createGfx, updateGfx, GFX_LEVELS } from '../src/game/quality.js'
+import { createGfx, updateGfx, gfxRung, pinGfx, GFX_RUNGS, GFX_PINS } from '../src/game/quality.js'
 
-// Feeds frame intervals from frameAt(t) for the given seconds; returns the level over time.
+const TOP = GFX_RUNGS.length - 1
+
+// Feeds frame intervals from frameAt(t) for the given seconds; returns the rung over time.
 function run(g, seconds, frameAt) {
-  const levels = []
+  const rungs = []
   let t = 0
   while (t < seconds * 1000) {
     const dt = frameAt(t)
     t += dt
     updateGfx(g, dt)
-    levels.push({ t, level: g.level })
+    rungs.push({ t, rung: g.rung })
   }
-  return levels
+  return rungs
 }
 
-test('steady 60 FPS, and a 120 Hz screen, keep the top level', () => {
+test('the ladder drops resolution before detail', () => {
+  for (let i = 1; i < GFX_RUNGS.length; i++) {
+    assert.ok(GFX_RUNGS[i].scale > GFX_RUNGS[i - 1].scale)
+    assert.ok(GFX_RUNGS[i].thin <= GFX_RUNGS[i - 1].thin)
+    assert.ok(GFX_RUNGS[i].detail >= GFX_RUNGS[i - 1].detail)
+  }
+  // The rungs ?gfx pins are the earlier three levels.
+  assert.deepEqual(GFX_PINS.map((r) => GFX_RUNGS[r].scale), [0.5, 0.6, 0.75])
+})
+
+test('steady 60 FPS, and a 120 Hz screen, keep the top rung', () => {
   for (const dt of [16.7, 8.3]) {
     const g = createGfx()
     run(g, 60, () => dt)
-    assert.equal(g.level, GFX_LEVELS.length - 1)
-    assert.equal(g.steps, 0)
+    assert.equal(g.rung, TOP)
+    assert.equal(g.downs + g.ups, 0)
   }
 })
 
-test('sustained slow frames step down one level at a time, with a pause between', () => {
+test('sustained slow frames step down one rung at a time, with a pause between', () => {
   const g = createGfx()
-  const levels = run(g, 30, () => 33.3)
-  assert.equal(g.level, 0)
-  const firstDrop = levels.find((x) => x.level < 2).t
-  const secondDrop = levels.find((x) => x.level < 1).t
+  const rungs = run(g, 60, () => 33.3)
+  assert.equal(g.rung, 0)
+  assert.equal(g.ups, 0)
+  const firstDrop = rungs.find((x) => x.rung < TOP).t
+  const secondDrop = rungs.find((x) => x.rung < TOP - 1).t
   assert.ok(firstDrop >= 3000 + 2000 - 40 && firstDrop < 5100, `first drop after warm-up and one window (${firstDrop})`)
   assert.ok(secondDrop - firstDrop >= 4000 + 2000 - 40, `waits before judging again (${secondDrop - firstDrop})`)
 })
 
-test('it stops stepping once the frames recover', () => {
+test('it recovers when the frames do, one rung at a time', () => {
   const g = createGfx()
-  // Slow at the high level only: one step down fixes it.
-  run(g, 40, () => (g.level === 2 ? 25 : 16.7))
-  assert.equal(g.level, 1)
-  assert.equal(g.steps, 1)
-  assert.match(g.reason, /% of frames over 20 ms/)
+  let slowUntil = 20000
+  run(g, 120, (t) => (t < slowUntil ? 33.3 : 16.7))
+  assert.equal(g.rung, TOP)
+  assert.ok(g.ups >= 1)
+  assert.match(g.reason, /recovered/)
+})
+
+test('a failed step up doubles the wait, so it cannot flicker', () => {
+  // Slow only on the top rung: the controller keeps trying it, ever less often.
+  const g = createGfx()
+  const rungs = run(g, 600, () => (g.rung === TOP ? 25 : 16.7))
+  let changes = 0
+  for (let i = 1; i < rungs.length; i++) if (rungs[i].rung !== rungs[i - 1].rung) changes++
+  assert.ok(g.upWait >= 64000, `wait grew to ${g.upWait}`)
+  // Each try costs one up and one down; with doubling waits (8, 16, 32, 64, 120 s...)
+  // ten minutes allow only a handful.
+  assert.ok(changes <= 16, `${changes} changes in ten minutes`)
+  assert.ok(g.rung >= TOP - 1)
 })
 
 test('occasional hitches, spikes and the warm-up are ignored', () => {
   const g = createGfx()
-  // Slow during the first 3 s (loading), then a 1-in-10 hitch and rare long pauses.
   let n = 0
   run(g, 60, (t) => {
     n++
@@ -53,17 +78,19 @@ test('occasional hitches, spikes and the warm-up are ignored', () => {
     if (n % 500 === 0) return 900
     return n % 10 === 0 ? 30 : 16.7
   })
-  assert.equal(g.level, 2)
+  assert.equal(g.rung, TOP)
 })
 
-test('a fixed level never changes and it never steps up', () => {
+test('a fixed or pinned rung never changes', () => {
   const fixed = createGfx({ fixed: 1 })
+  assert.equal(fixed.rung, GFX_PINS[1])
+  assert.equal(gfxRung(fixed).scale, 0.6)
   run(fixed, 30, () => 50)
-  assert.equal(fixed.level, 1)
+  assert.equal(fixed.rung, GFX_PINS[1])
   assert.equal(fixed.auto, false)
   const g = createGfx()
-  run(g, 15, () => 33.3)
-  const low = g.level
-  run(g, 60, () => 8)
-  assert.equal(g.level, low)
+  pinGfx(g, 'bench')
+  run(g, 30, () => 50)
+  assert.equal(g.rung, TOP)
+  assert.equal(g.reason, 'bench')
 })

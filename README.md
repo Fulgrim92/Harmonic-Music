@@ -80,7 +80,9 @@ URL options:
 - `&tutorial=1` replays the in-world tutorial (it runs once, then is remembered); `&tutorial=0` skips it.
 - `&awake=0..1` pins how awake the world is (0.12 is the misty start, 1 fully radiant); `&rush=0..1` pins the journey rush (review aids).
 - `&abstract=0..1` pins how abstract the picture is (the colours always follow the sounding chord; normally abstraction follows the awakening).
-- `&gfx=0|1|2` pins the graphics level (low, medium, high). Without it the game starts high and steps down by itself if frames are slow; diagnostics show the level and why.
+- `&gfx=0|1|2` pins the graphics level (low, medium, high). Without it the game starts high, steps down a rung at a time if frames are slow, and steps back up once they recover; diagnostics show the rung and why.
+- `&off=field,place,scenery,stars,beings,grade` turns features off (any combination), to see what each costs.
+- `&bench=1` runs a 42 s feature benchmark and prints a table in the diagnostics (frame p50/p95 and, where the browser offers GPU timestamps, GPU ms per pass).
 
 ## Testing on the phone (Poco X3 NFC)
 
@@ -93,6 +95,6 @@ WebGPU and AudioWorklet only work in a secure context. A phone opening `http://<
    ```
    (`adb` comes with Android SDK Platform Tools.) Alternatively, open `chrome://inspect/#devices` in desktop Chrome and add `5173 → localhost:5173` under Port forwarding.
 3. On the phone, open Chrome at `http://localhost:5173`.
-4. The diagnostics panel shows **DEVICE CHECK: OK** or what is missing. Tap **Tap to begin**, let it play for a minute, then use **Copy report** (it includes frame ms p50/p95 and the graphics level the game settled on; for a clean comparison, repeat with `&gfx=2`, `&gfx=1`, `&gfx=0` and `&scenery=0`) and paste the report into `DECISIONS.md` or a chat.
+4. The diagnostics panel shows **DEVICE CHECK: OK** or what is missing. Tap **Tap to begin**, let it play for a minute, then use **Copy report** (it includes frame ms p50/p95 and the graphics level the game settled on; for a clean comparison, repeat with `&gfx=2`, `&gfx=1`, `&gfx=0` and `&scenery=0`) and paste the report into `DECISIONS.md` or a chat. For a cost per feature, open `/?bench=1&gfx=2&awake=1&abstract=1`, tap to begin, wait 45 s without touching, then copy the report.
 
 If it says WebGPU is missing, check Settings → About phone → Android version (Chrome needs Android 12 or later for WebGPU) and that Chrome is up to date.

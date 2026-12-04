@@ -4,7 +4,8 @@ import { chordAt } from './music/score.js'
 import { KIND_GATE, createWorld, updateWorld, writeInstances, unproject, ACTION_STRIDE, ACTION_INTENT, ACTION_CANCEL, ACTION_TRAVEL, ACTION_CANCEL_TRAVEL, ACTION_HARMONY, ACTION_PREVIEW, ACTION_CHOSEN, KIND_INTENT, KIND_FOUNDATION, KIND_TEXTURE, KIND_ORNAMENT } from './game/world.js'
 import { createRenderer, drawFrame, MAX_SPRITES, SPRITE_FLOATS, MAX_SCENERY, SKY_FLOATS, GRADE_FLOATS, MAX_STARS } from './gpu/renderer.js'
 import { createScenery, updateScenery, writeScenery, SCN_FLOATS, REALMS } from './game/scenery.js'
-import { createGfx, updateGfx, GFX_LEVELS } from './game/quality.js'
+import { createGfx, updateGfx, gfxRung, pinGfx } from './game/quality.js'
+import { createBench, updateBench, benchOff, benchLines, parseOff, OFF_NAMES, OFF_SCENERY, OFF_STARS, OFF_BEINGS, OFF_GRADE } from './game/bench.js'
 import { createAwakening, updateAwakening, awakeStage, AWAKE_STAGES } from './game/awakening.js'
 import { createStarfield, updateStarfield, writeStars } from './game/starfield.js'
 import { createSynesthesia, updateSynesthesia } from './game/synesthesia.js'
@@ -102,8 +103,13 @@ const EMOTION_TINT = {
 const look = Float32Array.from(LOOKS.lumen)
 const lookTarget = Float32Array.from(LOOKS.lumen)
 const skyData = new Float32Array(SKY_FLOATS)
-// Graphics level: automatic step-down from measured frames, or ?gfx=0|1|2.
+// Graphics rung: automatic from measured frames, or ?gfx=0|1|2.
 const gfx = createGfx({ fixed: PARAMS.has('gfx') ? Number(PARAMS.get('gfx')) : -1 })
+// Feature switches (?off=field,place,scenery,stars,beings,grade) and the
+// feature benchmark (?bench=1), design card docs/design-cards/lean-colour.md.
+const OFF_FIXED = parseOff(PARAMS.get('off'))
+const bench = PARAMS.get('bench') === '1' ? createBench() : null
+let gpuSeq = 0
 const sceneryInst = new Float32Array(MAX_SCENERY * SCN_FLOATS)
 // Realm places: travels with the frame clock, reads the phrase that is heard.
 const scenery = createScenery({ seed: SEED, sampleRate: 1000, growth: PARAMS.has('grow') ? Number(PARAMS.get('grow')) : -1 })
@@ -218,7 +224,7 @@ async function initGpu() {
 
 function resizeCanvas() {
   const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR)
-  const scale = GFX_LEVELS[gfx.level].scale
+  const scale = gfxRung(gfx).scale
   const w = Math.max(1, Math.round(ui.canvas.clientWidth * dpr * scale))
   const h = Math.max(1, Math.round(ui.canvas.clientHeight * dpr * scale))
   if (ui.canvas.width !== w || ui.canvas.height !== h) {
@@ -638,7 +644,17 @@ function frame(t) {
   lastFrameT = t
   let count = 0
   if (audio !== null && world !== null && audio.ctx.state === 'running') {
-    if (!sceneHidden) updateGfx(gfx, frameDt)
+    if (!sceneHidden) {
+      updateGfx(gfx, frameDt)
+      if (bench !== null && !bench.done && gpu !== null) {
+        if (gfx.auto) pinGfx(gfx, 'held for the bench')
+        const tm = gpu.timing
+        if (tm !== null) tm.enabled = true
+        const fresh = tm !== null && tm.seq !== gpuSeq
+        if (fresh) gpuSeq = tm.seq
+        if (updateBench(bench, frameDt, fresh ? tm.fieldMs : -1, fresh ? tm.mainMs : -1) && tm !== null) tm.enabled = false
+      }
+    }
     const a = audio
     const ahead = a.ctx.currentTime * a.sr
     const heard = (a.ctx.currentTime - (a.ctx.outputLatency || 0) - (a.ctx.baseLatency || 0)) * a.sr
@@ -703,7 +719,9 @@ function frame(t) {
     updateAwakening(awakening, Math.min(0.1, frameDt / 1000), info, progress, world)
     updateSynesthesia(synesthesia, Math.min(0.1, frameDt / 1000), info !== null ? sndAt.phrase : null, sndAt.tick, awakening.value, ABSTRACT_FIXED)
     updateScenery(scenery, sceneryMs, info, bpm, world !== null ? world.dynamics : 0.5, 3 * awakening.rush)
-    const sceneryCount = SCENERY_ON ? writeScenery(scenery, sceneryInst, MAX_SCENERY, GFX_LEVELS[gfx.level].thin) : 0
+    const off = OFF_FIXED | (bench !== null ? benchOff(bench) : 0)
+    const rung = gfxRung(gfx)
+    const sceneryCount = SCENERY_ON && (off & OFF_SCENERY) === 0 ? writeScenery(scenery, sceneryInst, MAX_SCENERY, rung.thin) : 0
     skyData[0] = t / 1000
     skyData[1] = scorePulse()
     skyData[2] = ui.canvas.width / ui.canvas.height
@@ -734,9 +752,10 @@ function frame(t) {
     skyData[31] = synesthesia.abstract
     updateLandmarks(info, Math.min(0.1, frameDt / 1000))
     for (let c = 0; c < 3; c++) skyData[20 + c] = landmarks[c]
-    skyData[23] = GFX_LEVELS[gfx.level].detail
+    skyData[23] = rung.detail
+    skyData[26] = off & 3 // sky feature bits: colour field, place
     let grade = null
-    if (cues.flash > 0.003 || cues.vignette > 0.01 || cues.dim < 0.995) {
+    if ((off & OFF_GRADE) === 0 && (cues.flash > 0.003 || cues.vignette > 0.01 || cues.dim < 0.995)) {
       gradeData[0] = skyData[2]
       gradeData[1] = cues.flash
       gradeData[2] = cues.vignette
@@ -745,10 +764,10 @@ function frame(t) {
       grade = gradeData
     }
     let starCount = 0
-    if (starfield !== null && running) {
+    if (starfield !== null && running && (off & OFF_STARS) === 0) {
       starCount = writeStars(starfield, heardS * audio.sr, starInst, MAX_STARS, 0.6 + 0.4 * palette[12], 0.6 + 0.4 * palette[13], 0.6 + 0.4 * palette[14], skyData[1], awakening.value, t / 1000, 0.35 + 0.65 * synesthesia.abstract)
     }
-    drawFrame(gpu, skyData, sceneryInst, sceneryCount, instances, count, skyData[2], t / 1000, grade, starInst, starCount)
+    drawFrame(gpu, skyData, sceneryInst, sceneryCount, instances, (off & OFF_BEINGS) === 0 ? count : 0, skyData[2], t / 1000, grade, starInst, starCount)
   }
 }
 
@@ -790,9 +809,14 @@ function renderDiag() {
     lines.push(`frame ms        p50 ${percentile(view, n, 0.5).toFixed(1)}  p95 ${percentile(view, n, 0.95).toFixed(1)}  p99 ${percentile(view, n, 0.99).toFixed(1)}  (last ${n})`)
     lines.push(`long frames     ${longFrames} over ${LONG_FRAME_MS} ms since load`)
   }
-  lines.push(`display         dpr ${window.devicePixelRatio}, css ${innerWidth}x${innerHeight}, render ${ui.canvas.width}x${ui.canvas.height} (scale ${GFX_LEVELS[gfx.level].scale})`)
+  lines.push(`display         dpr ${window.devicePixelRatio}, css ${innerWidth}x${innerHeight}, render ${ui.canvas.width}x${ui.canvas.height} (scale ${gfxRung(gfx).scale})`)
   lines.push(`awakening       ${AWAKE_STAGES[awakeStage(awakening.value)]} ${awakening.value.toFixed(2)} (target ${awakening.target.toFixed(2)})${awakening.pinned ? ', fixed by ?awake' : ''}; rush ${awakening.rush.toFixed(2)}; stars ${starfield !== null ? starfield.count : 0}; abstraction ${synesthesia.abstract.toFixed(2)}${ABSTRACT_FIXED >= 0 ? ' (fixed)' : ''}`)
-  lines.push(`graphics        ${GFX_LEVELS[gfx.level].name} (level ${gfx.level}, ${gfx.auto ? 'automatic' : 'fixed'}): ${gfx.reason}${gfx.auto ? `; last window ${Math.round(gfx.lastShare * 100)}% slow` : ''}`)
+  lines.push(`graphics        ${gfxRung(gfx).name} (rung ${gfx.rung} of 0..5, ${gfx.auto ? 'automatic' : 'held'}): ${gfx.reason}; ${gfx.downs} down, ${gfx.ups} up${gfx.auto ? `; last window ${Math.round(gfx.lastShare * 100)}% slow` : ''}`)
+  if (OFF_FIXED !== 0) lines.push(`features off    ${OFF_NAMES.filter((_, i) => OFF_FIXED & (1 << i)).join(', ')}`)
+  if (bench !== null) {
+    lines.push(`GPU timestamps  ${gpu !== null && gpu.timing !== null ? 'yes' : 'not offered by this browser (frame intervals only)'}`)
+    for (const l of benchLines(bench)) lines.push(l)
+  }
   lines.push(`browser         ${navigator.userAgent}`)
   ui.diag.textContent = lines.join('\n')
 }
@@ -886,7 +910,7 @@ ui.copy.addEventListener('click', () => {
 
 buildAuditionControls()
 renderAudition(null)
-if (PARAMS.get('diag') !== '1') ui.panel.classList.add('hidden')
+if (PARAMS.get('diag') !== '1' && bench === null) ui.panel.classList.add('hidden')
 
 setInterval(() => {
   updateNowPlaying()

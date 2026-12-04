@@ -1,5 +1,8 @@
-// WebGPU renderer: one render pass, up to four draws.
-//   1. Sky: full-screen triangle; realm colours, ridges, fog, the ground plane.
+// WebGPU renderer: a small field pass, then one render pass with up to four draws.
+//   0. Field (own pass, own small target): the colour field's flow values at
+//      low resolution (design card docs/design-cards/lean-colour.md).
+//   1. Sky: full-screen triangle; realm colours, ridges, fog, the ground plane,
+//      and the colour field made from the field pass.
 //   2. Scenery: instanced, alpha-blended realm places (trees, arches, shards...).
 //   3. Sprites: instanced quads for the world's beings, melody motes and the
 //      conductor; additive glow with a distinct shape per kind.
@@ -9,6 +12,7 @@
 
 import { HORIZON_CLIP_Y } from '../game/world.js'
 import { SCN_FLOATS } from '../game/scenery.js'
+import { bakeNoise, toHalfArray, NOISE_SIZE } from './noisetex.js'
 
 export const MAX_SPRITES = 128
 export const SPRITE_FLOATS = 12
@@ -22,7 +26,8 @@ export const GRADE_FLOATS = 8
 // (genesis, forest, cathedral) and the travelled distance in w; landmark
 // weights (the current realm's, plus the next realm's when a journey nears)
 // and, in lm.w, the sky detail of the quality level (1 full, 0 low); fx:
-// awakening (0 mist .. 1 radiant) and the journey rush (src/game/awakening.js);
+// awakening (0 mist .. 1 radiant), the journey rush (src/game/awakening.js) and
+// the ?off= feature bits for the sky (1 colour field, 2 place);
 // c0..c2: the sounding chord's colours, abstraction in c0.w (src/game/synesthesia.js).
 const U_WGSL = /* wgsl */ `
 struct U { time: f32, pulse: f32, aspect: f32, energy: f32, top: vec4f, glow: vec4f, ground: vec4f, rw: vec4f, lm: vec4f, fx: vec4f, c0: vec4f, c1: vec4f, c2: vec4f }
@@ -47,6 +52,9 @@ fn mist() -> f32 { return 1.0 - sstep(0.12, 0.6, u.fx.x); }
 
 const SKY_WGSL = U_WGSL + /* wgsl */ `
 struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
+// The low-resolution colour field (f, g) from the field pass, and its sampler.
+@group(0) @binding(1) var fieldTex: texture_2d<f32>;
+@group(0) @binding(2) var fieldSamp: sampler;
 
 @vertex fn vs(@builtin(vertex_index) i: u32) -> VO {
   var p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
@@ -75,39 +83,24 @@ fn ridge(x: f32, far: f32) -> f32 {
   return h * (0.75 + 0.55 * far);
 }
 
-// Synesthetic colour field: the sounding chord's three colours, flowing and
-// mirrored around the path like a kaleidoscope; bright veins where the flows
-// meet swell with the music.
-fn field(q0: vec2f, detail: bool) -> vec3f {
-  let t = u.time;
-  let q = vec2f(abs(q0.x), q0.y) * 3.0;
-  var f = 0.0;
-  var g = 0.0;
-  if (detail) {
-    let w1 = vec2f(n2(q * 0.9 + vec2f(0.0, t * 0.07)), n2(q * 0.9 + vec2f(5.2, -t * 0.06)));
-    f = n2(q * 1.3 + w1 * 2.4 + vec2f(t * 0.04, 0.0));
-    g = n2(q * 1.9 - w1 * 1.8 + vec2f(1.7, t * 0.05));
-  } else {
-    f = n2(q * 1.3 + vec2f(t * 0.04, 0.0));
-    g = n2(q * 1.9 + vec2f(1.7, t * 0.05));
-  }
-  // Distinct zones of the chord's colours (no muddy averages between them).
+// Synesthetic colour field: the sounding chord's three colours in distinct
+// zones, with marbled contour lines and bright veins where the flows meet. The
+// flow values f, g come from the low-resolution field pass (FIELD_WGSL); the
+// zones and lines are made here per screen pixel, so the lines stay sharp.
+fn fieldColour(fg: vec2f) -> vec3f {
+  let f = fg.x;
+  let g = fg.y;
   var c = mix(u.c0.rgb, u.c1.rgb, sstep(0.46, 0.54, f));
   c = mix(c, u.c2.rgb, sstep(0.5, 0.58, g));
-  // Marbled contour lines flowing through the zones, and veins where flows meet.
-  let lines = pow(0.5 + 0.5 * sin(f * 26.0 + g * 9.0 - t * 0.5), 10.0);
+  let lines = pow(0.5 + 0.5 * sin(f * 26.0 + g * 9.0 - u.time * 0.5), 10.0);
   let vein = exp(-abs(f - g) * 25.0);
   return c * (0.12 + (0.7 + 0.6 * u.pulse) * lines + 0.35 * vein + 0.08 * u.energy);
 }
 
-@fragment fn fs(v: VO) -> @location(0) vec4f {
-  let x = (v.uv.x - 0.5) * u.aspect;
-  let y = v.uv.y - 0.42;
-  let fogC = fogColour();
-  // Quality level (src/game/quality.js): 0 drops the finest sky detail.
-  let detail = u.lm.w > 0.5;
+// The place: realm sky, ridges, landmarks and ground. Skipped entirely once the
+// colour field has replaced it (fs below).
+fn place(uv: vec2f, x: f32, y: f32, fogC: vec3f, detail: bool) -> vec3f {
   let aw = u.fx.x;
-  let rush = u.fx.y;
   var col = mix(u.top.rgb * 1.6, u.top.rgb * 0.35, clamp(y * 1.7, 0.0, 1.0));
   // Distant light sources drifting above the horizon.
   let n = sin(x * 23.0 + u.time * 0.05) * sin(y * 31.0) * sin(x * 7.0 - y * 13.0);
@@ -180,16 +173,11 @@ fn field(q0: vec2f, detail: bool) -> vec3f {
     }
     col = mix(col, mix(fogC, u.ground.rgb, 0.68) + u.glow.rgb * 0.2 * exp(-max(rn - y, 0.0) * 220.0), sstep(0.0015, -0.0015, y - rn));
     col += fogC * (0.25 + 0.35 * mist()) * exp(-y * (40.0 - 28.0 * mist()));
-    // The journey rush: light streaks out of the horizon toward the viewer.
-    if (rush > 0.01) {
-      let ra = atan2(y + 0.02, x);
-      col += u.glow.rgb * rush * pow(n1(ra * 60.0 + u.time * 0.3), 6.0) * exp(-length(vec2f(x, y)) * 1.5) * 0.5;
-    }
   } else {
     // The ground plane (y = -1 in the world), in the beings' perspective.
     let p = -2.5 * y;
     let dd = (1.0 / p - 0.9) / 6.0;
-    let X = (v.uv.x * 2.0 - 1.0) / (p * 0.85);
+    let X = (uv.x * 2.0 - 1.0) / (p * 0.85);
     let Z = dd + u.rw.w;
     let fogK = 1.0 - exp(-max(dd, 0.0) * (0.9 + 2.6 * mist()));
     let near = 1.0 - smoothstep(0.3, 1.6, dd);
@@ -223,12 +211,47 @@ fn field(q0: vec2f, detail: bool) -> vec3f {
     g = mix(g, fogC, fogK);
     col = g + fogC * 0.25 * exp(y * 30.0);
   }
-  // Abstraction: the place dissolves into the colours of the harmony. The
-  // ground mirrors the field, dimmer, so the beings arriving there stay clear.
+  return col;
+}
+
+@fragment fn fs(v: VO) -> @location(0) vec4f {
+  let x = (v.uv.x - 0.5) * u.aspect;
+  let y = v.uv.y - 0.42;
+  let fogC = fogColour();
+  // Quality level (src/game/quality.js): 0 drops the finest sky detail.
+  let detail = u.lm.w > 0.5;
   let ab = u.c0.w;
-  if (ab > 0.01) {
+  let off = u32(u.fx.z); // ?off= feature switches: 1 colour field, 2 place
+  // Replace, don't layer: as abstraction completes, the place gives way to a
+  // plain gradient, and above 0.97 it is not computed at all.
+  var placeK = 1.0 - sstep(0.85, 0.97, ab);
+  if ((off & 2u) != 0u) { placeK = 0.0; }
+  var base = mix(u.top.rgb * 1.6, u.top.rgb * 0.35, clamp(y * 1.7, 0.0, 1.0));
+  var laneK = 0.0;
+  if (y < 0.0) {
+    let p = -2.5 * y;
+    let dd = (1.0 / p - 0.9) / 6.0;
+    base = mix(u.ground.rgb * 1.3, fogC, 1.0 - exp(-max(dd, 0.0) * (0.9 + 2.6 * mist()))) + fogC * 0.25 * exp(y * 30.0);
+    // The play lanes on the ground (|X| < 1.05 in the world), where the beings arrive.
+    let X = (v.uv.x * 2.0 - 1.0) / (p * 0.85);
+    laneK = sstep(1.3, 0.9, abs(X));
+  }
+  var col = base;
+  if (placeK > 0.001) { col = mix(base, place(v.uv, x, y, fogC, detail), placeK); }
+  // The journey rush: light streaks out of the horizon toward the viewer.
+  let rush = u.fx.y;
+  if (rush > 0.01 && y >= 0.0) {
+    let ra = atan2(y + 0.02, x);
+    col += u.glow.rgb * rush * pow(n1(ra * 60.0 + u.time * 0.3), 6.0) * exp(-length(vec2f(x, y)) * 1.5) * 0.5;
+  }
+  // Abstraction: the place dissolves into the colours of the harmony. The
+  // ground mirrors the field, dimmer, and darker still in the lanes, so the
+  // beings arriving there stay clear. The field is mirrored around the path,
+  // so the field pass computed only |x|; y spans 0.68 from just below the horizon.
+  if (ab > 0.01 && (off & 1u) == 0u) {
     let fq = select(vec2f(x, -y * 1.6 - 0.05), vec2f(x, y), y >= 0.0);
-    let fc = field(fq, detail) * select(0.5, 1.0, y >= 0.0);
+    let fg = textureSampleLevel(fieldTex, fieldSamp, vec2f(abs(fq.x) / (0.5 * u.aspect), 1.0 - (fq.y + 0.05) / 0.68), 0.0).rg;
+    let fc = fieldColour(fg) * select(0.5, 1.0, y >= 0.0) * (1.0 - 0.4 * laneK);
     col = mix(col, fc + col * 0.25 * (1.0 - ab), ab * 0.92);
   }
   // Horizon glow follows the music.
@@ -238,6 +261,42 @@ fn field(q0: vec2f, detail: bool) -> vec3f {
   var dither = 0.0;
   if (detail) { dither = (h2(v.pos.xy) - 0.5) / 255.0; }
   return vec4f(tone(col) + dither, 1.0);
+}
+`
+
+// Field pass: the colour field's two flow values, at half resolution on each
+// axis and for one half of the mirrored picture; the sky and its reflection on
+// the ground both read it. Noise comes from the baked texture (src/gpu/noisetex.js).
+const FIELD_WGSL = U_WGSL + /* wgsl */ `
+@group(0) @binding(1) var noiseTex: texture_2d<f32>;
+@group(0) @binding(2) var noiseSamp: sampler;
+struct FO { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
+
+@vertex fn vs(@builtin(vertex_index) i: u32) -> FO {
+  var p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+  var o: FO;
+  o.pos = vec4f(p[i], 0.0, 1.0);
+  o.uv = p[i] * 0.5 + 0.5;
+  return o;
+}
+
+// Value noise at lattice position p; the baked texture tiles every 32 cells.
+fn nt(p: vec2f) -> f32 { return textureSampleLevel(noiseTex, noiseSamp, p / 32.0, 0.0).r; }
+
+@fragment fn fs(v: FO) -> @location(0) vec4f {
+  let t = u.time;
+  let q = vec2f(v.uv.x * 0.5 * u.aspect, v.uv.y * 0.68 - 0.05) * 3.0;
+  var f = 0.0;
+  var g = 0.0;
+  if (u.lm.w > 0.5) {
+    let w1 = vec2f(nt(q * 0.9 + vec2f(0.0, t * 0.07)), nt(q * 0.9 + vec2f(5.2, -t * 0.06)));
+    f = nt(q * 1.3 + w1 * 2.4 + vec2f(t * 0.04, 0.0));
+    g = nt(q * 1.9 - w1 * 1.8 + vec2f(1.7, t * 0.05));
+  } else {
+    f = nt(q * 1.3 + vec2f(t * 0.04, 0.0));
+    g = nt(q * 1.9 + vec2f(1.7, t * 0.05));
+  }
+  return vec4f(f, g, 0.0, 1.0);
 }
 `
 
@@ -565,7 +624,9 @@ export async function createRenderer(canvas) {
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })
   if (!adapter) throw new Error('requestAdapter() returned null: WebGPU blocked or unsupported on this GPU/driver')
   const info = adapter.info || {}
-  const device = await adapter.requestDevice()
+  // GPU timestamps, where offered, let ?bench=1 measure each pass's GPU time.
+  const canTime = adapter.features.has('timestamp-query')
+  const device = await adapter.requestDevice({ requiredFeatures: canTime ? ['timestamp-query'] : [] })
   const context = canvas.getContext('webgpu')
   const format = navigator.gpu.getPreferredCanvasFormat()
   context.configure({ device, format, alphaMode: 'opaque' })
@@ -574,6 +635,7 @@ export async function createRenderer(canvas) {
   const sceneryModule = device.createShaderModule({ code: SCENERY_WGSL })
   const spriteModule = device.createShaderModule({ code: SPRITE_WGSL })
   const gradeModule = device.createShaderModule({ code: GRADE_WGSL })
+  const fieldModule = device.createShaderModule({ code: FIELD_WGSL })
   const instanceLayout = (stride) => [{
     arrayStride: stride * 4,
     stepMode: 'instance',
@@ -583,7 +645,7 @@ export async function createRenderer(canvas) {
       { shaderLocation: 2, offset: 32, format: 'float32x4' },
     ],
   }]
-  const [sky, scenery, sprites, grade] = await Promise.all([
+  const [sky, scenery, sprites, grade, field] = await Promise.all([
     device.createRenderPipelineAsync({
       layout: 'auto',
       vertex: { module: skyModule, entryPoint: 'vs' },
@@ -620,7 +682,18 @@ export async function createRenderer(canvas) {
       },
       primitive: { topology: 'triangle-list' },
     }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: fieldModule, entryPoint: 'vs' },
+      fragment: { module: fieldModule, entryPoint: 'fs', targets: [{ format: 'rg16float' }] },
+      primitive: { topology: 'triangle-list' },
+    }),
   ])
+  // Baked noise, computed once (r16float: filterable, precise enough for the contour lines).
+  const noiseTex = device.createTexture({ size: [NOISE_SIZE, NOISE_SIZE], format: 'r16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST })
+  device.queue.writeTexture({ texture: noiseTex }, toHalfArray(bakeNoise(1)), { bytesPerRow: NOISE_SIZE * 2 }, [NOISE_SIZE, NOISE_SIZE])
+  const repeatSamp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' })
+  const clampSamp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
   const gradeUniforms = device.createBuffer({ size: GRADE_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
   const skyUniforms = device.createBuffer({ size: SKY_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
   const sceneryInstances = device.createBuffer({ size: MAX_SCENERY * SCN_FLOATS * 4, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST })
@@ -628,10 +701,31 @@ export async function createRenderer(canvas) {
   const instances = device.createBuffer({ size: MAX_SPRITES * SPRITE_FLOATS * 4, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST })
   const starInstances = device.createBuffer({ size: MAX_STARS * SPRITE_FLOATS * 4, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST })
   const attachment = { view: null, clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }
+  const fieldAttachment = { view: null, clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }
+  let timing = null
+  if (canTime) {
+    // Timestamps 0, 1: field pass; 2, 3: main pass. Read back only while timing.enabled.
+    const querySet = device.createQuerySet({ type: 'timestamp', count: 4 })
+    timing = {
+      enabled: false, pending: false, seq: 0, fieldMs: 0, mainMs: 0, fieldRan: false, querySet,
+      resolve: device.createBuffer({ size: 32, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }),
+      read: device.createBuffer({ size: 32, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }),
+      fieldWrites: { querySet, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 },
+      mainWrites: { querySet, beginningOfPassWriteIndex: 2, endOfPassWriteIndex: 3 },
+    }
+  }
+  const skyBindFor = (view) => device.createBindGroup({ layout: sky.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: skyUniforms } }, { binding: 1, resource: view }, { binding: 2, resource: clampSamp }] })
+  // A 1x1 stand-in until the first field pass has a target of the canvas's size.
+  const fieldStub = device.createTexture({ size: [1, 1], format: 'rg16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT })
   return {
-    device, context, sky, scenery, sprites, grade, skyUniforms, spriteUniforms, gradeUniforms, instances, sceneryInstances, starInstances,
+    device, context, sky, scenery, sprites, grade, field, skyUniforms, spriteUniforms, gradeUniforms, instances, sceneryInstances, starInstances,
+    fieldTex: null, fieldW: 0, fieldH: 0, fieldAttachment, skyBindFor, timing,
+    fieldBind: device.createBindGroup({ layout: field.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: skyUniforms } }, { binding: 1, resource: noiseTex.createView() }, { binding: 2, resource: repeatSamp }] }),
+    fieldPassDesc: { colorAttachments: [fieldAttachment] },
+    fieldPassTimed: { colorAttachments: [fieldAttachment], timestampWrites: timing !== null ? timing.fieldWrites : undefined },
+    passTimed: { colorAttachments: [attachment], timestampWrites: timing !== null ? timing.mainWrites : undefined },
     gradeBind: device.createBindGroup({ layout: grade.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: gradeUniforms } }] }),
-    skyBind: device.createBindGroup({ layout: sky.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: skyUniforms } }] }),
+    skyBind: skyBindFor(fieldStub.createView()),
     sceneryBind: device.createBindGroup({ layout: scenery.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: skyUniforms } }] }),
     spriteBind: device.createBindGroup({ layout: sprites.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: spriteUniforms } }] }),
     attachment, passDesc: { colorAttachments: [attachment] },
@@ -659,7 +753,31 @@ export function drawFrame(r, skyData, sceneryData, sceneryCount, instanceData, c
   if (starCount > 0) q.writeBuffer(r.starInstances, 0, starData, 0, starCount * SPRITE_FLOATS)
   r.attachment.view = r.context.getCurrentTexture().createView()
   const enc = r.device.createCommandEncoder()
-  const pass = enc.beginRenderPass(r.passDesc)
+  const tm = r.timing !== null && r.timing.enabled && !r.timing.pending ? r.timing : null
+  // Field pass, unless the field is invisible (abstraction 0) or switched off.
+  const fieldOn = skyData[31] > 0.01 && (skyData[26] & 1) === 0
+  if (fieldOn) {
+    const canvas = r.context.canvas
+    const fw = Math.max(8, Math.ceil(canvas.width / 4))
+    const fh = Math.max(8, Math.ceil(canvas.height * 0.34))
+    if (fw !== r.fieldW || fh !== r.fieldH) {
+      // Only when the canvas size changes (rotation, graphics rung).
+      if (r.fieldTex !== null) r.fieldTex.destroy()
+      r.fieldTex = r.device.createTexture({ size: [fw, fh], format: 'rg16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT })
+      r.fieldW = fw
+      r.fieldH = fh
+      const view = r.fieldTex.createView()
+      r.fieldAttachment.view = view
+      r.skyBind = r.skyBindFor(view)
+    }
+    const fp = enc.beginRenderPass(tm !== null ? r.fieldPassTimed : r.fieldPassDesc)
+    fp.setPipeline(r.field)
+    fp.setBindGroup(0, r.fieldBind)
+    fp.draw(3)
+    fp.end()
+  }
+  if (tm !== null) tm.fieldRan = fieldOn
+  const pass = enc.beginRenderPass(tm !== null ? r.passTimed : r.passDesc)
   pass.setPipeline(r.sky)
   pass.setBindGroup(0, r.skyBind)
   pass.draw(3)
@@ -687,5 +805,24 @@ export function drawFrame(r, skyData, sceneryData, sceneryCount, instanceData, c
     pass.draw(3)
   }
   pass.end()
+  if (tm !== null) {
+    enc.resolveQuerySet(tm.querySet, 0, 4, tm.resolve, 0)
+    enc.copyBufferToBuffer(tm.resolve, 0, tm.read, 0, 32)
+  }
   q.submit([enc.finish()])
+  if (tm !== null) readTiming(tm)
+}
+
+// Reads the last frame's timestamps back (bench only: this allocates a promise).
+function readTiming(tm) {
+  tm.pending = true
+  const ran = tm.fieldRan
+  tm.read.mapAsync(GPUMapMode.READ).then(() => {
+    const ts = new BigInt64Array(tm.read.getMappedRange())
+    tm.fieldMs = ran ? Number(ts[1] - ts[0]) / 1e6 : 0
+    tm.mainMs = Number(ts[3] - ts[2]) / 1e6
+    tm.read.unmap()
+    tm.seq++
+    tm.pending = false
+  }).catch(() => { tm.pending = false })
 }

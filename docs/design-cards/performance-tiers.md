@@ -1,5 +1,5 @@
 # Phone performance: lean sky, quality levels, minified build
-Milestone: E groundwork (visual plan step 4; the director approved it with "Proceed")   Status: built; phone measurement pending
+Milestone: E groundwork (visual plan step 4; the director approved it with "Proceed")   Status: built; phone measurement pending. The levels and the step-down-only rule are superseded by the six-rung ladder in [lean-colour.md](lean-colour.md)
 
 ## Player experience
 The game should hold 60 FPS on the Poco X3 NFC (Adreno 618) without the player touching a setting. If the phone cannot keep up, the picture gets a little simpler on its own, a step at a time, and then stays put. The music is never touched by this: graphics quality and audio quality are separate.
