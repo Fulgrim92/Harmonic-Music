@@ -75,3 +75,49 @@ Newest entries at the bottom. Record decisions, measured results (with environme
 
 - Director: run the phone check (review packet, item 1) and send the report.
 - Milestone A: compose the three theme families, then the real planner, validator and three patches. Start with a design card via the `design-increment` workflow if wanted.
+
+## 2026-12-04 (night) — Milestone A built; listening gate pending
+
+Done autonomously at the director's request ("nightshift mode"). Full details: [review packet](docs/reviews/2026-12-04-mA-music-first.md), [design card](docs/design-cards/mA-music-first.md).
+
+**Done**
+
+- Three original theme families, the theory module, the strict score validator, motif transformations, local director, arranger, four procedural patches with FDN reverb, intent buttons with immediate acknowledgement, audition panel, and render / listen / causality / soak tooling. 43 unit tests.
+
+**Measured** (desktop; see the review packet for the full table)
+
+- Bundle 118,001 bytes raw, 36,415 gzip, 31,441 Brotli.
+- Choice causality 24 of 24 paths differ.
+- 30-minute soaks with and without input: 0 late, dropped or fallbacks, at most 26 of 32 voices.
+- Peaks −3.5 to −5.7 dBFS in the listening pack.
+- Composed music versus random baseline: motif recurrence 56–83% vs 0%; strong-beat consonance 88–100% vs 48%.
+
+**Decisions**
+
+- **Score format:** the director works in scale degrees and transforms skeletons before realizing pitches, so motifs can be sequenced, inverted and quoted across keys. The score contract (absolute pitches) stays the boundary every producer must pass, including the future remote composer.
+- **Contract v1 additions** (design doc §6, now version 1.2): optional `chords[].beat`, chord `pitches` carry all chord tones, optional diagnostic `meta`. A clarification, not a constraint change.
+- **Four patches instead of three:** the bass needed its own patch to anchor harmony, and it is the cheapest of the four. The design doc asks for three excellent ones first; the felt bass is deliberately simple.
+- **Intent mapping:**
+  - Foundation adds bass-driven harmonic motion (first-inversion passing chords) and raises the bass pattern level.
+  - Texture reharmonizes with colour chords and thickens the pad.
+  - Ornament applies melodic diminution and adds harp arpeggios.
+  - Texture and Ornament together bring in the counter-line, which seeds the later "Pad + counterpoint" discovery.
+- **Commitment boundary:** a pending intent commits when the next phrase is planned, which happens at most 200 ms (the scheduling horizon) before the phrase starts. A tap gives an immediate chord-tone note in the intent's own instrument, plus vibration where supported.
+- **Restraint:** intent levels decay one step after 8 phrases without input; prominent layers are capped and thinned periodically; connective phrases are sparse.
+- **Realms change on their own** after about 10 phrases (at a cadence) or when the player travels. This is open to the director's taste (review packet question 4).
+- **Validator rule change:** chord tones of borrowed or pivot chords no longer count against mode coherence; only unexplained chromatic notes do (limit 20%). This came from a real failure in the soak test.
+- **Humanization** delays onsets only (0–8 ticks), never anticipates, so notes stay on their written harmony.
+- **The motif-recurrence metric** matches the motif's opening intervals within a semitone. An earlier contour-only version scored the random baseline at 67% and was replaced.
+
+**Unverified**
+
+- All listening judgements (the agent cannot hear).
+- Phone performance and latency.
+- Frame timings.
+- Pause/resume in real use.
+- The saved Claude Code workflows still have not been run.
+
+**Next**
+
+- Director: listening gate with `npm run listen` (review packet section "For the director").
+- Agent, after the gate: rework anything scored 2 or lower, then Milestone B (world) per WORKFLOW.md.

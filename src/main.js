@@ -1,10 +1,18 @@
-import { createPlanner } from './music/planner.js'
-import { createScheduler, scheduleUntil } from './music/scheduler.js'
+import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelIntent, requestTravel, INTENTS } from './music/director.js'
+import { createScheduler, scheduleUntil, soundingAt } from './music/scheduler.js'
+import { FAMILIES, FAMILY_ORDER } from './music/families.js'
+import { nearestPcPitch } from './music/theory.js'
+import { EVENT_STRIDE, ROLES, PATCH_GLASS_PIANO, PATCH_HARP, PATCH_FELT_BASS } from './shared/ids.js'
 
-// Milestone 0 browser shell: capability check, audio boot, score-driven
-// WebGPU pulse, frame-time diagnostics. WORKLET_SOURCE is injected by the build.
+// Milestone A browser shell: the local director plays continuously; three
+// intents commit at the next phrase boundary with an immediate audible
+// acknowledgement; an audition panel exposes the music without the scene.
+// WORKLET_SOURCE is injected by the build.
 
-const SEED = 1
+const PARAMS = new URLSearchParams(location.search)
+const SEED = Number(PARAMS.get('seed')) || 1
+const START_FAMILY = FAMILIES[PARAMS.get('family')] ? PARAMS.get('family') : 'lumen'
+const BASELINE = PARAMS.get('baseline') === '1'
 const LOOKAHEAD_SECONDS = 0.2
 const TOPUP_MS = 25
 const START_DELAY_SECONDS = 0.15
@@ -14,13 +22,25 @@ const FRAME_RING = 240
 const LONG_FRAME_MS = 25
 const RENDER_SCALE = 0.75
 const MAX_DPR = 2
-const PAD_VELOCITY_BELOW = 50 // harness chords use velocity 38; they do not pulse the scene
+const UI_INTERVAL_MS = 250
+const ROLE_LEAD = ROLES.indexOf('lead')
+const ROLE_ACCENT = ROLES.indexOf('accent')
+const ROLE_ARP = ROLES.indexOf('arp')
+const INTENT_LABEL = { foundation: 'Foundation', texture: 'Texture', ornament: 'Ornament' }
+// Immediate acknowledgement per intent: [patch, register target, velocity, seconds].
+const ACCENT = { foundation: [PATCH_FELT_BASS, 43, 84, 0.6], texture: [PATCH_GLASS_PIANO, 72, 70, 0.8], ornament: [PATCH_HARP, 81, 80, 0.6] }
 
 const $ = (id) => document.getElementById(id)
 const ui = {
   canvas: $('view'), overlay: $('overlay'), start: $('start'), note: $('note'),
-  pause: $('pause'), diagToggle: $('diag-toggle'), panel: $('diag-panel'), diag: $('diag'), copy: $('copy'),
+  pause: $('pause'), auditionToggle: $('audition-toggle'), diagToggle: $('diag-toggle'),
+  conductor: $('conductor'), travel: $('travel'), now: $('now'),
+  audition: $('audition'), auditionInfo: $('audition-info'), mutes: $('mutes'), families: $('families'),
+  seed: $('seed'), restart: $('restart'), baseline: $('baseline'), hideScene: $('hide-scene'),
+  panel: $('diag-panel'), diag: $('diag'), copy: $('copy'),
 }
+const intentButtons = {}
+for (const intent of INTENTS) intentButtons[intent] = $(`intent-${intent}`)
 
 const caps = {
   secure: window.isSecureContext,
@@ -40,11 +60,13 @@ let frameHead = 0
 let frameFilled = 0
 let longFrames = 0
 let lastFrameT = 0
-const DIAG_INTERVAL_MS = 500 // timer, not rAF, so the panel stays live when frames are throttled
 
 let audio = null
 let gpu = null
 let audioStats = null
+let sceneHidden = PARAMS.get('audition') === '1'
+let shownPhrase = -1
+const accentBatch = new Float64Array(EVENT_STRIDE)
 
 // ---------- WebGPU ----------
 
@@ -122,7 +144,7 @@ function resizeCanvas() {
   }
 }
 
-// ---------- Audio ----------
+// ---------- Audio and music ----------
 
 async function startAudio() {
   const ctx = new AudioContext({ latencyHint: 'interactive' })
@@ -139,8 +161,9 @@ async function startAudio() {
   }
   await ctx.resume()
   const sr = ctx.sampleRate
-  const sched = createScheduler(createPlanner(SEED), sr, Math.round((ctx.currentTime + START_DELAY_SECONDS) * sr))
-  audio = { ctx, node, sched, sr, batch: new Float64Array(BATCH_CAP * 4), paused: false }
+  const director = BASELINE ? createBaselineDirector({ seed: SEED, family: START_FAMILY }) : createDirector({ seed: SEED, family: START_FAMILY })
+  const sched = createScheduler(() => nextFrom(director), sr, Math.round((ctx.currentTime + START_DELAY_SECONDS) * sr))
+  audio = { ctx, node, sched, director, sr, batch: new Float64Array(BATCH_CAP * EVENT_STRIDE), paused: false, muted: new Uint8Array(ROLES.length) }
   topUp()
   setInterval(topUp, TOPUP_MS)
   setInterval(() => node.port.postMessage({ type: 'stats' }), 1000)
@@ -156,16 +179,21 @@ function topUp() {
   do {
     n = scheduleUntil(a.sched, until, a.batch, BATCH_CAP)
     if (n === 0) break
-    const events = a.batch.slice(0, n * 4)
+    const events = a.batch.slice(0, n * EVENT_STRIDE)
     a.node.port.postMessage({ type: 'events', events, count: n }, [events.buffer])
     for (let i = 0; i < n; i++) {
-      const vel = a.batch[i * 4 + 3]
-      if (vel < PAD_VELOCITY_BELOW) continue
-      onsetTime[onsetHead] = a.batch[i * 4] / a.sr
-      onsetWeight[onsetHead] = vel / 127
-      onsetHead = (onsetHead + 1) % ONSET_RING
+      const o = i * EVENT_STRIDE
+      const role = a.batch[o + 5]
+      if (role !== ROLE_LEAD && role !== ROLE_ARP) continue
+      pushOnset(a.batch[o] / a.sr, (a.batch[o + 3] / 127) * (role === ROLE_LEAD ? 1 : 0.4))
     }
   } while (n === BATCH_CAP)
+}
+
+function pushOnset(time, weight) {
+  onsetTime[onsetHead] = time
+  onsetWeight[onsetHead] = weight
+  onsetHead = (onsetHead + 1) % ONSET_RING
 }
 
 // Brightness from committed onsets, aligned to what is audible now.
@@ -181,6 +209,145 @@ function scorePulse() {
   return p > 1 ? 1 : p
 }
 
+// Immediate, harmonically safe acknowledgement of a tap: a chord tone on the
+// next eighth note (or right away if that is too far), in the intent's voice.
+function playAccent(intent) {
+  const a = audio
+  if (a === null || a.ctx.state !== 'running') return
+  const now = a.ctx.currentTime * a.sr
+  const snd = soundingAt(a.sched, now)
+  if (snd === null || !snd.chord) return
+  const [patch, target, vel, seconds] = ACCENT[intent]
+  const eighth = 240
+  let start = snd.start + Math.ceil(snd.tick / eighth) * eighth * snd.fpt
+  if (start - now > 0.15 * a.sr || start < now) start = now + 0.03 * a.sr
+  const pitch = nearestPcPitch(target, snd.chord.pcs)
+  accentBatch[0] = start
+  accentBatch[1] = seconds * a.sr
+  accentBatch[2] = pitch
+  accentBatch[3] = vel
+  accentBatch[4] = patch
+  accentBatch[5] = ROLE_ACCENT
+  a.node.port.postMessage({ type: 'events', events: accentBatch, count: 1 })
+  pushOnset(start / a.sr, 0.8)
+  if (navigator.vibrate) navigator.vibrate(12)
+}
+
+function onIntent(intent) {
+  if (audio === null || audio.director.baseline) return
+  const d = audio.director
+  if (d.pending === intent) cancelIntent(d)
+  else {
+    setIntent(d, intent)
+    playAccent(intent)
+  }
+  renderConductor()
+}
+
+function onTravel() {
+  if (audio === null || audio.director.baseline) return
+  if (requestTravel(audio.director)) playAccent('ornament')
+  renderConductor()
+}
+
+// ---------- UI ----------
+
+function renderConductor() {
+  const d = audio && audio.director
+  for (const intent of INTENTS) {
+    const b = intentButtons[intent]
+    const level = d && d.levels ? d.levels[intent] : 0
+    b.classList.toggle('pending', !!d && d.pending === intent)
+    b.dataset.level = String(level)
+    b.textContent = `${INTENT_LABEL[intent]}${level ? ' ' + '•'.repeat(level) : ''}`
+  }
+  ui.travel.classList.toggle('pending', !!d && !!d.travelTarget)
+}
+
+function updateNowPlaying() {
+  if (audio === null) return
+  const now = audio.ctx.currentTime * audio.sr - (audio.ctx.outputLatency || 0) * audio.sr
+  const snd = soundingAt(audio.sched, now)
+  if (snd === null) return
+  const info = snd.phrase.info
+  if (info.index !== shownPhrase) {
+    shownPhrase = info.index
+    const fam = FAMILIES[info.family]
+    const slotName = { Aq: 'theme', Aa: 'answer', B: 'contrast', R: 'reprise', C: 'breath', Dev: 'development', T: 'crossing', baseline: 'random baseline' }[info.slot.replace('~', '')] || info.slot
+    ui.now.textContent = `${fam.name} · ${slotName}${info.slot.endsWith('~') ? ' (varied)' : ''}`
+    renderConductor()
+    if (!ui.audition.classList.contains('hidden')) renderAudition(snd)
+  }
+}
+
+function renderAudition(snd) {
+  if (audio === null) {
+    ui.auditionInfo.textContent = 'Tap to begin, then use the controls below.'
+    return
+  }
+  const d = audio.director
+  const s = snd || soundingAt(audio.sched, audio.ctx.currentTime * audio.sr)
+  const lines = []
+  if (s) {
+    const i = s.phrase.info
+    const p = s.phrase.plan
+    const fam = FAMILIES[i.family]
+    lines.push(`phrase ${i.index}  bar ${p.startBar}  ${fam.name} (${fam.realm})  ${p.bpm} BPM  ${p.mode}`)
+    lines.push(`slot ${i.slot}  role ${p.formRole}  intent ${i.intent || '-'}`)
+    lines.push(`transforms ${i.transforms.join(', ') || '-'}`)
+    lines.push(`chords ${i.chords.join('  ')}`)
+    if (i.arrangement) lines.push(`arrangement bass ${i.arrangement.bass} pad ${i.arrangement.pad} arp ${i.arrangement.arp} counter ${i.arrangement.counter}`)
+    lines.push(`tension ${p.tension.join(' ')}`)
+  }
+  if (!d.baseline) {
+    lines.push(`pending ${d.pending || '-'}  travel ${d.travelTarget || '-'}  levels F${d.levels.foundation} T${d.levels.texture} O${d.levels.ornament}`)
+    lines.push(`validation fallbacks ${d.diagnostics.length}`)
+  } else lines.push('BASELINE: scale-constrained random notes and chords, same instruments')
+  lines.push(`seed ${SEED}`)
+  ui.auditionInfo.textContent = lines.join('\n')
+}
+
+function buildAuditionControls() {
+  for (const [r, role] of ROLES.entries()) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.textContent = role
+    b.addEventListener('click', () => {
+      if (audio === null) return
+      audio.muted[r] = audio.muted[r] ? 0 : 1
+      audio.node.port.postMessage({ type: 'mute', role: r, muted: !!audio.muted[r] })
+      b.classList.toggle('off', !!audio.muted[r])
+    })
+    ui.mutes.appendChild(b)
+  }
+  for (const id of FAMILY_ORDER) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.textContent = `→ ${FAMILIES[id].name}`
+    b.addEventListener('click', () => {
+      if (audio !== null && !audio.director.baseline && requestTravel(audio.director, id)) renderConductor()
+    })
+    ui.families.appendChild(b)
+  }
+  ui.seed.value = String(SEED)
+  ui.baseline.checked = BASELINE
+  ui.hideScene.checked = sceneHidden
+  ui.restart.addEventListener('click', () => {
+    const q = new URLSearchParams()
+    q.set('seed', String(Number(ui.seed.value) || 1))
+    q.set('family', START_FAMILY)
+    if (ui.baseline.checked) q.set('baseline', '1')
+    q.set('audition', '1')
+    location.search = q.toString()
+  })
+  ui.hideScene.addEventListener('change', () => {
+    sceneHidden = ui.hideScene.checked
+    ui.canvas.style.visibility = sceneHidden ? 'hidden' : 'visible'
+  })
+  ui.canvas.style.visibility = sceneHidden ? 'hidden' : 'visible'
+  if (PARAMS.get('audition') === '1') ui.audition.classList.remove('hidden')
+}
+
 // ---------- Frame loop ----------
 
 function frame(t) {
@@ -193,7 +360,7 @@ function frame(t) {
     if (dt > LONG_FRAME_MS) longFrames++
   }
   lastFrameT = t
-  if (gpu !== null) {
+  if (gpu !== null && !sceneHidden) {
     resizeCanvas()
     const g = gpu
     g.uniforms[0] = t / 1000
@@ -267,11 +434,16 @@ ui.start.addEventListener('click', async () => {
     await startAudio()
     ui.overlay.classList.add('gone')
     ui.pause.hidden = false
+    ui.conductor.classList.remove('hidden')
+    renderConductor()
   } catch (err) {
     caps.audioError = String(err && err.message ? err.message : err)
     showNote(`Audio could not start: ${caps.audioError}`)
   }
 })
+
+for (const intent of INTENTS) intentButtons[intent].addEventListener('click', () => onIntent(intent))
+ui.travel.addEventListener('click', onTravel)
 
 ui.pause.addEventListener('click', async () => {
   if (audio === null) return
@@ -287,14 +459,37 @@ document.addEventListener('visibilitychange', () => {
   else audio.ctx.resume()
 })
 
+document.addEventListener('keydown', (e) => {
+  if (e.target instanceof HTMLInputElement) return
+  if (e.key === '1') onIntent('foundation')
+  else if (e.key === '2') onIntent('texture')
+  else if (e.key === '3') onIntent('ornament')
+  else if (e.key === 't') onTravel()
+  else if (e.key === ' ') ui.pause.click()
+})
+
 ui.diagToggle.addEventListener('click', () => {
   ui.panel.classList.toggle('hidden')
   renderDiag()
 })
 
+ui.auditionToggle.addEventListener('click', () => {
+  ui.audition.classList.toggle('hidden')
+  renderAudition(null)
+})
+
 ui.copy.addEventListener('click', () => {
   if (navigator.clipboard) navigator.clipboard.writeText(ui.diag.textContent).catch(() => {})
 })
+
+buildAuditionControls()
+renderAudition(null)
+if (PARAMS.get('diag') !== '1') ui.panel.classList.add('hidden')
+
+setInterval(() => {
+  updateNowPlaying()
+  if (!ui.audition.classList.contains('hidden') && audio !== null) renderAudition(null)
+}, UI_INTERVAL_MS)
 
 initGpu()
   .then((g) => {
@@ -302,9 +497,10 @@ initGpu()
   })
   .catch((err) => {
     caps.gpuError = String(err && err.message ? err.message : err)
+    ui.panel.classList.remove('hidden')
   })
   .finally(() => {
     renderDiag()
-    setInterval(renderDiag, DIAG_INTERVAL_MS)
+    setInterval(renderDiag, 500)
     requestAnimationFrame(frame)
   })

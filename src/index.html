@@ -11,12 +11,31 @@
 <canvas id="view"></canvas>
 <div id="overlay">
   <button id="start" type="button">Tap to begin</button>
-  <p id="note">Milestone 0 harness · placeholder sound and scene</p>
+  <p id="note">Milestone A · music-first build · use headphones or phone speaker</p>
 </div>
 <div id="hud">
   <button id="pause" type="button" hidden>Pause</button>
+  <button id="audition-toggle" type="button">Audition</button>
   <button id="diag-toggle" type="button">Diagnostics</button>
 </div>
+<p id="now"></p>
+<section id="audition" class="hidden">
+  <pre id="audition-info"></pre>
+  <div class="row"><span>Mute</span><div id="mutes"></div></div>
+  <div class="row"><span>Travel</span><div id="families"></div></div>
+  <div class="row">
+    <label>Seed <input id="seed" type="number" min="1" step="1"></label>
+    <label><input id="baseline" type="checkbox"> Random baseline</label>
+    <label><input id="hide-scene" type="checkbox"> Hide scene</label>
+    <button id="restart" type="button">Restart</button>
+  </div>
+</section>
+<nav id="conductor" class="hidden">
+  <button id="intent-foundation" type="button">Foundation</button>
+  <button id="intent-texture" type="button">Texture</button>
+  <button id="intent-ornament" type="button">Ornament</button>
+  <button id="travel" type="button" title="Travel to the next realm">Travel</button>
+</nav>
 <section id="diag-panel">
   <pre id="diag">Checking device…</pre>
   <button id="copy" type="button">Copy report</button>

@@ -1,12 +1,26 @@
 html, body { margin: 0; height: 100%; background: #05060d; color: #d8dcef; overflow: hidden; font: 15px/1.4 system-ui, sans-serif; }
 body { touch-action: none; user-select: none; -webkit-user-select: none; }
 #view { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; }
-#overlay { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
+#overlay { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; padding: 0 24px; }
 #overlay.gone { display: none; }
 #start { font-size: 18px; padding: 14px 28px; border-radius: 999px; border: 1px solid #ffffff40; background: #ffffff14; color: #fff; backdrop-filter: blur(6px); }
 #note { margin: 0; font-size: 12px; opacity: 0.6; }
-#hud { position: fixed; top: calc(env(safe-area-inset-top) + 8px); right: 8px; display: flex; gap: 6px; }
-#hud button, #copy { font-size: 12px; padding: 6px 10px; border-radius: 8px; border: 1px solid #ffffff30; background: #00000060; color: #d8dcef; }
-#diag-panel { position: fixed; left: 0; right: 0; bottom: 0; max-height: 46dvh; overflow: auto; padding: 8px 10px calc(env(safe-area-inset-bottom) + 8px); background: #000000a8; touch-action: pan-y; }
+#hud { position: fixed; top: calc(env(safe-area-inset-top) + 8px); right: 8px; display: flex; gap: 6px; z-index: 3; }
+#hud button, #copy, #audition button { font-size: 12px; padding: 6px 10px; border-radius: 8px; border: 1px solid #ffffff30; background: #00000060; color: #d8dcef; }
+#now { position: fixed; top: calc(env(safe-area-inset-top) + 10px); left: 12px; margin: 0; font-size: 13px; letter-spacing: 0.04em; opacity: 0.75; pointer-events: none; }
+#conductor { position: fixed; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom) + 16px); display: flex; justify-content: center; gap: 10px; padding: 0 12px; z-index: 2; }
+#conductor.hidden { display: none; }
+#conductor button { flex: 1 1 0; max-width: 128px; min-height: 52px; font-size: 14px; border-radius: 16px; border: 1px solid #ffffff38; background: #ffffff12; color: #eef0ff; backdrop-filter: blur(6px); transition: background 0.2s, border-color 0.2s; }
+#conductor button.pending { border-color: #ffd28a; background: #ffd28a30; }
+#conductor #travel { max-width: 84px; opacity: 0.85; }
+#audition { position: fixed; left: 8px; right: 8px; top: calc(env(safe-area-inset-top) + 48px); max-height: 52dvh; overflow: auto; padding: 10px; border-radius: 12px; background: #000000b8; z-index: 2; touch-action: pan-y; }
+#audition.hidden { display: none; }
+#audition pre { margin: 0 0 8px; font: 11px/1.4 ui-monospace, monospace; white-space: pre-wrap; user-select: text; -webkit-user-select: text; }
+#audition .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; font-size: 12px; }
+#audition .row > span { width: 48px; opacity: 0.7; }
+#audition .row > div { display: flex; flex-wrap: wrap; gap: 6px; }
+#audition button.off { opacity: 0.35; text-decoration: line-through; }
+#audition input[type=number] { width: 64px; background: #ffffff14; color: inherit; border: 1px solid #ffffff30; border-radius: 6px; padding: 4px; }
+#diag-panel { position: fixed; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom) + 84px); max-height: 40dvh; overflow: auto; padding: 8px 10px calc(env(safe-area-inset-bottom) + 8px); background: #000000c8; touch-action: pan-y; z-index: 4; }
 #diag-panel.hidden { display: none; }
 #diag { margin: 0 0 6px; font: 11px/1.35 ui-monospace, monospace; white-space: pre-wrap; user-select: text; -webkit-user-select: text; }

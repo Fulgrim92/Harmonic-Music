@@ -13,6 +13,8 @@
     "render": "node scripts/render.mjs",
     "soak": "node scripts/soak.mjs",
     "serve": "node scripts/serve.mjs",
-    "check": "node --test && node scripts/build.mjs && node scripts/soak.mjs --minutes 5"
+    "check": "node --test && node scripts/build.mjs && node scripts/causality.mjs && node scripts/soak.mjs --minutes 5",
+    "causality": "node scripts/causality.mjs",
+    "listen": "node scripts/listen-pack.mjs"
   }
 }

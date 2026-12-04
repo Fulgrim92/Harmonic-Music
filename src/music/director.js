@@ -1,0 +1,335 @@
+import { FAMILIES, FAMILY_ORDER } from './families.js'
+import { cloneSkeleton, applyTransform, repairLead } from './transform.js'
+import { realize } from './arranger.js'
+import { validatePhrase, contourOf } from './validator.js'
+import { compilePhrase } from './score.js'
+import { createRng, rngNext } from './rng.js'
+import { resolveChord, diatonicQuality, degreePc, degreeToMidi, mod } from './theory.js'
+import { TICKS_PER_BAR } from './transport.js'
+
+// The local musical director (design doc §4.2): form, motif memory, player
+// intents, arrangement and realm transitions. Deterministic for a seed and a
+// sequence of committed intents, which the replay log records.
+
+export const INTENTS = ['foundation', 'texture', 'ornament']
+const INTENT_TRANSFORM = { foundation: 'harmonicRhythm', texture: 'reharmonize', ornament: 'diminution' }
+const INTENT_DECAY_PHRASES = 8
+
+const EXPOSITION = ['Aq', 'Aa', 'B', 'R']
+const CYCLE = ['Aq~', 'Aa~', 'Dev', 'B~', 'R~', 'C~']
+const SLOT_ROLE = { Aq: 'question', Aa: 'answer', B: 'contrast', R: 'reprise', C: 'connective', Dev: 'development', T: 'transition' }
+const SLOT_TENSION = {
+  Aq: [0.2, 0.35, 0.3, 0.45], Aa: [0.3, 0.35, 0.3, 0.15], B: [0.4, 0.5, 0.6, 0.7], R: [0.45, 0.4, 0.3, 0.1],
+  Dev: [0.5, 0.6, 0.7, 0.75], C: [0.1, 0.1, 0.1, 0.15], T: [0.3, 0.4, 0.55, 0.65],
+}
+const SLOT_ARR = {
+  Aq: {}, Aa: {}, B: { arp: 1 }, Dev: { counter: 1, bass: 1 }, R: { pad: 1 }, C: { bass: -1, arp: -2, counter: -1 }, T: { arp: -1 },
+}
+const VARIATION_POOL = {
+  Aq: ['diminution', 'sequence', 'inversion', 'displacement', 'register', 'reharmonize', 'augmentation'],
+  Aa: ['diminution', 'reharmonize', 'register', 'displacement', 'breath'],
+  B: ['diminution', 'displacement', 'register', 'reharmonize', 'sequence'],
+  R: ['reharmonize', 'diminution', 'register'],
+  Dev: ['inversion', 'displacement', 'diminution'],
+  C: ['register', 'breath', 'reharmonize'],
+}
+
+function phraseSeed(seed, i) {
+  let h = (seed ^ 0x9e3779b9) >>> 0
+  h = Math.imul(h ^ (i + 0x7f4a7c15), 0x85ebca6b) >>> 0
+  h ^= h >>> 13
+  h = Math.imul(h, 0xc2b2ae35) >>> 0
+  h ^= h >>> 16
+  return h >>> 0
+}
+
+function clamp(x, lo, hi) {
+  return Math.max(lo, Math.min(hi, x))
+}
+
+export function createDirector({ seed = 1, family = 'lumen', autoTravel = true, movementPhrases = 10 } = {}) {
+  if (!FAMILIES[family]) throw new Error(`Unknown family ${family}`)
+  return {
+    seed, autoTravel, movementPhrases,
+    familyId: family, phrasesInFamily: 0, visits: { [family]: 1 }, visitedOrder: [family], revisit: false,
+    queue: EXPOSITION.slice(), lastSlot: null,
+    phraseIndex: 0, startBar: 0, revision: 0,
+    pending: null, levels: { foundation: 0, texture: 0, ornament: 0 }, lastInputPhrase: 0,
+    travelTarget: null,
+    prev: { voicing: null, bassPitch: null, counterPitch: null, lastLeadPitch: null, bpm: null },
+    recent: {},
+    log: [], diagnostics: [],
+  }
+}
+
+// A pending intent can be replaced or cancelled until the next phrase is planned.
+export function setIntent(d, intent) {
+  if (!INTENTS.includes(intent)) throw new Error(`Unknown intent ${intent}`)
+  d.pending = intent
+}
+
+export function cancelIntent(d) {
+  d.pending = null
+}
+
+export function requestTravel(d, familyId) {
+  const next = familyId || FAMILY_ORDER[(FAMILY_ORDER.indexOf(d.familyId) + 1) % FAMILY_ORDER.length]
+  if (!FAMILIES[next] || next === d.familyId) return false
+  d.travelTarget = next
+  return true
+}
+
+function skeletonFrom(fam, slot) {
+  const p = fam.phrases[slot]
+  return {
+    bars: 4, tonicMidi: fam.tonicMidi, mode: fam.mode, bpm: fam.bpm,
+    chords: p.chords.map((c) => ({ beat: 0, alt: 0, inv: 0, ...c })),
+    lead: p.lead.map((n) => [n[0], n[1], n[2], n[3], n[4] || 0]),
+    motif: p.motif,
+    transforms: [],
+  }
+}
+
+function pcToDegree(pc, tonicPc, mode) {
+  for (let deg = 0; deg < 7; deg++) if (degreePc(tonicPc, mode, deg) === pc) return { deg, alt: 0 }
+  for (let deg = 0; deg < 7; deg++) if (degreePc(tonicPc, mode, deg, 1) === pc) return { deg, alt: 1 }
+  return { deg: 0, alt: 0 }
+}
+
+// Four-bar bridge: last tonic of the old realm, the new key's chord sharing the
+// most tones with it, then the new key's dominant preparation. The new motif is
+// foreshadowed by the counter-line (arranger quote).
+function transitionSkeleton(from, to, prevLead) {
+  const fromLast = from.phrases.R.chords[from.phrases.R.chords.length - 1]
+  const fromRes = resolveChord(fromLast, mod(from.tonicMidi, 12), from.mode)
+  const toPc = mod(to.tonicMidi, 12)
+  let pivot = 3
+  let best = -1
+  for (const deg of [3, 1, 5, 2, 6, 4]) {
+    const q = diatonicQuality(to.mode, deg, false)
+    if (q === 'dim') continue
+    const pcs = resolveChord({ deg, q }, toPc, to.mode).pcs
+    const shared = pcs.filter((pc) => fromRes.pcs.includes(pc)).length
+    if (shared > best) { best = shared; pivot = deg }
+  }
+  const pivotQ = diatonicQuality(to.mode, pivot, true)
+  const pivotPcs = resolveChord({ deg: pivot, q: pivotQ }, toPc, to.mode).pcs
+  const chords = [
+    { bar: 0, beat: 0, res: fromRes },
+    { bar: 1, beat: 0, deg: pivot, alt: 0, q: pivotQ, inv: 0 },
+    { bar: 2, beat: 0, deg: 4, alt: 0, q: '7sus4', inv: 0 },
+  ]
+  if (to.mode === 'dorian') chords.push({ bar: 3, beat: 0, deg: 4, alt: 0, q: 'min7', inv: 0 }, { bar: 3, beat: 2, deg: 6, alt: 0, q: 'maj', inv: 0 })
+  else chords.push({ bar: 3, beat: 0, deg: 4, alt: 0, q: 'dom7', inv: 0 })
+  // Hold a tone common to the old tonic and the pivot, near the previous lead.
+  const common = fromRes.pcs.filter((pc) => pivotPcs.includes(pc))
+  const pcsForLead = common.length ? common : pivotPcs
+  const target = prevLead == null ? 67 : clamp(prevLead, 60, 76)
+  let bestPitch = null
+  for (const pc of pcsForLead) {
+    const p = target + ((mod(pc - target + 6, 12)) - 6)
+    if (bestPitch === null || Math.abs(p - target) < Math.abs(bestPitch - target)) bestPitch = p
+  }
+  const { deg, alt } = pcToDegree(mod(bestPitch, 12), toPc, to.mode)
+  const octave = Math.round((bestPitch - degreeToMidi(to.tonicMidi, to.mode, deg, alt)) / 12)
+  return {
+    bars: 4, tonicMidi: to.tonicMidi, mode: to.mode, bpm: Math.round((from.bpm + to.bpm) / 2),
+    chords,
+    lead: [[0, 3360, deg + 7 * octave, 58, alt]],
+    motif: 'a',
+    transforms: ['transition'],
+  }
+}
+
+function arrangementFor(d, fam, slotBase, idx) {
+  const delta = SLOT_ARR[slotBase] || {}
+  const arr = {
+    bass: clamp(fam.base.bass + (delta.bass || 0) + d.levels.foundation, 0, 3),
+    pad: clamp(fam.base.pad + (delta.pad || 0) + d.levels.texture, 0, 2),
+    arp: clamp(fam.base.arp + (delta.arp || 0) + d.levels.ornament, 0, 2),
+    counter: clamp(fam.base.counter + (delta.counter || 0) + (d.levels.texture > 0 && d.levels.ornament > 0 ? 1 : 0), 0, 1),
+  }
+  if (slotBase === 'C') arr.counter = 0
+  // Restraint: never more than three prominent layers for long; breathe periodically.
+  const prominent = (arr.bass >= 2 ? 1 : 0) + (arr.pad >= 2 ? 1 : 0) + (arr.arp >= 1 ? 1 : 0) + arr.counter
+  if (prominent > 3 && idx % 5 === 4) arr.arp = Math.max(0, arr.arp - 1)
+  return arr
+}
+
+function chooseVariations(d, slotBase, rng, exclude) {
+  const pool = (VARIATION_POOL[slotBase] || []).filter((t) => !exclude.includes(t) && !(d.recent[slotBase] || []).includes(t))
+  const count = rngNext(rng) < 0.65 ? 1 : 2
+  const out = []
+  const avail = pool.slice()
+  while (out.length < count && avail.length) {
+    const i = Math.floor(rngNext(rng) * avail.length) % avail.length
+    out.push(avail.splice(i, 1)[0])
+  }
+  // Harmony follows melody: reharmonize last.
+  out.sort((a, b) => (a === 'reharmonize') - (b === 'reharmonize'))
+  return out
+}
+
+// sparse: 0 normal; 1 thin arrangement; 2 thin and no foreshadowing quote (transition retries).
+function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
+  let slot
+  if (fallbackSlot) slot = fallbackSlot
+  else if (d.travelTarget || (d.autoTravel && d.phrasesInFamily >= d.movementPhrases && ['R', 'R~', 'C'].includes(d.lastSlot))) slot = 'T'
+  else {
+    if (!d.queue.length) d.queue = CYCLE.slice()
+    slot = d.queue[0]
+  }
+  const slotBase = slot.replace('~', '')
+  let fam = FAMILIES[d.familyId]
+  let sk
+  let quote = null
+  let transition = null
+  const forced = []
+  if (slot === 'T') {
+    const to = FAMILIES[d.travelTarget || FAMILY_ORDER[(FAMILY_ORDER.indexOf(d.familyId) + 1) % FAMILY_ORDER.length]]
+    sk = transitionSkeleton(fam, to, d.prev.lastLeadPitch)
+    quote = sparse >= 2 ? null : to.motifs.a
+    transition = { nextIntent: 'arrive', worldCue: `${fam.realm}-to-${to.realm}` }
+    fam = to
+  } else {
+    sk = skeletonFrom(fam, slotBase === 'Dev' ? 'Aq' : slotBase)
+    if (!fallbackSlot) {
+      if (slotBase === 'Dev') {
+        applyTransform(sk, 'fragmentation', rng)
+        const earlier = d.visitedOrder.filter((f) => f !== d.familyId)
+        if (earlier.length && rngNext(rng) < 0.6) quote = FAMILIES[earlier[earlier.length - 1]].motifs.a
+      }
+      if (intent) forced.push(INTENT_TRANSFORM[intent])
+      if (slot === 'R~' && d.revisit) forced.push('reharmonize')
+      const variations = slot.endsWith('~') || slotBase === 'Dev' ? chooseVariations(d, slotBase, rng, forced) : []
+      const color = d.levels.texture > 0
+      for (const t of [...new Set([...forced, ...variations])]) applyTransform(sk, t, rng, { color })
+      repairLead(sk)
+    }
+  }
+  const tension = (SLOT_TENSION[slotBase] || SLOT_TENSION.C).map((t) => clamp(t + 0.08 * d.levels.foundation, 0, 1))
+  let arr = arrangementFor(d, fam, slotBase, idx)
+  if (sparse) arr = { bass: Math.min(arr.bass, 1), pad: 1, arp: 0, counter: 0 }
+  const prev = structuredClone(d.prev)
+  const plan = realize(sk, fam, arr, {
+    rng, prev, startBar: d.startBar, revision: d.revision,
+    formRole: SLOT_ROLE[slotBase], motifId: `${fam.id}-${sk.motif || 'a'}`,
+    tension, quote, transition,
+    meta: { family: fam.id, slot, transforms: sk.transforms.slice(0, 8), intent: intent || 'none', key: `${fam.tonicMidi}-${fam.mode}` },
+  })
+  return { slot, slotBase, fam, sk, plan, prev, arr }
+}
+
+// Plans, validates and compiles the next phrase. Commits any pending intent.
+export function nextCompiled(d) {
+  const idx = d.phraseIndex
+  let intent = null
+  if (d.pending) {
+    intent = d.pending
+    d.pending = null
+    d.levels[intent] = Math.min(2, d.levels[intent] + 1)
+    d.lastInputPhrase = idx
+  } else if (idx - d.lastInputPhrase >= INTENT_DECAY_PHRASES) {
+    const top = INTENTS.reduce((a, b) => (d.levels[b] > d.levels[a] ? b : a))
+    if (d.levels[top] > 0) d.levels[top]--
+    d.lastInputPhrase = idx
+  }
+
+  const vctx = (fam) => ({
+    revision: d.revision, startBar: d.startBar,
+    previous: { lastLeadPitch: d.prev.lastLeadPitch, bpm: d.prev.bpm },
+    motifContours: [contourOf(fam.motifs.a)],
+  })
+
+  let built = buildPhrase(d, createRng(phraseSeed(d.seed, idx)), idx, intent, null)
+  let result = validatePhrase(built.plan, vctx(built.fam))
+  if (!result.ok) {
+    d.diagnostics.push({ phrase: idx, slot: built.slot, errors: result.errors.slice(0, 5) })
+    if (built.slot === 'T') {
+      for (const sparse of [1, 2]) {
+        built = buildPhrase(d, createRng(phraseSeed(d.seed, idx) ^ sparse), idx, intent, null, sparse)
+        result = validatePhrase(built.plan, vctx(built.fam))
+        if (result.ok) break
+      }
+    }
+    const fallback = built.slot === 'T' ? null : built.slotBase === 'Dev' ? 'Aq' : built.slotBase
+    if (fallback && !result.ok) {
+      built = { ...buildPhrase(d, createRng(phraseSeed(d.seed, idx) ^ 1), idx, null, fallback), slot: built.slot }
+      result = validatePhrase(built.plan, vctx(built.fam))
+    }
+    if (!result.ok) throw new Error(`Phrase ${idx} (${built.slot}) failed validation: ${result.errors.join('; ')}`)
+  }
+
+  // Commit.
+  const { slot, fam } = built
+  if (slot === 'T') {
+    const to = fam.id
+    d.familyId = to
+    d.visits[to] = (d.visits[to] || 0) + 1
+    d.revisit = d.visits[to] > 1
+    d.visitedOrder.push(to)
+    d.phrasesInFamily = 0
+    d.queue = d.revisit ? CYCLE.slice() : EXPOSITION.slice()
+    d.travelTarget = null
+  } else {
+    if (d.queue[0] === slot) d.queue.shift()
+    d.phrasesInFamily++
+    const base = built.slotBase
+    d.recent[base] = (d.recent[base] || []).concat(built.sk.transforms.filter((t) => t !== 'fragmentation')).slice(-3)
+  }
+  d.prev = built.prev
+  d.prev.bpm = result.plan.bpm
+  d.lastSlot = slot
+  const compiled = compilePhrase(result.plan)
+  compiled.info = {
+    index: idx, family: fam.id, realm: fam.realm, slot, intent, transforms: built.sk.transforms.slice(),
+    arrangement: built.arr, chords: result.plan.chords.map((c) => c.symbol), warnings: result.warnings, repairs: result.repairs,
+  }
+  d.log.push({ phrase: idx, startBar: d.startBar, family: fam.id, slot, intent, transforms: built.sk.transforms.slice() })
+  d.startBar += result.plan.bars
+  d.revision++
+  d.phraseIndex++
+  return compiled
+}
+
+// What the player would hear if nothing changes: used to preview a pending choice.
+export function describeNext(d) {
+  const slot = d.travelTarget ? 'T' : d.queue[0] || 'Aq~'
+  return { family: d.familyId, slot, pending: d.pending, levels: { ...d.levels } }
+}
+
+// Scale-constrained random baseline for listening comparisons (design doc §14 rubric).
+export function createBaselineDirector({ seed = 1, family = 'lumen' } = {}) {
+  return { baseline: true, seed, familyId: family, phraseIndex: 0, startBar: 0, revision: 0, prev: { voicing: null, bassPitch: null, counterPitch: null, lastLeadPitch: null }, log: [], diagnostics: [] }
+}
+
+export function nextBaselineCompiled(d) {
+  const fam = FAMILIES[d.familyId]
+  const rng = createRng(phraseSeed(d.seed ^ 0x5bd1e995, d.phraseIndex))
+  const chords = []
+  for (let bar = 0; bar < 4; bar++) {
+    const deg = Math.floor(rngNext(rng) * 7)
+    chords.push({ bar, beat: 0, deg, alt: 0, q: diatonicQuality(fam.mode, deg, false), inv: 0 })
+  }
+  const lead = []
+  for (let t = 0; t < 4 * TICKS_PER_BAR;) {
+    const dur = [240, 480, 480, 720, 960][Math.floor(rngNext(rng) * 5)]
+    lead.push([t, Math.min(dur, 4 * TICKS_PER_BAR - t), Math.floor(rngNext(rng) * 10), 60 + Math.floor(rngNext(rng) * 20), 0])
+    t += dur
+  }
+  const sk = { bars: 4, tonicMidi: fam.tonicMidi, mode: fam.mode, bpm: fam.bpm, chords, lead, transforms: [] }
+  const plan = realize(sk, fam, { bass: 1, pad: 1, arp: 0, counter: 0 }, {
+    rng, prev: d.prev, startBar: d.startBar, revision: d.revision, formRole: 'variation', motifId: 'baseline',
+    tension: [0.3, 0.3, 0.3, 0.3], quote: null, transition: null, meta: { family: fam.id, slot: 'baseline', transforms: [], intent: 'none', key: 'baseline' },
+  })
+  const compiled = compilePhrase(plan)
+  compiled.info = { index: d.phraseIndex, family: fam.id, realm: fam.realm, slot: 'baseline', intent: null, transforms: [], arrangement: null, chords: plan.chords.map((c) => c.symbol), warnings: [], repairs: [] }
+  d.startBar += 4
+  d.revision++
+  d.phraseIndex++
+  return compiled
+}
+
+export function nextFrom(d) {
+  return d.baseline ? nextBaselineCompiled(d) : nextCompiled(d)
+}

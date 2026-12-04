@@ -1,0 +1,46 @@
+// Renders the Milestone A listening pack into out/listen/ for the director's
+// review (WORKFLOW.md rubric 5.1): each family left alone, each intent from the
+// same starting point, a five-minute journey, and the random baseline.
+// Usage: npm run listen [-- --seed 1]
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+import { runOffline, toDbfs } from './lib/offline.mjs'
+import { analyzePhrases } from './lib/analyze.mjs'
+import { encodeWav } from './lib/wav.mjs'
+import { ROOT } from './lib/build-html.mjs'
+
+const { values } = parseArgs({ options: { seed: { type: 'string', default: '1' } } })
+const seed = Number(values.seed)
+
+const PACK = [
+  { name: '01-lumen-no-input', family: 'lumen', seconds: 100, autoTravel: false, what: 'Genesis theme family, no input: exposition then first variations' },
+  { name: '02-river-no-input', family: 'river', seconds: 100, autoTravel: false, what: 'Forest theme family (continues the design doc passage), no input' },
+  { name: '03-vault-no-input', family: 'vault', seconds: 100, autoTravel: false, what: 'Cathedral theme family, no input' },
+  { name: '04-river-foundation', family: 'river', seconds: 60, autoTravel: false, actions: [{ at: 4, intent: 'foundation' }], what: 'Same start as 02, Foundation pressed at 0:04 (bass-driven harmonic motion, fuller bass)' },
+  { name: '05-river-texture', family: 'river', seconds: 60, autoTravel: false, actions: [{ at: 4, intent: 'texture' }], what: 'Same start, Texture at 0:04 (reharmonization with colour chords, richer pad)' },
+  { name: '06-river-ornament', family: 'river', seconds: 60, autoTravel: false, actions: [{ at: 4, intent: 'ornament' }], what: 'Same start, Ornament at 0:04 (melodic diminution, harp arpeggios)' },
+  {
+    name: '07-journey-5min', family: 'lumen', seconds: 300, autoTravel: false,
+    actions: [{ at: 25, intent: 'ornament' }, { at: 60, travel: 'river' }, { at: 110, intent: 'texture' }, { at: 150, intent: 'foundation' }, { at: 185, travel: 'vault' }, { at: 230, intent: 'texture' }],
+    what: 'Five-minute slice (design doc §10): Genesis → Forest → Cathedral with six player choices; the Genesis motif can return in development',
+  },
+  { name: '08-baseline-random', family: 'river', seconds: 60, baseline: true, what: 'Scale-constrained random baseline through the same instruments, for comparison (rubric 5.1 item 7)' },
+]
+
+const dir = resolve(ROOT, 'out', 'listen')
+mkdirSync(dir, { recursive: true })
+const lines = ['# Milestone A listening pack', '', `Seed ${seed}. Rendered offline by the same engine the browser runs; 48 kHz, 16-bit stereo.`, 'Listen with the screen off, on phone speakers and on headphones, and score with WORKFLOW.md rubric 5.1.', '']
+for (const p of PACK) {
+  const r = runOffline({ seed, seconds: p.seconds, collect: true, family: p.family, baseline: !!p.baseline, autoTravel: p.autoTravel !== false, actions: (p.actions || []).slice().sort((a, b) => a.at - b.at) })
+  writeFileSync(resolve(dir, `${p.name}.wav`), encodeWav(r.left, r.right, r.sampleRate))
+  writeFileSync(resolve(dir, `${p.name}.json`), JSON.stringify({ seed, ...p, phrases: r.phrases.map((c) => ({ info: c.info, plan: c.plan })) }, null, 1))
+  const a = analyzePhrases(r.phrases)
+  let sumSq = 0
+  for (let i = 0; i < r.frames; i++) sumSq += (r.left[i] * r.left[i] + r.right[i] * r.right[i]) / 2
+  const timeline = r.phrases.map((c) => `${c.info.family}:${c.info.slot}${c.info.intent ? '[' + c.info.intent + ']' : ''}`).join(' → ')
+  lines.push(`## ${p.name}.wav`, '', p.what, '', `- Peak ${toDbfs(r.samplePeak).toFixed(1)} dBFS, RMS ${toDbfs(Math.sqrt(sumSq / r.frames)).toFixed(1)} dBFS, voices max ${r.stats.maxActive}, late ${r.stats.late}`, `- Motif recurrence ${a.motifRecurrencePct}%, strong-beat consonance ${a.strongBeatConsonancePct}%, distinct phrases ${a.distinctPhrasePct}%`, `- Phrases: ${timeline}`, '')
+  console.log(`out/listen/${p.name}.wav  peak ${toDbfs(r.samplePeak).toFixed(1)} dBFS, motif ${a.motifRecurrencePct}%, consonance ${a.strongBeatConsonancePct}%, ${r.phrases.length} phrases`)
+}
+writeFileSync(resolve(dir, 'README.md'), lines.join('\n'))
+console.log('out/listen/README.md written. Listening review: pending (the agent cannot hear audio).')

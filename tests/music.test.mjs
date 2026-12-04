@@ -2,10 +2,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createRng, rngNext } from '../src/music/rng.js'
 import { PPQ, TICKS_PER_BAR, framesPerTick } from '../src/music/transport.js'
-import { compilePhrase, EVENT_STRIDE } from '../src/music/score.js'
-import { LIBRARY } from '../src/music/library.js'
-import { createPlanner, nextPhraseIndex } from '../src/music/planner.js'
-import { createScheduler, scheduleUntil } from '../src/music/scheduler.js'
+import { compilePhrase } from '../src/music/score.js'
+import { EVENT_STRIDE } from '../src/shared/ids.js'
+import { createDirector, nextCompiled } from '../src/music/director.js'
+import { createScheduler, scheduleUntil, soundingAt } from '../src/music/scheduler.js'
 
 test('rng is deterministic per seed and stays in [0, 1)', () => {
   const a = createRng(42)
@@ -18,7 +18,7 @@ test('rng is deterministic per seed and stays in [0, 1)', () => {
     assert.ok(x >= 0 && x < 1)
     if (x !== rngNext(c)) differs = true
   }
-  assert.ok(differs, 'different seeds should give different streams')
+  assert.ok(differs)
 })
 
 test('transport: one bar at 120 BPM and 48 kHz is two seconds', () => {
@@ -26,71 +26,65 @@ test('transport: one bar at 120 BPM and 48 kHz is two seconds', () => {
   assert.equal(framesPerTick(120, 48000) * TICKS_PER_BAR, 96000)
 })
 
-test('compilePhrase orders events deterministically and keeps them inside the phrase', () => {
-  for (const p of LIBRARY) {
-    let prev = -1
-    for (let i = 0; i < p.eventCount; i++) {
-      const [start, dur, pitch, vel] = p.events.subarray(i * EVENT_STRIDE, i * EVENT_STRIDE + 4)
-      assert.ok(start >= prev, 'sorted by start tick')
-      prev = start
-      assert.ok(Number.isInteger(start) && Number.isInteger(dur) && dur > 0)
-      assert.ok(start + dur <= p.lengthTicks + TICKS_PER_BAR / 2, 'ends near the phrase end at the latest')
-      assert.ok(pitch >= 0 && pitch <= 127 && vel >= 1 && vel <= 127)
-    }
-  }
+test('compilePhrase orders events deterministically with patch and role ids', () => {
   const plan = {
-    bars: 1, bpm: 90,
-    chords: [{ bar: 0, pitches: [60, 64] }],
-    tracks: [{ notes: [[480, 240, 72, 80], [0, 240, 67, 80]] }],
+    bars: 1, bpm: 90, startBar: 0,
+    chords: [{ bar: 0, symbol: 'C', pitches: [60, 64, 67] }],
+    tracks: [
+      { role: 'pad', patch: 'warm_pad', notes: [[0, 1920, 64, 40], [0, 1920, 60, 40]] },
+      { role: 'lead', patch: 'glass_piano', notes: [[480, 240, 72, 80], [0, 240, 67, 80]] },
+    ],
   }
   const c = compilePhrase(plan)
-  assert.deepEqual(Array.from(c.events.subarray(0, 12)), [0, 1920, 60, 38, 0, 1920, 64, 38, 0, 240, 67, 80])
+  assert.equal(c.eventCount, 4)
+  // Same tick: lead (role 0) before pad (role 2), then by pitch.
+  assert.deepEqual(Array.from(c.events.subarray(0, EVENT_STRIDE)), [0, 240, 67, 80, 0, 0])
+  assert.deepEqual(Array.from(c.events.subarray(EVENT_STRIDE, 2 * EVENT_STRIDE)), [0, 1920, 60, 40, 2, 2])
+  assert.equal(c.chordTimeline[0].symbol, 'C')
 })
 
-test('planner is deterministic for a seed', () => {
-  const a = createPlanner(7)
-  const b = createPlanner(7)
-  for (let i = 0; i < 200; i++) assert.equal(nextPhraseIndex(a), nextPhraseIndex(b))
-})
-
-test('scheduler emits ordered, gapless phrases and respects the window and batch cap', () => {
+test('scheduler emits ordered events within the window and tracks what is sounding', () => {
   const sr = 48000
-  const s = createScheduler(createPlanner(1), sr, 1000)
-  const out = new Float64Array(8 * 4)
+  const d = createDirector({ seed: 1 })
+  const s = createScheduler(() => nextCompiled(d), sr, 1000)
+  const out = new Float64Array(8 * EVENT_STRIDE)
   let last = -Infinity
-  let total = 0
-  for (let until = 1000; until < 1000 + sr * 60; until += sr * 0.025) {
+  for (let until = 1000; until < 1000 + sr * 40; until += sr * 0.025) {
     let n
     do {
       n = scheduleUntil(s, until, out, 8)
       for (let i = 0; i < n; i++) {
-        const start = out[i * 4]
-        assert.ok(start < until, 'never schedules beyond the window')
-        assert.ok(start >= last, 'monotone start frames')
-        assert.ok(start >= 1000, 'nothing before the transport start')
+        const start = out[i * EVENT_STRIDE]
+        assert.ok(start < until && start >= last && start >= 1000)
         last = start
       }
-      total += n
     } while (n === 8)
   }
-  assert.ok(total > 0)
-  // Phrases are contiguous: 84 BPM, 4 bars = 11.43 s, so 60 s needs 6 phrases.
-  assert.equal(s.phrasesStarted, 6)
+  // Lumen at 76 BPM: 4 bars = 12.63 s, so 40 s spans 4 phrases.
+  assert.equal(s.phrasesStarted, 4)
+  // The scheduler remembers the two newest phrases (enough for 'what is sounding now').
+  const newest = s.history[1]
+  const now = soundingAt(s, newest.start + sr * 0.5)
+  assert.equal(now.phrase, newest.phrase)
+  assert.ok(now.chord.pcs.length >= 3)
+  assert.equal(soundingAt(s, newest.start - 1).phrase, s.history[0].phrase)
 })
 
 test('scheduler output is identical for the same seed (replay determinism)', () => {
   const run = (seed) => {
-    const s = createScheduler(createPlanner(seed), 44100, 0)
-    const out = new Float64Array(64 * 4)
+    const d = createDirector({ seed })
+    const s = createScheduler(() => nextCompiled(d), 44100, 0)
+    const out = new Float64Array(64 * EVENT_STRIDE)
     const all = []
     for (let until = 0; until < 44100 * 120; until += 4410) {
       let n
       do {
         n = scheduleUntil(s, until, out, 64)
-        all.push(...out.subarray(0, n * 4))
+        all.push(...out.subarray(0, n * EVENT_STRIDE))
       } while (n === 64)
     }
     return all
   }
   assert.deepEqual(run(3), run(3))
+  assert.notDeepEqual(run(3), run(4))
 })

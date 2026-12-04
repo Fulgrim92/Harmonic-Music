@@ -1,39 +1,40 @@
 import { framesPerTick } from './transport.js'
-import { EVENT_STRIDE } from './score.js'
-import { LIBRARY } from './library.js'
-import { nextPhraseIndex } from './planner.js'
+import { EVENT_STRIDE } from '../shared/ids.js'
+import { chordAt } from './score.js'
 
-// Converts planned phrases into absolute sample-frame events, ahead of the
-// audio clock. Output layout per event (stride 4):
-// [startFrame, durationFrames, midiPitch, velocity].
+// Converts compiled phrases into absolute sample-frame events, ahead of the
+// audio clock. `source()` returns the next compiled phrase; it is called only
+// when the previous phrase is fully emitted, which is the commitment boundary
+// for pending player intents. Output layout per event (stride 6):
+// [startFrame, durationFrames, midiPitch, velocity, patchId, roleId].
 
-export function createScheduler(planner, sampleRate, startFrame) {
+export function createScheduler(source, sampleRate, startFrame) {
   return {
-    planner,
+    source,
     sampleRate,
-    phraseStart: startFrame, // frame at which the current phrase began
-    phrase: null,            // compiled phrase currently being emitted
-    phraseIndex: -1,
-    cursor: 0,               // next event within the current phrase
-    fpt: 0,                  // frames per tick for the current phrase
+    phraseStart: startFrame,
+    phrase: null,
+    cursor: 0,
+    fpt: 0,
     phrasesStarted: 0,
+    // The two most recent phrases, for "what is sounding now" queries.
+    history: [null, null],
   }
 }
 
-// Writes every not-yet-emitted event starting before untilFrame into out,
-// up to maxEvents. Returns the number written. Never allocates.
 export function scheduleUntil(s, untilFrame, out, maxEvents) {
   let n = 0
   for (;;) {
     if (s.phrase === null || s.cursor >= s.phrase.eventCount) {
       const nextStart = s.phrase === null ? s.phraseStart : s.phraseStart + s.phrase.lengthTicks * s.fpt
       if (nextStart >= untilFrame) return n
-      s.phraseIndex = nextPhraseIndex(s.planner)
-      s.phrase = LIBRARY[s.phraseIndex]
+      s.phrase = s.source()
       s.phraseStart = nextStart
       s.fpt = framesPerTick(s.phrase.bpm, s.sampleRate)
       s.cursor = 0
       s.phrasesStarted++
+      s.history[0] = s.history[1]
+      s.history[1] = { phrase: s.phrase, start: s.phraseStart, fpt: s.fpt }
     }
     const ev = s.phrase.events
     while (s.cursor < s.phrase.eventCount) {
@@ -46,8 +47,22 @@ export function scheduleUntil(s, untilFrame, out, maxEvents) {
       out[o + 1] = ev[base + 1] * s.fpt
       out[o + 2] = ev[base + 2]
       out[o + 3] = ev[base + 3]
+      out[o + 4] = ev[base + 4]
+      out[o + 5] = ev[base + 5]
       n++
       s.cursor++
     }
   }
+}
+
+// The phrase, tick and chord sounding at an absolute frame, or null.
+export function soundingAt(s, frame) {
+  for (let i = 1; i >= 0; i--) {
+    const h = s.history[i]
+    if (h && frame >= h.start) {
+      const tick = (frame - h.start) / h.fpt
+      if (tick < h.phrase.lengthTicks || i === 1) return { phrase: h.phrase, tick, start: h.start, fpt: h.fpt, chord: chordAt(h.phrase, tick) }
+    }
+  }
+  return null
 }

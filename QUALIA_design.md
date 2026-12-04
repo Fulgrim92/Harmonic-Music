@@ -1,9 +1,9 @@
 # QUALIA — The Living Composition
 
 **Master design and implementation prompt for an autonomous coding LLM**  
-Version 1.1 · Working title · Mobile-first procedural musical exploration game
+Version 1.2 · Working title · Mobile-first procedural musical exploration game
 
-Companion files: [WORKFLOW.md](WORKFLOW.md) (how work moves through design, build and sign-off), [DECISIONS.md](DECISIONS.md) (decision and progress log, including what changed in 1.1), [CLAUDE.md](CLAUDE.md) (standing agent rules).
+Companion files: [WORKFLOW.md](WORKFLOW.md) (how work moves through design, build and sign-off), [DECISIONS.md](DECISIONS.md) (decision and progress log, including what changed in each version), [CLAUDE.md](CLAUDE.md) (standing agent rules).
 
 ## 0. Your assignment
 
@@ -239,6 +239,13 @@ The following is a starting passage written for this project, not a borrowed tun
 ```
 
 The composer should actually continue this passage back towards D with a recognizable motif. Do not simply play it forever. Add dynamics, expression and arrangement locally. The sample intentionally has no percussion; silence in a role is valid.
+
+**Implemented contract (v1, `src/music/validator.js`).** Three additions to the example above, all optional for a producer:
+- `chords[].beat` (0–3) allows half-bar harmonic rhythm.
+- `chords[].pitches` carries every chord tone; the arranger decides what the pad actually voices.
+- `meta` (`family`, `slot`, `transforms`, `intent`, `key`) is diagnostic metadata.
+
+Track roles are `lead`, `counter`, `pad`, `arp`, `bass` and `accent`. Approved patches are `glass_piano`, `harp`, `warm_pad` and `felt_bass`.
 
 ### 6.2 Required validation rules
 

@@ -6,7 +6,7 @@ A mobile-first game in which you compose a world: every choice is a musical deci
 - Process: [WORKFLOW.md](WORKFLOW.md)
 - Progress and decisions: [DECISIONS.md](DECISIONS.md)
 
-Status: **Milestone 0 (harness)** built. Sound and scene are placeholders.
+Status: **Milestone A (music-first proof)** built; the listening gate is pending. The scene is still the Milestone 0 placeholder.
 
 ## Requirements
 
@@ -16,14 +16,31 @@ Node.js 22 or later. No `npm install`: there are no dependencies.
 
 | Command | What it does |
 |---|---|
-| `npm test` | Unit tests (music core, DSP engine, bundler) |
+| `npm test` | Unit tests (theory, validator, director, engine, bundler) |
 | `npm run build` | Writes `dist/index.html` and prints exact raw, gzip and Brotli sizes |
 | `npm run serve` | Dev server at http://localhost:5173, rebuilds on every reload |
-| `npm run render -- --seed 1 --seconds 46` | Renders the music offline to `out/render-seed1.wav` and prints peak, RMS and voice stats |
-| `npm run soak -- --minutes 30` | Simulates a long session and checks queues, timing and diversity |
-| `npm run check` | Tests, build and a 5-minute soak in one go |
+| `npm run listen` | Renders the listening pack to `out/listen/` (eight WAVs and a README) |
+| `npm run render -- --family river --seconds 60 --actions texture@10,travel@40` | Renders any scenario offline; also `--baseline`, `--solo lead`, `--seed N` |
+| `npm run causality` | Checks that each player intent changes the score structurally |
+| `npm run soak -- --minutes 30` | Simulates a long session with a virtual player (`--idle` for no input) |
+| `npm run check` | Tests, build, causality and a 5-minute soak in one go |
 
 `dist/` and `out/` are generated and not committed.
+
+## Playing it
+
+Tap to begin. Then:
+- **Foundation**, **Texture** and **Ornament** each play an immediate note and change the music at the next phrase. Tap again before then to cancel, or tap another to replace.
+- **Travel** crosses to the next realm.
+
+On desktop, use keys 1, 2, 3, T and Space instead.
+
+URL options:
+- `?audition=1` opens the audition panel and hides the scene.
+- `&family=lumen|river|vault` picks the starting realm.
+- `&seed=N` sets the seed.
+- `&baseline=1` plays the random baseline for comparison.
+- `&diag=1` opens diagnostics.
 
 ## Testing on the phone (Poco X3 NFC)
 
