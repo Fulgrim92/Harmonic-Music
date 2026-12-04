@@ -13,16 +13,18 @@ import { SCN_FLOATS } from '../game/scenery.js'
 export const MAX_SPRITES = 128
 export const SPRITE_FLOATS = 12
 export const MAX_SCENERY = 96
-export const SKY_FLOATS = 24
+export const SKY_FLOATS = 28
+export const MAX_STARS = 48
 export const GRADE_FLOATS = 8
 
 // Shared by the sky and scenery shaders (96 bytes): time, pulse, aspect,
 // energy; sky top, horizon glow, ground colours; realm weights
 // (genesis, forest, cathedral) and the travelled distance in w; landmark
 // weights (the current realm's, plus the next realm's when a journey nears)
-// and, in lm.w, the sky detail of the quality level (1 full, 0 low).
+// and, in lm.w, the sky detail of the quality level (1 full, 0 low); fx:
+// awakening (0 mist .. 1 radiant) and the journey rush (src/game/awakening.js).
 const U_WGSL = /* wgsl */ `
-struct U { time: f32, pulse: f32, aspect: f32, energy: f32, top: vec4f, glow: vec4f, ground: vec4f, rw: vec4f, lm: vec4f }
+struct U { time: f32, pulse: f32, aspect: f32, energy: f32, top: vec4f, glow: vec4f, ground: vec4f, rw: vec4f, lm: vec4f, fx: vec4f }
 @group(0) @binding(0) var<uniform> u: U;
 fn h1(n: f32) -> f32 { return fract(sin(n * 127.1) * 43758.5453); }
 fn h2(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
@@ -30,6 +32,8 @@ fn n1(x: f32) -> f32 { let i = floor(x); let f = fract(x); return mix(h1(i), h1(
 fn sstep(a: f32, b: f32, x: f32) -> f32 { let t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
 fn fogColour() -> vec3f { return u.top.rgb * 1.5 + u.glow.rgb * 0.2; }
 fn tone(c: vec3f) -> vec3f { return pow(c / (1.0 + c), vec3f(1.0 / 2.2)); }
+// Mist of an unawakened world: 1 at the start, 0 once it has bloomed.
+fn mist() -> f32 { return 1.0 - sstep(0.12, 0.6, u.fx.x); }
 `
 
 const SKY_WGSL = U_WGSL + /* wgsl */ `
@@ -68,21 +72,23 @@ fn ridge(x: f32, far: f32) -> f32 {
   let fogC = fogColour();
   // Quality level (src/game/quality.js): 0 drops the finest sky detail.
   let detail = u.lm.w > 0.5;
+  let aw = u.fx.x;
+  let rush = u.fx.y;
   var col = mix(u.top.rgb * 1.6, u.top.rgb * 0.35, clamp(y * 1.7, 0.0, 1.0));
   // Distant light sources drifting above the horizon.
   let n = sin(x * 23.0 + u.time * 0.05) * sin(y * 31.0) * sin(x * 7.0 - y * 13.0);
-  col += u.glow.rgb * smoothstep(0.985, 1.0, n) * 0.6 * clamp(y * 4.0, 0.0, 1.0);
+  col += u.glow.rgb * smoothstep(0.985, 1.0, n) * 0.6 * clamp(y * 4.0, 0.0, 1.0) * sstep(0.18, 0.45, aw);
   if (y >= 0.0) {
     if (detail) {
       // Light shafts fanning up from the horizon glow; they swell with the music.
       let ang = atan2(y + 0.03, x);
       let shafts = pow(n1(ang * 14.0 + u.time * 0.04), 4.0) * exp(-length(vec2f(x, y)) * 2.2) * (0.45 * u.rw.x + 0.15 * u.rw.y + 0.4 * u.rw.z) * (0.6 + 0.7 * u.pulse);
-      col += u.glow.rgb * shafts * 0.5;
+      col += u.glow.rgb * shafts * 0.5 * sstep(0.35, 0.75, aw);
     }
     if (u.rw.x > 0.001) {
       // Genesis: a soft, low sun.
       let sd = length(vec2f(x - 0.1 * min(u.aspect, 1.0), y - 0.02));
-      col += (u.glow.rgb * 1.1 + vec3f(0.2)) * u.rw.x * (sstep(0.045, 0.03, sd) * 0.4 + exp(-sd * 12.0) * 0.2);
+      col += (u.glow.rgb * 1.1 + vec3f(0.2)) * u.rw.x * (sstep(0.045, 0.03, sd) * 0.4 + exp(-sd * 12.0) * 0.2 * (0.5 + 0.5 * aw));
     }
     if (u.rw.y > 0.001) {
       // Forest: slow aurora curtains hanging from a drifting band.
@@ -90,7 +96,7 @@ fn ridge(x: f32, far: f32) -> f32 {
       let hang = select(exp(-(y - band) * 60.0), exp(-(band - y) * 9.0), y < band);
       var stripes = 0.75;
       if (detail) { stripes = 0.55 + 0.45 * sin(x * 23.0 + n1(x * 4.0 + u.time * 0.05) * 6.0); }
-      col += u.glow.rgb * vec3f(0.8, 1.15, 0.9) * hang * stripes * (0.7 + 0.3 * sin(u.time * 0.2 + x)) * 0.2 * u.rw.y * sstep(0.03, 0.14, y);
+      col += u.glow.rgb * vec3f(0.8, 1.15, 0.9) * hang * stripes * (0.7 + 0.3 * sin(u.time * 0.2 + x)) * 0.2 * u.rw.y * sstep(0.03, 0.14, y) * sstep(0.3, 0.7, aw);
     }
     if (u.rw.z > 0.001) {
       // Cathedral: a huge, slowly turning ring of stars, a rose window in the sky.
@@ -109,11 +115,11 @@ fn ridge(x: f32, far: f32) -> f32 {
           ring += exp(-dd * dd * 40000.0) * (0.7 + 0.3 * sin(u.time * 1.5 + floor(cell) * 2.1));
         }
       }
-      col += (u.glow.rgb + vec3f(0.2)) * ring * 0.6 * u.rw.z;
+      col += (u.glow.rgb + vec3f(0.2)) * ring * 0.6 * u.rw.z * sstep(0.4, 0.85, aw);
     }
     let rf = ridge(x, 1.0);
     let rn = ridge(x, 0.0);
-    col = mix(col, mix(fogC, u.ground.rgb, 0.3) + u.glow.rgb * 0.3 * exp(-max(rf - y, 0.0) * 140.0), sstep(0.0015, -0.0015, y - rf));
+    col = mix(col, mix(fogC, u.ground.rgb, 0.3) + u.glow.rgb * 0.3 * exp(-max(rf - y, 0.0) * 140.0), sstep(0.0015, -0.0015, y - rf) * (1.0 - 0.85 * mist()));
     // Landmarks on the horizon. The next realm's rises before the journey.
     let silC = mix(fogC, u.ground.rgb, 0.65);
     if (u.lm.x > 0.001) {
@@ -139,14 +145,19 @@ fn ridge(x: f32, far: f32) -> f32 {
       col = mix(col, silC, spire) + u.glow.rgb * exp(-abs(spireD) * 300.0) * step(0.0, sy) * step(sy, 0.32) * 0.25 * u.lm.z;
     }
     col = mix(col, mix(fogC, u.ground.rgb, 0.68) + u.glow.rgb * 0.2 * exp(-max(rn - y, 0.0) * 220.0), sstep(0.0015, -0.0015, y - rn));
-    col += fogC * 0.25 * exp(-y * 40.0);
+    col += fogC * (0.25 + 0.35 * mist()) * exp(-y * (40.0 - 28.0 * mist()));
+    // The journey rush: light streaks out of the horizon toward the viewer.
+    if (rush > 0.01) {
+      let ra = atan2(y + 0.02, x);
+      col += u.glow.rgb * rush * pow(n1(ra * 60.0 + u.time * 0.3), 6.0) * exp(-length(vec2f(x, y)) * 1.5) * 0.5;
+    }
   } else {
     // The ground plane (y = -1 in the world), in the beings' perspective.
     let p = -2.5 * y;
     let dd = (1.0 / p - 0.9) / 6.0;
     let X = (v.uv.x * 2.0 - 1.0) / (p * 0.85);
     let Z = dd + u.rw.w;
-    let fogK = 1.0 - exp(-max(dd, 0.0) * 0.9);
+    let fogK = 1.0 - exp(-max(dd, 0.0) * (0.9 + 2.6 * mist()));
     let near = 1.0 - smoothstep(0.3, 1.6, dd);
     var g = vec3f(0.0);
     if (u.rw.x > 0.001) {
@@ -155,7 +166,7 @@ fn ridge(x: f32, far: f32) -> f32 {
       var glit = 0.0;
       if (detail) {
         let cell = vec2f(X * 26.0, Z * 55.0);
-        glit = step(0.986, h2(floor(cell))) * sstep(0.3, 0.0, length(fract(cell) - 0.5)) * (0.5 + 0.5 * sin(u.time * 3.0 + X * 40.0));
+        glit = sstep(0.2, 0.55, aw) * step(0.986, h2(floor(cell))) * sstep(0.3, 0.0, length(fract(cell) - 0.5)) * (0.5 + 0.5 * sin(u.time * 3.0 + X * 40.0));
       }
       g += (u.ground.rgb * (1.5 + 0.8 * dune) + u.glow.rgb * (0.05 * dune + 0.35 * glit * near)) * u.rw.x;
     }
@@ -179,7 +190,7 @@ fn ridge(x: f32, far: f32) -> f32 {
     col = g + fogC * 0.25 * exp(y * 30.0);
   }
   // Horizon glow follows the music.
-  let glow = exp(-abs(y) * 9.0) * (0.4 + 0.6 * u.pulse + 0.25 * u.energy);
+  let glow = exp(-abs(y) * 9.0) * (0.4 + 0.6 * u.pulse + 0.25 * u.energy + 0.8 * rush);
   col += u.glow.rgb * glow * 0.45;
   // A whisper of noise removes banding in the gradients on phone screens.
   var dither = 0.0;
@@ -215,8 +226,20 @@ struct VO { @builtin(position) p: vec4f, @location(0) lp: vec2f, @location(1) k:
     // Everything else keeps its own proportions on any screen.
     cx += c.x * ext.x * pos.w * persp * 0.75 / u.aspect;
   }
+  var cy = ${HORIZON_CLIP_Y} + (py * 0.75 - 0.05) * persp;
+  if (kind == 4 && u.fx.y > 0.01) {
+    // Journey rush: air particles stretch into streaks pointing away from the horizon.
+    let ccx = bx * persp * 0.85;
+    let ccy = ${HORIZON_CLIP_Y} + ((by + ext.y * pos.w) * 0.75 - 0.05) * persp;
+    var off = vec2f(cx - ccx, cy - ccy);
+    let dir = normalize(vec2f(ccx * u.aspect, ccy - ${HORIZON_CLIP_Y}) + vec2f(0.0001, 0.0));
+    let along = dot(vec2f(off.x * u.aspect, off.y), dir);
+    off += vec2f(dir.x / u.aspect, dir.y) * along * 6.0 * u.fx.y;
+    cx = ccx + off.x;
+    cy = ccy + off.y;
+  }
   var o: VO;
-  o.p = vec4f(cx, ${HORIZON_CLIP_Y} + (py * 0.75 - 0.05) * persp, 0.0, 1.0);
+  o.p = vec4f(cx, cy, 0.0, 1.0);
   o.lp = vec2f(c.x * ext.x, (c.y + 1.0) * ext.y);
   o.k = vec4f(ext.z, ext.w, misc.x, misc.y);
   o.m = vec4f(pos.z, c.x, c.y, misc.z);
@@ -242,7 +265,7 @@ fn archD(q: vec2f, w: f32, hs: f32, r: f32) -> f32 {
   let g = v.k.y;
   let va = v.k.z;
   let t = u.time;
-  let fogK = 1.0 - exp(-max(v.m.x, 0.0) * 0.8);
+  let fogK = 1.0 - exp(-max(v.m.x, 0.0) * (0.8 + 2.4 * mist()));
   let sil = u.ground.rgb * 0.5;
   var a = 0.0; // silhouette coverage
   var e = vec3f(0.0); // emitted light
@@ -382,7 +405,7 @@ fn archD(q: vec2f, w: f32, hs: f32, r: f32) -> f32 {
   } else {
     // Luminous dust.
     let r2 = dot(p, p);
-    e = (u.glow.rgb + vec3f(0.3)) * exp(-r2 * 5.0) * (0.55 + 0.45 * sin(t * 1.3 + va * 40.0));
+    e = (u.glow.rgb + vec3f(0.3)) * exp(-r2 * 5.0) * (0.55 + 0.45 * sin(t * 1.3 + va * 40.0)) * (1.0 + 1.5 * u.fx.y);
   }
   // The world breathes with the music: light brightens on note onsets.
   e *= 0.8 + 0.6 * u.pulse;
@@ -476,12 +499,16 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f, @location(1) co
   } else if (k == 7) {
     // Ripple of a touched note.
     a = exp(-abs(r - 1.0) * 14.0) * 0.9;
-  } else {
+  } else if (k == 8) {
     // The conductor's trail.
     a = exp(-r * r * 8.0) * 0.6;
+  } else {
+    // A star the player made: a point with a faint cross; while flying, a comet.
+    let cross = exp(-abs(uv.x) * 30.0) * exp(-abs(uv.y) * 3.0) + exp(-abs(uv.y) * 30.0) * exp(-abs(uv.x) * 3.0);
+    a = exp(-r * r * 30.0) * 1.3 + 0.25 * exp(-r * 4.0) + 0.35 * cross * (1.0 - v.misc.y) + v.misc.y * 0.6 * exp(-r * r * 3.0);
   }
   // Highlight: the being the conductor is reaching for (or a held conductor).
-  a += v.misc.y * 0.8 * exp(-abs(r - 1.15 - 0.05 * sin(t * 8.0)) * 14.0);
+  if (k != 9) { a += v.misc.y * 0.8 * exp(-abs(r - 1.15 - 0.05 * sin(t * 8.0)) * 14.0); }
   a *= sstep(1.6, 1.25, r);
   return vec4f(v.col.rgb * a * v.col.a, 0.0);
 }
@@ -553,9 +580,10 @@ export async function createRenderer(canvas) {
   const sceneryInstances = device.createBuffer({ size: MAX_SCENERY * SCN_FLOATS * 4, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST })
   const spriteUniforms = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
   const instances = device.createBuffer({ size: MAX_SPRITES * SPRITE_FLOATS * 4, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST })
+  const starInstances = device.createBuffer({ size: MAX_STARS * SPRITE_FLOATS * 4, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST })
   const attachment = { view: null, clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }
   return {
-    device, context, sky, scenery, sprites, grade, skyUniforms, spriteUniforms, gradeUniforms, instances, sceneryInstances,
+    device, context, sky, scenery, sprites, grade, skyUniforms, spriteUniforms, gradeUniforms, instances, sceneryInstances, starInstances,
     gradeBind: device.createBindGroup({ layout: grade.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: gradeUniforms } }] }),
     skyBind: device.createBindGroup({ layout: sky.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: skyUniforms } }] }),
     sceneryBind: device.createBindGroup({ layout: scenery.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: skyUniforms } }] }),
@@ -570,10 +598,10 @@ export async function createRenderer(canvas) {
   }
 }
 
-// skyData: Float32Array(20) [time, pulse, aspect, energy, top rgb_, glow rgb_,
-// ground rgb_, realm weights (genesis, forest, cathedral), travel].
+// skyData: Float32Array(SKY_FLOATS), the U struct above.
+// starData/starCount: the player's stars (sprite layout), drawn behind the scenery.
 // gradeData: Float32Array(8) [aspect, flash, vignette, dim, flash rgb_], or null to skip the pass.
-export function drawFrame(r, skyData, sceneryData, sceneryCount, instanceData, count, aspect, time, gradeData) {
+export function drawFrame(r, skyData, sceneryData, sceneryCount, instanceData, count, aspect, time, gradeData, starData = null, starCount = 0) {
   const q = r.device.queue
   q.writeBuffer(r.skyUniforms, 0, skyData)
   if (gradeData !== null) q.writeBuffer(r.gradeUniforms, 0, gradeData)
@@ -582,12 +610,19 @@ export function drawFrame(r, skyData, sceneryData, sceneryCount, instanceData, c
   r.spriteGlobals[1] = time
   q.writeBuffer(r.spriteUniforms, 0, r.spriteGlobals)
   if (count > 0) q.writeBuffer(r.instances, 0, instanceData, 0, count * SPRITE_FLOATS)
+  if (starCount > 0) q.writeBuffer(r.starInstances, 0, starData, 0, starCount * SPRITE_FLOATS)
   r.attachment.view = r.context.getCurrentTexture().createView()
   const enc = r.device.createCommandEncoder()
   const pass = enc.beginRenderPass(r.passDesc)
   pass.setPipeline(r.sky)
   pass.setBindGroup(0, r.skyBind)
   pass.draw(3)
+  if (starCount > 0) {
+    pass.setPipeline(r.sprites)
+    pass.setBindGroup(0, r.spriteBind)
+    pass.setVertexBuffer(0, r.starInstances)
+    pass.draw(6, starCount)
+  }
   if (sceneryCount > 0) {
     pass.setPipeline(r.scenery)
     pass.setBindGroup(0, r.sceneryBind)

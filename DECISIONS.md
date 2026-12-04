@@ -393,3 +393,27 @@ Details: [review packet](docs/reviews/2026-12-05-performance-tiers.md), [design 
 - The Poco.
 - The automatic step-down in a real browser.
 - The visual gate for the low level.
+
+## 2026-12-05 — Awakening, stars you make, journey rush
+
+Details: [review packet](docs/reviews/2026-12-05-awakening.md), [design card](docs/design-cards/awakening.md).
+
+**Decisions**
+
+- **Gradual progression is one hidden value, awakening, driven only by musical acts:** phrases, harmonies (capped per phrase, so chasing every light is not faster than playing along), choices and new realms. It never falls in a session. No meters or unlock messages.
+- **Mist to Radiant changes only the place:** colour saturation, fog distance, and which sky features show. Beings, motes and the conductor are never muted.
+- **Harmony notes become stars:** placed by pitch and launched on the note frame. They are drawn behind the scenery in a separate sprite draw, so trees cover them.
+- **Journeys rush into the arrival** from the transition phrase's own position (score time), then settle. Scenery speed is up to 4×.
+- **Each session starts in the mist.** Persistence is an open question for the director.
+
+**Measured:**
+- 188 tests.
+- Pacing with a perfect scripted player: Dawn 37 s, Bloom 100 s, Radiant 186 s.
+- Minified build 202,768 bytes (79.2%).
+- Browser: Mist, Bloom and Radiant with rush render without errors.
+
+**Unverified:**
+- Stars seen live.
+- The rush in a real transition.
+- Frame time.
+- The visual and playtest gates.

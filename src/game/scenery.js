@@ -121,7 +121,8 @@ function spawnRow(s, r, g, z) {
 }
 
 // phraseInfo: the sounding phrase's info ({ index, realm, family, intent }) or null.
-export function updateScenery(s, now, phraseInfo, bpm, dynamics) {
+// boost: extra speed, 0 normally; the journey rush passes up to 3.
+export function updateScenery(s, now, phraseInfo, bpm, dynamics, boost = 0) {
   const dt = s.lastFrame < 0 ? 0 : Math.max(0, Math.min(0.1, (now - s.lastFrame) / s.sr))
   s.lastFrame = now
   if (phraseInfo && phraseInfo.index !== s.lastIndex) {
@@ -145,7 +146,7 @@ export function updateScenery(s, now, phraseInfo, bpm, dynamics) {
     s.nextRow = s.travel + SPAWN_D
   }
   const tempo = bpm > 0 ? bpm / 80 : 1
-  s.speed = SCN_SPEED * tempo * (0.85 + 0.3 * dynamics)
+  s.speed = SCN_SPEED * tempo * (0.85 + 0.3 * dynamics) * (1 + boost)
   s.travel += s.speed * dt
   while (s.nextRow <= s.travel + SPAWN_D) {
     spawnRow(s, r, g, s.nextRow)

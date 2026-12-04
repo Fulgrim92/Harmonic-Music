@@ -2,9 +2,11 @@ import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelInte
 import { createScheduler, scheduleUntil, soundingAt, soundingInto } from './music/scheduler.js'
 import { chordAt } from './music/score.js'
 import { KIND_GATE, createWorld, updateWorld, writeInstances, unproject, ACTION_STRIDE, ACTION_INTENT, ACTION_CANCEL, ACTION_TRAVEL, ACTION_CANCEL_TRAVEL, ACTION_HARMONY, ACTION_PREVIEW, ACTION_CHOSEN, KIND_INTENT, KIND_FOUNDATION, KIND_TEXTURE, KIND_ORNAMENT } from './game/world.js'
-import { createRenderer, drawFrame, MAX_SPRITES, SPRITE_FLOATS, MAX_SCENERY, SKY_FLOATS, GRADE_FLOATS } from './gpu/renderer.js'
+import { createRenderer, drawFrame, MAX_SPRITES, SPRITE_FLOATS, MAX_SCENERY, SKY_FLOATS, GRADE_FLOATS, MAX_STARS } from './gpu/renderer.js'
 import { createScenery, updateScenery, writeScenery, SCN_FLOATS, REALMS } from './game/scenery.js'
 import { createGfx, updateGfx, GFX_LEVELS } from './game/quality.js'
+import { createAwakening, updateAwakening, awakeStage, AWAKE_STAGES } from './game/awakening.js'
+import { createStarfield, updateStarfield, writeStars } from './game/starfield.js'
 import { createTutorial, updateTutorial } from './game/tutorial.js'
 import { createCues, updateCues } from './game/cues.js'
 import { FAMILIES, FAMILY_ORDER } from './music/families.js'
@@ -180,6 +182,14 @@ const worldPhrase = { compiled: null, start: 0, fpt: 0 }
 const input = { x: 0, y: -0.35, active: false, held: false }
 const tmp2 = new Float64Array(2)
 let world = null
+// Awakening: the place starts muted and misty and wakes as the player makes
+// music; ?awake=0..1 and ?rush=0..1 pin it for review. Stars: the harmonies played.
+const awakening = createAwakening({
+  fixed: PARAMS.has('awake') ? Number(PARAMS.get('awake')) : -1,
+  fixedRush: PARAMS.has('rush') ? Number(PARAMS.get('rush')) : -1,
+})
+let starfield = null
+const starInst = new Float32Array(MAX_STARS * SPRITE_FLOATS)
 let pointerDown = false
 let pointerDownAt = 0
 let lastMouseMove = -1e9
@@ -637,6 +647,7 @@ function frame(t) {
     const offerGate = !d.baseline && d.phrasesInFamily >= 6 && !d.travelTarget
     updateWorld(world, heard, ahead, ok ? worldPhrase : null, offerGate, input)
     if (!d.baseline) handleWorldActions(heard / a.sr)
+    if (starfield !== null) updateStarfield(starfield, world)
     if (tutorial !== null) {
       updateTutorial(tutorial, heard / a.sr, world)
       showHint()
@@ -684,7 +695,8 @@ function frame(t) {
     }
     updateCues(cues, heardS, ci, progress, bars)
     if (running || audio === null) sceneryMs += Math.min(100, Math.max(0, frameDt))
-    updateScenery(scenery, sceneryMs, info, bpm, world !== null ? world.dynamics : 0.5)
+    updateAwakening(awakening, Math.min(0.1, frameDt / 1000), info, progress, world)
+    updateScenery(scenery, sceneryMs, info, bpm, world !== null ? world.dynamics : 0.5, 3 * awakening.rush)
     const sceneryCount = SCENERY_ON ? writeScenery(scenery, sceneryInst, MAX_SCENERY, GFX_LEVELS[gfx.level].thin) : 0
     skyData[0] = t / 1000
     skyData[1] = scorePulse()
@@ -700,7 +712,16 @@ function frame(t) {
       skyData[12 + c] = Math.max(0, graded[6 + c])
       skyData[16 + c] = scenery.weights[c]
     }
+    // Unawakened, the place is muted: colour drains toward grey (the beings keep theirs).
+    const mistAmt = 1 - Math.max(0, Math.min(1, (awakening.value - 0.12) / 0.48))
+    const sat = 1 - 0.72 * mistAmt
+    for (let k = 4; k < 16; k += 4) {
+      const lum = 0.3 * skyData[k] + 0.59 * skyData[k + 1] + 0.11 * skyData[k + 2]
+      for (let c = 0; c < 3; c++) skyData[k + c] = lum + (skyData[k + c] - lum) * sat
+    }
     skyData[19] = scenery.travel
+    skyData[24] = awakening.value
+    skyData[25] = awakening.rush
     updateLandmarks(info, Math.min(0.1, frameDt / 1000))
     for (let c = 0; c < 3; c++) skyData[20 + c] = landmarks[c]
     skyData[23] = GFX_LEVELS[gfx.level].detail
@@ -713,7 +734,11 @@ function frame(t) {
       for (let c = 0; c < 3; c++) gradeData[4 + c] = 0.35 + 0.65 * skyData[8 + c] / Math.max(1e-3, glowMax * cues.light)
       grade = gradeData
     }
-    drawFrame(gpu, skyData, sceneryInst, sceneryCount, instances, count, skyData[2], t / 1000, grade)
+    let starCount = 0
+    if (starfield !== null && running) {
+      starCount = writeStars(starfield, heardS * audio.sr, starInst, MAX_STARS, 0.6 + 0.4 * palette[12], 0.6 + 0.4 * palette[13], 0.6 + 0.4 * palette[14], skyData[1], awakening.value, t / 1000)
+    }
+    drawFrame(gpu, skyData, sceneryInst, sceneryCount, instances, count, skyData[2], t / 1000, grade, starInst, starCount)
   }
 }
 
@@ -756,6 +781,7 @@ function renderDiag() {
     lines.push(`long frames     ${longFrames} over ${LONG_FRAME_MS} ms since load`)
   }
   lines.push(`display         dpr ${window.devicePixelRatio}, css ${innerWidth}x${innerHeight}, render ${ui.canvas.width}x${ui.canvas.height} (scale ${GFX_LEVELS[gfx.level].scale})`)
+  lines.push(`awakening       ${AWAKE_STAGES[awakeStage(awakening.value)]} ${awakening.value.toFixed(2)} (target ${awakening.target.toFixed(2)})${awakening.pinned ? ', fixed by ?awake' : ''}; rush ${awakening.rush.toFixed(2)}; stars ${starfield !== null ? starfield.count : 0}`)
   lines.push(`graphics        ${GFX_LEVELS[gfx.level].name} (level ${gfx.level}, ${gfx.auto ? 'automatic' : 'fixed'}): ${gfx.reason}${gfx.auto ? `; last window ${Math.round(gfx.lastShare * 100)}% slow` : ''}`)
   lines.push(`browser         ${navigator.userAgent}`)
   ui.diag.textContent = lines.join('\n')
@@ -776,6 +802,7 @@ ui.start.addEventListener('click', async () => {
     ui.overlay.classList.add('gone')
     ui.pause.hidden = false
     world = createWorld({ seed: SEED, sampleRate: audio.sr })
+    starfield = createStarfield({ sampleRate: audio.sr })
     // Buttons remain only as a developer fallback (?buttons=1); play happens in the world.
     if (PARAMS.get('buttons') === '1') {
       ui.conductor.classList.remove('hidden')

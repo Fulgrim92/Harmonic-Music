@@ -78,6 +78,7 @@ URL options:
 - `&scenery=0` turns the realm scenery off (for A/B frame timing on the phone).
 - `&cue=riser|hit|drop|lift|pedal|amen` shows that film technique's visuals on every phrase (review aid; the music is unchanged).
 - `&tutorial=1` replays the in-world tutorial (it runs once, then is remembered); `&tutorial=0` skips it.
+- `&awake=0..1` pins how awake the world is (0.12 is the misty start, 1 fully radiant); `&rush=0..1` pins the journey rush (review aids).
 - `&gfx=0|1|2` pins the graphics level (low, medium, high). Without it the game starts high and steps down by itself if frames are slow; diagnostics show the level and why.
 
 ## Testing on the phone (Poco X3 NFC)
