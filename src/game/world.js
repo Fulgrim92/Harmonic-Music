@@ -1,6 +1,7 @@
 import { createRng, rngNext } from '../music/rng.js'
 import { PATCHES, ROLES, EVENT_STRIDE } from '../shared/ids.js'
 import { TICKS_PER_BAR } from '../music/transport.js'
+import { easeFlow, moodAfterCatch, moodAfterMiss, moodIdle, PERFECT_ACC } from './flow.js'
 
 // The playable world (design card docs/design-cards/conducting-the-world.md).
 // Pure and deterministic: driven only by audio frames, the compiled score and
@@ -26,7 +27,7 @@ export const ACTION_INTENT = 1 // [type, kind]
 export const ACTION_CANCEL = 2 // [type, kind]
 export const ACTION_TRAVEL = 3 // [type]
 export const ACTION_CANCEL_TRAVEL = 4 // [type]
-export const ACTION_HARMONY = 5 // [type, frame, melodyPitch]
+export const ACTION_HARMONY = 5 // [type, frame, melodyPitch, accuracy + 2 if met from below]
 export const ACTION_PREVIEW = 6 // [type, frame, kind, velocity]
 export const ACTION_CHOSEN = 7 // [type, kind] (the being reached the player)
 export const ACTION_STRIDE = 4
@@ -51,6 +52,12 @@ const SPARKS_PER_CHOICE = 12
 const SPARK_SECONDS = 0.9
 const RIPPLE_N = 8
 const RIPPLE_SECONDS = 0.6
+// Flow (docs/design-cards/flow-and-tunnel.md): approach rings close on each
+// melody light in its last APPROACH_SECONDS; notes closer than LINK_SECONDS
+// are joined by a ribbon; a centred catch bursts into PERFECT_SPARKS sparks.
+const APPROACH_SECONDS = 0.9
+const LINK_SECONDS = 0.45
+const PERFECT_SPARKS = 6
 
 export const HORIZON_CLIP_Y = -0.16
 
@@ -98,6 +105,11 @@ export function createWorld({ seed = 1, sampleRate = 48000 } = {}) {
     spX: new Float32Array(SPARK_N), spY: new Float32Array(SPARK_N), spVX: new Float32Array(SPARK_N), spVY: new Float32Array(SPARK_N),
     spBorn: new Float64Array(SPARK_N).fill(-Infinity), spKind: new Uint8Array(SPARK_N), spHead: 0,
     rpX: new Float32Array(RIPPLE_N), rpY: new Float32Array(RIPPLE_N), rpStart: new Float64Array(RIPPLE_N).fill(-Infinity), rpHead: 0,
+    // Flow: ribbon links between melody notes, the streak, its eased pace, and
+    // the mood (rate of success, -1 .. 1) that the composer reads.
+    link: new Int16Array(MAX_E).fill(-1), lastMote: -1, lastMoteArrive: -Infinity,
+    combo: 0, bestCombo: 0, flow: 0, mood: 0, lastAcc: 0,
+    flowStats: { perfect: 0, caught: 0, missed: 0, above: 0, below: 0 },
   }
 }
 
@@ -160,6 +172,8 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
     w.trailHead = (w.trailHead + 1) % TRAIL_N
   }
   const deliberate = now - w.touchedAt < ACTIVE_SECONDS * sr
+  w.flow = easeFlow(w.flow, w.combo, dt)
+  if (!deliberate) w.mood = moodIdle(w.mood, dt)
   // Player dynamics: reaching higher opens the orchestra up; holding swells it.
   const targetDyn = Math.max(0, Math.min(1, 0.5 + 0.3 * w.cy + (w.held ? 0.18 : 0)))
   w.dynamics += (targetDyn - w.dynamics) * (1 - Math.exp(-dt * 3))
@@ -186,7 +200,14 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
         const p = c.events[o + 2]
         const x = 0.38 * Math.sin(w.moteCount * 0.55 + c.startBar * 0.3)
         const y = Math.max(-0.8, Math.min(0.85, (p - 73) / 18))
-        spawnEntity(w, KIND_MOTE, x, y, F - MOTE_SECONDS * sr, F, p)
+        const mi = spawnEntity(w, KIND_MOTE, x, y, F - MOTE_SECONDS * sr, F, p)
+        if (mi >= 0) {
+          w.link[mi] = -1
+          const prev = w.lastMote
+          if (prev >= 0 && w.state[prev] === 1 && w.kind[prev] === KIND_MOTE && F - w.lastMoteArrive < LINK_SECONDS * sr) w.link[prev] = mi
+          w.lastMote = mi
+          w.lastMoteArrive = F
+        }
         w.moteCount++
         w.stats.motes++
       }
@@ -289,18 +310,61 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
         const dy = w.cy - w.y[i]
         if (deliberate && dx * dx + dy * dy < MOTE_RADIUS * MOTE_RADIUS) {
           w.state[i] = 2
-          emit(w, ACTION_HARMONY, w.arrive[i], w.pitch[i])
+          // How centred (accuracy) and from which side: two decisions the player hears.
+          const acc = Math.max(0, 1 - Math.sqrt(dx * dx + dy * dy) / MOTE_RADIUS)
+          const below = w.cy < w.y[i] - 0.02
+          emit(w, ACTION_HARMONY, w.arrive[i], w.pitch[i], acc + (below ? 2 : 0))
           w.stats.harmonies++
-          // The ring starts on the note itself, not when it is decided.
-          w.rpX[w.rpHead] = w.x[i]
-          w.rpY[w.rpHead] = w.y[i]
-          w.rpStart[w.rpHead] = w.arrive[i]
-          w.rpHead = (w.rpHead + 1) % RIPPLE_N
-        }
-      } else if (lead <= 0) w.decided[i] = 1
+          w.combo++
+          if (w.combo > w.bestCombo) w.bestCombo = w.combo
+          w.mood = moodAfterCatch(w.mood, acc)
+          w.lastAcc = acc
+          w.flowStats.caught++
+          if (below) w.flowStats.below++
+          else w.flowStats.above++
+          // The ring starts on the note itself, not when it is decided; a centred
+          // catch rings twice and bursts into sparks.
+          addRipple(w, w.x[i], w.y[i], w.arrive[i])
+          if (acc >= PERFECT_ACC) {
+            w.flowStats.perfect++
+            addRipple(w, w.x[i], w.y[i], w.arrive[i] + 0.09 * sr)
+            for (let k = 0; k < PERFECT_SPARKS; k++) {
+              const j = w.spHead
+              w.spHead = (w.spHead + 1) % SPARK_N
+              const a = (k / PERFECT_SPARKS + 0.2 * rngNext(w.rng)) * Math.PI * 2
+              const v = 0.35 + 0.3 * rngNext(w.rng)
+              w.spX[j] = w.x[i]
+              w.spY[j] = w.y[i]
+              w.spVX[j] = Math.cos(a) * v
+              w.spVY[j] = Math.sin(a) * v
+              w.spBorn[j] = w.arrive[i]
+              w.spKind[j] = KIND_MOTE
+            }
+          }
+        } else missMote(w, deliberate)
+      } else if (lead <= 0) {
+        w.decided[i] = 1
+        missMote(w, deliberate)
+      }
     }
     if (now > w.arrive[i] + BURST_SECONDS * sr) w.state[i] = 0
   }
+}
+
+function addRipple(w, x, y, start) {
+  w.rpX[w.rpHead] = x
+  w.rpY[w.rpHead] = y
+  w.rpStart[w.rpHead] = start
+  w.rpHead = (w.rpHead + 1) % RIPPLE_N
+}
+
+// A melody note passed without the player's light: the streak ends. It lowers
+// the mood only while the player is playing (an idle listener is not failing).
+function missMote(w, deliberate) {
+  w.combo = 0
+  if (!deliberate) return
+  w.mood = moodAfterMiss(w.mood)
+  w.flowStats.missed++
 }
 
 // Fills `out` with sprite instances (12 floats each, see the WGSL layout in
@@ -337,14 +401,42 @@ export function writeInstances(w, now, out, maxInstances, palette, time) {
       const k = w.kind[i]
       let size = k === KIND_MOTE ? 0.045 : k === KIND_GATE ? 0.3 : 0.2
       let alpha = Math.min(1, (now - w.spawn[i]) / (0.3 * sr)) * Math.min(1, (1 - d) / 0.15)
+      let y = w.y[i]
+      let grey = 0
       if (d < 0) {
         const t = -d * w.span[i] / (BURST_SECONDS * sr)
-        if (st === 2) { size *= 1 + 3 * t; alpha *= Math.max(0, 1 - t) * 1.6 } else alpha *= Math.max(0, 1 - 4 * t)
+        if (st === 2) { size *= 1 + 3 * t; alpha *= Math.max(0, 1 - t) * 1.6 } else if (k === KIND_MOTE) {
+          // A missed note greys and sinks away: the miss is seen, not punished.
+          y -= 0.35 * t * t
+          grey = Math.min(1, 3 * t)
+          alpha *= Math.max(0, 1 - 1.5 * t)
+        } else alpha *= Math.max(0, 1 - 4 * t)
         d = 0
       }
       if (alpha <= 0.002) continue
       const hl = i === w.gTarget && !w.gResolved ? 1 : (w.emphasis >> k) & 1 ? 0.6 : 0
-      n = putInstance(out, n, maxInstances, w.x[i], w.y[i], d, size, k, palette[k * 3], palette[k * 3 + 1], palette[k * 3 + 2], alpha, hl, time)
+      const r = palette[k * 3]
+      const g = palette[k * 3 + 1]
+      const b = palette[k * 3 + 2]
+      const lum = 0.3 * r + 0.59 * g + 0.11 * b
+      n = putInstance(out, n, maxInstances, w.x[i], y, d, size, k, r + (lum * 0.6 - r) * grey, g + (lum * 0.6 - g) * grey, b + (lum * 0.6 - b) * grey, alpha, hl, time)
+      if (k !== KIND_MOTE || st !== 1) continue
+      // Approach ring: closes onto the light exactly on its note.
+      const lead = (w.arrive[i] - now) / sr
+      if (lead > 0 && lead < APPROACH_SECONDS) {
+        const f = lead / APPROACH_SECONDS
+        n = putInstance(out, n, maxInstances, w.x[i], y, d, 0.05 + 0.22 * f, KIND_RIPPLE, r, g, b, 0.9 * (1 - f) * Math.min(1, alpha), 0, time)
+      }
+      // Ribbon to the next close note: two beads along the path between them.
+      const j = w.link[i]
+      if (j >= 0 && w.state[j] === 1 && w.kind[j] === KIND_MOTE && w.arrive[j] > w.arrive[i] && d < 0.6) {
+        for (let s = 1; s <= 2; s++) {
+          const fr = s / 3
+          const db = (w.arrive[i] + (w.arrive[j] - w.arrive[i]) * fr - now) / w.span[i]
+          if (db <= 0) continue
+          n = putInstance(out, n, maxInstances, w.x[i] + (w.x[j] - w.x[i]) * fr, y + (w.y[j] - y) * fr, db, 0.02, KIND_TRAIL, r, g, b, 0.4 * alpha, 0, time)
+        }
+      }
     }
   }
   // Ripples of touched notes, on their own note frames.
@@ -371,7 +463,8 @@ export function writeInstances(w, now, out, maxInstances, palette, time) {
     const f = Math.min(1, age / (TRAIL_N * TRAIL_STEP * 1.5))
     const moved = Math.abs(w.trailX[idx] - w.cx) + Math.abs(w.trailY[idx] - w.cy)
     if (moved < 0.01) continue
-    n = putInstance(out, n, maxInstances, w.trailX[idx], w.trailY[idx], 0, 0.06 * (1 - 0.6 * f), KIND_TRAIL, palette[15], palette[16], palette[17], 0.5 * (1 - f), 0, time)
+    // The streak shows in the trail: longer-lived and brighter as the flow grows.
+    n = putInstance(out, n, maxInstances, w.trailX[idx], w.trailY[idx], 0, 0.06 * (1 - 0.6 * f) * (1 + 0.7 * w.flow), KIND_TRAIL, palette[15], palette[16], palette[17], (0.5 + 0.4 * w.flow) * (1 - f), 0, time)
   }
   const glow = 0.85 + 0.15 * Math.sin(time * 5)
   return putInstance(out, n, maxInstances, w.cx, w.cy, 0, 0.11 + 0.04 * w.dynamics, KIND_CONDUCTOR, palette[15], palette[16], palette[17], glow, w.held ? 1 : (w.emphasis >> KIND_CONDUCTOR) & 1 ? 0.6 : 0, time)

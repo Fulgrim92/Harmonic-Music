@@ -1,4 +1,5 @@
-import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelIntent, requestTravel, cancelTravel, INTENTS } from './music/director.js'
+import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelIntent, requestTravel, cancelTravel, setMood, INTENTS } from './music/director.js'
+import { harmonyVoices, paceFor, PERFECT_ACC } from './game/flow.js'
 import { createScheduler, scheduleUntil, soundingAt, soundingInto } from './music/scheduler.js'
 import { chordAt } from './music/score.js'
 import { KIND_GATE, createWorld, updateWorld, writeInstances, unproject, ACTION_STRIDE, ACTION_INTENT, ACTION_CANCEL, ACTION_TRAVEL, ACTION_CANCEL_TRAVEL, ACTION_HARMONY, ACTION_PREVIEW, ACTION_CHOSEN, KIND_INTENT, KIND_FOUNDATION, KIND_TEXTURE, KIND_ORNAMENT } from './game/world.js'
@@ -44,6 +45,8 @@ const INTENT_LABEL = { foundation: 'Foundation', texture: 'Texture', ornament: '
 // Immediate acknowledgement per intent: [patch, register target, velocity, seconds].
 const ACCENT = { foundation: [PATCHES.indexOf('timpani'), 47, 88, 0.8], texture: [PATCHES.indexOf('harp'), 67, 82, 0.8], ornament: [PATCHES.indexOf('celesta'), 84, 80, 0.6] }
 const ART_MARCATO = ARTICULATIONS.indexOf('marcato')
+const ART_LEGATO = ARTICULATIONS.indexOf('legato')
+const voiceBuf = new Float32Array(6) // harmony voices of a catch: [pitch, velocity] x 3
 const MAX_KEPT_PLANS = 2000
 
 const $ = (id) => document.getElementById(id)
@@ -278,14 +281,23 @@ function handleWorldActions(heardSeconds) {
     } else if (type === ACTION_CANCEL_TRAVEL) {
       cancelTravel(d)
     } else if (type === ACTION_HARMONY) {
+      // What the player decided (docs/design-cards/flow-and-tunnel.md): the side
+      // they met the light from picks the voice, how centred sets the touch,
+      // and the streak adds voices.
       const frame = acts[o + 1]
       const melody = acts[o + 2]
+      const below = acts[o + 3] >= 2
+      const acc = below ? acts[o + 3] - 2 : acts[o + 3]
       const pcs = soundingChordPcs(frame)
       if (pcs) {
-        let p = nearestPcPitch(melody + 4, pcs)
-        if (p <= melody) p += 12
-        scheduleNote(frame, p, PATCHES.indexOf(p >= 72 ? 'celesta' : 'harp'), 64, 0.7, ART_MARCATO)
-        pushOnset(frame / audio.sr, 0.5)
+        const n = harmonyVoices(melody, pcs, world.combo, acc, below, voiceBuf)
+        const art = acc >= PERFECT_ACC ? ART_MARCATO : ART_LEGATO
+        for (let v = 0; v < n; v++) {
+          const p = voiceBuf[v * 2]
+          scheduleNote(frame, p, PATCHES.indexOf(!below && p >= 72 ? 'celesta' : 'harp'), voiceBuf[v * 2 + 1], 0.7, art)
+        }
+        pushOnset(frame / audio.sr, 0.35 + 0.35 * acc)
+        if (acc >= PERFECT_ACC && navigator.vibrate) navigator.vibrate(6)
       }
     } else if (type === ACTION_PREVIEW) {
       const frame = acts[o + 1]
@@ -667,7 +679,11 @@ function frame(t) {
     const d = a.director
     const offerGate = !d.baseline && d.phrasesInFamily >= 6 && !d.travelTarget
     updateWorld(world, heard, ahead, ok ? worldPhrase : null, offerGate, input)
-    if (!d.baseline) handleWorldActions(heard / a.sr)
+    if (!d.baseline) {
+      handleWorldActions(heard / a.sr)
+      // The rate of success sets the mood the composer plans the next phrase with.
+      setMood(d, world.mood)
+    }
     if (starfield !== null) updateStarfield(starfield, world)
     if (tutorial !== null) {
       updateTutorial(tutorial, heard / a.sr, world)
@@ -718,7 +734,8 @@ function frame(t) {
     if (running || audio === null) sceneryMs += Math.min(100, Math.max(0, frameDt))
     updateAwakening(awakening, Math.min(0.1, frameDt / 1000), info, progress, world)
     updateSynesthesia(synesthesia, Math.min(0.1, frameDt / 1000), info !== null ? sndAt.phrase : null, sndAt.tick, awakening.value, ABSTRACT_FIXED)
-    updateScenery(scenery, sceneryMs, info, bpm, world !== null ? world.dynamics : 0.5, 3 * awakening.rush)
+    // The journey rushes on transitions, and runs faster while the player flows.
+    updateScenery(scenery, sceneryMs, info, bpm, world !== null ? world.dynamics : 0.5, 3 * awakening.rush + (world !== null ? paceFor(world.flow) : 0))
     const off = OFF_FIXED | (bench !== null ? benchOff(bench) : 0)
     const rung = gfxRung(gfx)
     const sceneryCount = SCENERY_ON && (off & OFF_SCENERY) === 0 ? writeScenery(scenery, sceneryInst, MAX_SCENERY, rung.thin) : 0
@@ -739,16 +756,25 @@ function frame(t) {
     // Unawakened, the place is muted: colour drains toward grey (the beings keep theirs).
     const mistAmt = 1 - Math.max(0, Math.min(1, (awakening.value - 0.12) / 0.48))
     const sat = 1 - 0.72 * mistAmt
+    // The rate of success colours the world: failing greys and dims it, flowing
+    // makes it vivid and bright (the same mood the music follows).
+    const mood = world !== null ? world.mood : 0
+    const moodSat = 1 + 0.35 * mood
+    const moodLight = 1 + 0.2 * mood
     for (let k = 4; k < 16; k += 4) {
       const lum = 0.3 * skyData[k] + 0.59 * skyData[k + 1] + 0.11 * skyData[k + 2]
-      for (let c = 0; c < 3; c++) skyData[k + c] = lum + (skyData[k + c] - lum) * sat
+      for (let c = 0; c < 3; c++) skyData[k + c] = (lum + (skyData[k + c] - lum) * sat * moodSat) * (k === 8 ? moodLight : 1)
     }
     skyData[19] = scenery.travel
     skyData[24] = awakening.value
     skyData[25] = awakening.rush
     for (let k = 0; k < 3; k++) {
-      for (let c = 0; c < 3; c++) skyData[28 + k * 4 + c] = synesthesia.colours[k * 3 + c]
+      const o = k * 3
+      const lum = 0.3 * synesthesia.colours[o] + 0.59 * synesthesia.colours[o + 1] + 0.11 * synesthesia.colours[o + 2]
+      for (let c = 0; c < 3; c++) skyData[28 + k * 4 + c] = Math.max(0, (lum + (synesthesia.colours[o + c] - lum) * moodSat) * moodLight)
     }
+    skyData[35] = world !== null ? world.flow : 0 // the streak: tunnel pulse (kiai)
+    skyData[39] = world !== null ? world.cx : 0 // the tunnel leans as the player steers
     skyData[31] = synesthesia.abstract
     updateLandmarks(info, Math.min(0.1, frameDt / 1000))
     for (let c = 0; c < 3; c++) skyData[20 + c] = landmarks[c]
@@ -811,6 +837,10 @@ function renderDiag() {
   }
   lines.push(`display         dpr ${window.devicePixelRatio}, css ${innerWidth}x${innerHeight}, render ${ui.canvas.width}x${ui.canvas.height} (scale ${gfxRung(gfx).scale})`)
   lines.push(`awakening       ${AWAKE_STAGES[awakeStage(awakening.value)]} ${awakening.value.toFixed(2)} (target ${awakening.target.toFixed(2)})${awakening.pinned ? ', fixed by ?awake' : ''}; rush ${awakening.rush.toFixed(2)}; stars ${starfield !== null ? starfield.count : 0}; abstraction ${synesthesia.abstract.toFixed(2)}${ABSTRACT_FIXED >= 0 ? ' (fixed)' : ''}`)
+  if (world !== null) {
+    const f = world.flowStats
+    lines.push(`flow            combo ${world.combo} (best ${world.bestCombo}), pace +${Math.round(100 * paceFor(world.flow))}%, mood ${world.mood.toFixed(2)}; caught ${f.caught} (perfect ${f.perfect}, from above ${f.above}, below ${f.below}), missed ${f.missed}`)
+  }
   lines.push(`graphics        ${gfxRung(gfx).name} (rung ${gfx.rung} of 0..5, ${gfx.auto ? 'automatic' : 'held'}): ${gfx.reason}; ${gfx.downs} down, ${gfx.ups} up${gfx.auto ? `; last window ${Math.round(gfx.lastShare * 100)}% slow` : ''}`)
   if (OFF_FIXED !== 0) lines.push(`features off    ${OFF_NAMES.filter((_, i) => OFF_FIXED & (1 << i)).join(', ')}`)
   if (bench !== null) {

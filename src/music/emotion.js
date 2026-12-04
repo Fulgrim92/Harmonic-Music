@@ -31,6 +31,35 @@ export const LATER_ARCS = {
   vault: { Aq: 'mystery', Aa: 'melancholy', B: 'wonder', R: 'serene', Dev: 'tension', C: 'serene' },
 }
 
+// The player's success bends the story (docs/design-cards/flow-and-tunnel.md).
+// mood in [-1, 1] comes from how well the melody is being caught: sustained
+// success builds up rung by rung (wonder, tension, triumph), repeated failure
+// sinks toward melancholy. One rung per phrase at most, so it is always a
+// build or a decline, never a jump. Neutral mood leaves the arc untouched.
+export const MOOD_LADDER = ['melancholy', 'mystery', 'serene', 'wonder', 'tension', 'triumph']
+
+export function moodFloorCeil(mood) {
+  // [lowest, highest] rung the mood allows; [-1, -1] means no bend.
+  if (mood <= -0.5) return [0, 0]
+  if (mood <= -0.15) return [0, 1]
+  if (mood < 0.2) return [-1, -1]
+  if (mood < 0.45) return [3, 5]
+  if (mood < 0.7) return [4, 5]
+  return [5, 5]
+}
+
+export function moodEmotion(arcEmotion, current, mood) {
+  const [lo, hi] = moodFloorCeil(mood)
+  if (lo < 0) return arcEmotion
+  let want = MOOD_LADDER.indexOf(arcEmotion)
+  if (want < lo) want = lo
+  if (want > hi) want = hi
+  const cur = current ? MOOD_LADDER.indexOf(current) : 2
+  // Step at most one rung from where the music is now.
+  const step = Math.max(cur - 1, Math.min(cur + 1, want))
+  return MOOD_LADDER[step]
+}
+
 // The player's choices bend the story. later: a varied return (slot ending in ~).
 export function targetEmotion(familyId, slotBase, levels, intent, current, later = false) {
   if (slotBase === 'T') return current || 'serene'

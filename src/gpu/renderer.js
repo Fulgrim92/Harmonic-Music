@@ -52,6 +52,7 @@ fn mist() -> f32 { return 1.0 - sstep(0.12, 0.6, u.fx.x); }
 
 const SKY_WGSL = U_WGSL + /* wgsl */ `
 struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
+const TUNNEL_FACES = 6.0;
 // The low-resolution colour field (f, g) from the field pass, and its sampler.
 @group(0) @binding(1) var fieldTex: texture_2d<f32>;
 @group(0) @binding(2) var fieldSamp: sampler;
@@ -248,15 +249,41 @@ fn place(uv: vec2f, x: f32, y: f32, fogC: vec3f, detail: bool) -> vec3f {
     let ra = atan2(y + 0.02, x);
     col += u.glow.rgb * rush * pow(n1(ra * 60.0 + u.time * 0.3), 6.0) * exp(-length(vec2f(x, y)) * 1.5) * 0.5;
   }
-  // Abstraction: the place dissolves into the colours of the harmony. The
-  // ground mirrors the field, dimmer, and darker still in the lanes, so the
-  // beings arriving there stay clear. The field is mirrored around the path,
-  // so the field pass computed only |x|; y spans 0.68 from just below the horizon.
+  // Abstraction: the place dissolves into a kaleidoscope tunnel of the
+  // harmony's colours around the viewer (docs/design-cards/flow-and-tunnel.md).
+  // Six flat walls converge on the vanishing point where the beings come from;
+  // the chord's colours flow along them, mirrored at every face, and a mesh of
+  // light outlines them. The field pass computed the flow per wall position
+  // (half a face across, depth along); the lanes stay darker so the beings read.
   if (ab > 0.01 && (off & 1u) == 0u) {
-    let fq = select(vec2f(x, -y * 1.6 - 0.05), vec2f(x, y), y >= 0.0);
-    let fg = textureSampleLevel(fieldTex, fieldSamp, vec2f(abs(fq.x) / (0.5 * u.aspect), 1.0 - (fq.y + 0.05) / 0.68), 0.0).rg;
-    let fc = fieldColour(fg) * select(0.5, 1.0, y >= 0.0) * (1.0 - 0.4 * laneK);
+    let ang = atan2(y, x) + u.time * 0.03 + u.c2.w * 0.3;
+    let a = fract(ang * (TUNNEL_FACES / 6.2831853)) - 0.5;
+    let th = a * (6.2831853 / TUNNEL_FACES);
+    let r = max(length(vec2f(x, y)), 1e-4);
+    // Depth of the wall seen through this pixel; the walls breathe with onsets.
+    let z = 0.16 * (1.0 + 0.06 * u.pulse) / (r * cos(th));
+    let s = tan(th) / tan(3.14159265 / TUNNEL_FACES);
+    let fg = textureSampleLevel(fieldTex, fieldSamp, vec2f(abs(s), z / (z + 3.0)), 0.0).rg;
+    let fog = exp(-z * 0.09);
+    let flow = u.c1.w;
+    let kiai = 1.0 + 0.6 * flow * u.pulse;
+    let fc = fieldColour(fg) * (0.3 + 0.7 * fog) * select(0.75, 1.0, y >= 0.0) * (1.0 - 0.4 * laneK) * kiai;
     col = mix(col, fc + col * 0.25 * (1.0 - ab), ab * 0.92);
+    // The mesh: rings stream toward the viewer with the journey, lines run along
+    // each face, the corners glow. Anti-aliased by their screen-space width.
+    let rp = z * 1.25 + u.rw.w * 12.0;
+    let rd = abs(fract(rp + 0.5) - 0.5);
+    let ring = 1.0 - sstep(0.0, fwidth(rp) * 2.5 + 1e-4, rd);
+    let lp = s * 2.0;
+    let ld = abs(fract(lp + 0.5) - 0.5);
+    let lw = fwidth(lp) * 2.5 + 1e-4;
+    let lines = 1.0 - sstep(0.0, lw, ld);
+    let corner = 1.0 - sstep(0.0, lw * 1.5, 1.0 - abs(s));
+    let meshK = sstep(0.4, 0.85, ab) * fog * (1.0 - 0.5 * laneK);
+    let meshC = mix(u.c1.rgb, u.c2.rgb, abs(s)) * (ring * (0.35 + 1.1 * u.pulse) * (1.0 + flow) + lines * 0.25 + corner * 0.5);
+    col += meshC * meshK;
+    // The heart of the tunnel glows where everything comes from.
+    col += u.glow.rgb * exp(-r * 14.0) * ab * (0.5 + 0.5 * u.pulse);
   }
   // Horizon glow follows the music.
   let glow = exp(-abs(y) * 9.0) * (0.4 + 0.6 * u.pulse + 0.25 * u.energy + 0.8 * rush);
@@ -268,9 +295,10 @@ fn place(uv: vec2f, x: f32, y: f32, fogC: vec3f, detail: bool) -> vec3f {
 }
 `
 
-// Field pass: the colour field's two flow values, at half resolution on each
-// axis and for one half of the mirrored picture; the sky and its reflection on
-// the ground both read it. Noise comes from the baked texture (src/gpu/noisetex.js).
+// Field pass: the colour field's two flow values on the kaleidoscope tunnel's
+// walls, at low resolution: across half a face (every face mirrors it) and along
+// the depth. The sky maps each pixel onto the walls and reads it. Noise comes
+// from the baked texture (src/gpu/noisetex.js).
 const FIELD_WGSL = U_WGSL + /* wgsl */ `
 @group(0) @binding(1) var noiseTex: texture_2d<f32>;
 @group(0) @binding(2) var noiseSamp: sampler;
@@ -289,7 +317,11 @@ fn nt(p: vec2f) -> f32 { return textureSampleLevel(noiseTex, noiseSamp, p / 32.0
 
 @fragment fn fs(v: FO) -> @location(0) vec4f {
   let t = u.time;
-  let q = vec2f(v.uv.x * 0.5 * u.aspect, v.uv.y * 0.68 - 0.05) * 3.0;
+  // This texel's wall point: across half a tunnel face (mirrored), and depth
+  // (texture v = z / (z + 3)), streaming toward the viewer with the journey.
+  let tv = min(1.0 - v.uv.y, 0.95);
+  let z = 3.0 * tv / (1.0 - tv);
+  let q = vec2f(v.uv.x * 1.1, z * 1.4 + u.rw.w * 10.0);
   var f = 0.0;
   var g = 0.0;
   if (u.lm.w > 0.5) {

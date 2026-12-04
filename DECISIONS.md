@@ -460,3 +460,27 @@ Details: [review packet](docs/reviews/2026-12-05-lean-colour.md), [design card](
 - Everything on the Poco, including whether Android Chrome offers GPU timestamps.
 - The visual gate: sharpness of the low-res field, the hand-over, the lane darkening.
 
+## 2026-12-05 — Flow and the kaleidoscope tunnel
+
+Details: [review packet](docs/reviews/2026-12-05-flow-and-tunnel.md), [design card](docs/design-cards/flow-and-tunnel.md).
+
+**Decisions**
+
+- **Rhythm-game grammar, QUALIA's look:** approach rings, accuracy, combo, ribbons (sliders), cursor trail, kiai. No numbers, grades or text, and no borrowed visuals.
+- **Deliberate musical influence:** the side you meet a note from picks the voice (above bright, below warm); how centred you are sets the touch (marcato and louder, or legato and softer); the combo adds voices (4, 8). Every voice is a chord tone of the heard chord.
+- **Combo sets the pace:** the journey runs up to 60% faster and eases back over about 2 s after a miss. Pace is visual travel only; tempo and the score are untouched, and the transport remains the only clock.
+- **Rate of success sets the emotion:** the composer's emotion moves one rung per phrase along melancholy, mystery, serene, wonder, tension, triumph. Success builds through risers into triumph (every 4 phrases at best while flowing); failure sinks into melancholy. Neutral mood leaves the music bit-identical. An idle listener is not failing.
+- **Feedback on three timescales:** note, streak and rate, each heard and seen.
+- **The background is a space you are inside:** a six-sided kaleidoscope tunnel with a mesh of light, converging where the beings come from, leaning with your steering.
+
+**Measured:**
+- 214 tests, including a music proof that mood +1 builds to triumph through risers and mood −1 sinks to melancholy within 3 phrases.
+- Minified build 222,924 bytes (87.1%).
+- Browser: the tunnel renders in two realms without errors.
+
+**Unverified:**
+- The listening gate: is the build earned, are the above and below voices distinct?
+- The playtest: reachability of centred catches, comfort with the pace.
+- Live dragging in the browser.
+- Poco frame time.
+

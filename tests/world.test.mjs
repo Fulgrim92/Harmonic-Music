@@ -161,7 +161,8 @@ test('a chosen being bursts into sparks on its downbeat; a touched mote ripples 
   }
   const m = simulate(20, steerMotes)
   const harmonyFrames = m.log.filter((e) => e.type === ACTION_HARMONY).map((e) => e.a)
-  for (const s of m.w.rpStart) if (Number.isFinite(s)) assert.ok(harmonyFrames.includes(s))
+  // A centred catch rings a second time 0.09 s after its note.
+  for (const s of m.w.rpStart) if (Number.isFinite(s)) assert.ok(harmonyFrames.includes(s) || harmonyFrames.includes(s - 0.09 * SR), `ripple at ${s}`)
   // Effects are drawn, bounded and finite, with the conductor still last.
   const out = new Float32Array(128 * 12)
   const n = writeInstances(m.w, m.w.lastFrame, out, 128, new Float32Array(18).fill(1), 1)
@@ -171,4 +172,82 @@ test('a chosen being bursts into sparks on its downbeat; a touched mote ripples 
   assert.equal(out[(n - 1) * 12 + 8], 5)
   void KIND_SPARK
   void KIND_RIPPLE
+})
+
+// Flow (docs/design-cards/flow-and-tunnel.md): steer to the next mote with an offset.
+function follower(offX, offY) {
+  return (t, w) => {
+    let best = -1
+    let bestT = Infinity
+    for (let i = 0; i < w.kind.length; i++) {
+      if (w.state[i] !== 1 || w.kind[i] !== KIND_MOTE) continue
+      const dt = w.arrive[i] - w.lastFrame
+      if (dt > 0 && dt < bestT) { bestT = dt; best = i }
+    }
+    return best < 0 ? { x: 0, y: 0, active: true, held: false } : { x: w.x[best] + offX, y: w.y[best] + offY, active: true, held: false }
+  }
+}
+
+test('accuracy and side: a centred catch from above, an off-centre one from below', () => {
+  const centred = simulate(25, follower(0, 0.03)).log.filter((e) => e.type === ACTION_HARMONY)
+  assert.ok(centred.length >= 5)
+  for (const h of centred) assert.ok(h.c > 0.75 && h.c < 2, `centred from above: ${h.c}`)
+  const edge = simulate(25, follower(0, -0.17)).log.filter((e) => e.type === ACTION_HARMONY)
+  assert.ok(edge.length >= 3)
+  for (const h of edge) assert.ok(h.c >= 2 && h.c - 2 < 0.4, `off-centre from below: ${h.c}`)
+})
+
+test('combo counts catches in a row, a miss resets it, and the mood follows the rate of success', () => {
+  const good = simulate(25, follower(0, 0))
+  assert.ok(good.w.bestCombo >= 5, `best ${good.w.bestCombo}`)
+  assert.ok(good.w.mood > 0.4, `mood after catching well ${good.w.mood}`)
+  assert.ok(good.w.flow > 0.1)
+  // Steering always to the wrong place: every note is missed while playing.
+  const bad = simulate(25, () => ({ x: 0.95, y: -0.95, active: true, held: false }))
+  assert.equal(bad.w.combo, 0)
+  assert.equal(bad.w.bestCombo, 0)
+  assert.ok(bad.w.flowStats.missed >= 5)
+  assert.ok(bad.w.mood < -0.4, `mood after missing ${bad.w.mood}`)
+  // An idle listener misses nothing that counts against the mood.
+  const quiet = simulate(25, idle)
+  assert.equal(quiet.w.flowStats.missed, 0)
+  assert.equal(quiet.w.mood, 0)
+})
+
+test('approach rings close onto each melody light on its note; ribbons join close notes', () => {
+  const SRf = SR
+  const w = createWorld({ seed: 1, sampleRate: SRf })
+  // Two motes 0.3 s apart and one 1 s later, placed by hand.
+  const spawn = (x, y, at) => {
+    for (let i = 0; i < w.kind.length; i++) {
+      if (w.state[i] !== 0) continue
+      w.kind[i] = KIND_MOTE; w.state[i] = 1; w.x[i] = x; w.y[i] = y; w.pitch[i] = 72
+      w.spawn[i] = at - 3 * SRf; w.arrive[i] = at; w.span[i] = 3 * SRf; w.link[i] = -1
+      return i
+    }
+  }
+  const a = spawn(0, 0, 4 * SRf)
+  const b = spawn(0.2, 0.1, 4.3 * SRf)
+  spawn(-0.2, 0.3, 5.3 * SRf)
+  w.link[a] = b
+  const out = new Float32Array(128 * 12)
+  const palette = new Float32Array(18).fill(1)
+  const ringsAt = (now) => {
+    const n = writeInstances(w, now, out, 128, palette, 0)
+    const rings = []
+    for (let k = 0; k < n; k++) if (out[k * 12 + 8] === 7) rings.push(out[k * 12 + 3])
+    const beads = []
+    for (let k = 0; k < n; k++) if (out[k * 12 + 8] === 8 && out[k * 12 + 2] > 0) beads.push(k)
+    return { rings, beads }
+  }
+  assert.equal(ringsAt(3 * SRf).rings.length, 0, 'no ring a second before')
+  // Both close notes show rings (0.05 s and 0.35 s ahead); the far one does not.
+  const near = ringsAt(3.95 * SRf)
+  assert.equal(near.rings.length, 2)
+  assert.ok(Math.min(...near.rings) < 0.07, `the first ring has closed onto its light (${near.rings})`)
+  const mid = ringsAt(3.6 * SRf)
+  assert.ok(Math.min(...mid.rings) > 0.12, 'the ring is wider earlier')
+  assert.equal(mid.beads.length, 2, 'two beads link the close notes')
+  // The far note is not linked.
+  assert.equal(w.link[b], -1)
 })

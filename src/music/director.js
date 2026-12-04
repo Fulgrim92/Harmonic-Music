@@ -3,7 +3,7 @@ import { cloneSkeleton, applyTransform, repairLead } from './transform.js'
 import { realize, chordSpans } from './arranger.js'
 import { IDIOMS, SKELETON_IDIOMS, applyPlanIdiom } from './idioms.js'
 import { orchestrate, tierFor } from './orchestrator.js'
-import { EMOTIONS, targetEmotion, techniqueFor, applyEmotionToSkeleton, shapeTension, applyPedal } from './emotion.js'
+import { EMOTIONS, targetEmotion, techniqueFor, applyEmotionToSkeleton, shapeTension, applyPedal, moodEmotion } from './emotion.js'
 import { validatePhrase, contourOf } from './validator.js'
 import { compilePhrase } from './score.js'
 import { createRng, rngNext } from './rng.js'
@@ -65,7 +65,7 @@ function clamp(x, lo, hi) {
 export function createDirector({ seed = 1, family = 'lumen', autoTravel = true, movementPhrases = 10, idioms = null, ensemble = 'orchestra' } = {}) {
   if (!FAMILIES[family]) throw new Error(`Unknown family ${family}`)
   return {
-    seed, autoTravel, movementPhrases, forcedIdioms: idioms, recentIdioms: [], ensemble, lastColourPhrase: -99, emotion: null, prevEmotion: null, lastLift: -99, lastTriumph: -99,
+    seed, autoTravel, movementPhrases, forcedIdioms: idioms, recentIdioms: [], ensemble, lastColourPhrase: -99, emotion: null, prevEmotion: null, lastLift: -99, lastTriumph: -99, mood: 0,
     familyId: family, phrasesInFamily: 0, visits: { [family]: 1 }, visitedOrder: [family], revisit: false,
     queue: EXPOSITION.slice(), lastSlot: null,
     phraseIndex: 0, startBar: 0, revision: 0,
@@ -81,6 +81,12 @@ export function createDirector({ seed = 1, family = 'lumen', autoTravel = true, 
 export function setIntent(d, intent) {
   if (!INTENTS.includes(intent)) throw new Error(`Unknown intent ${intent}`)
   d.pending = intent
+}
+
+// mood in [-1, 1]: the player's recent success (src/game/flow.js). Read when
+// the next phrase is planned.
+export function setMood(d, mood) {
+  d.mood = clamp(Number(mood) || 0, -1, 1)
 }
 
 export function cancelIntent(d) {
@@ -298,11 +304,14 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
   let emotion = d.emotion || 'serene'
   let technique = null
   if (!fallbackSlot && !sparse) {
-    // Triumph is the rare arrival: at least eight phrases apart, otherwise wonder.
-    const rare = (e, at) => (e === 'triumph' && at - d.lastTriumph < 8 ? 'wonder' : e)
-    emotion = rare(targetEmotion(fam.id, slotBase, d.levels, intent, d.emotion, slot.endsWith('~') || slotBase === 'C'), idx)
+    // Triumph is the rare arrival: at least eight phrases apart (four while the
+    // player is flowing), otherwise tension holds the build (wonder at rest).
+    const gap = d.mood >= 0.7 ? 4 : 8
+    const rare = (e, at) => (e === 'triumph' && at - d.lastTriumph < gap ? (d.mood >= 0.45 ? 'tension' : 'wonder') : e)
+    const bend = (e, cur) => (slotBase === 'T' ? e : moodEmotion(e, cur, d.mood))
+    emotion = rare(bend(targetEmotion(fam.id, slotBase, d.levels, intent, d.emotion, slot.endsWith('~') || slotBase === 'C'), d.emotion), idx)
     const after = slot === 'T' ? 'Aq' : (d.queue[0] === slot ? d.queue[1] : d.queue[0]) || CYCLE[0]
-    const next = rare(targetEmotion(fam.id, after.replace('~', ''), d.levels, null, emotion, after.endsWith('~')), idx + 1)
+    const next = rare(slot === 'T' ? targetEmotion(fam.id, 'Aq', d.levels, null, emotion, false) : moodEmotion(targetEmotion(fam.id, after.replace('~', ''), d.levels, null, emotion, after.endsWith('~')), emotion, d.mood), idx + 1)
     technique = slot === 'T' ? null : techniqueFor(d.emotion, emotion, next, rng)
     // The mediant lift is a rare effect: never on a theme's first statement, at most once in six phrases.
     const firstStatement = !slot.endsWith('~') && slotBase !== 'Dev'
