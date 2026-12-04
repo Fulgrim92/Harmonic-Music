@@ -124,8 +124,8 @@ export function checkStructure(p) {
     const m = p.meta
     if (!isObj(m)) e.push('meta: object required')
     else {
-      unknownKeys(m, ['family', 'slot', 'transforms', 'intent', 'key'], 'meta', e)
-      for (const k of ['family', 'slot', 'intent', 'key']) if (k in m && (typeof m[k] !== 'string' || m[k].length > 32)) e.push(`meta.${k}: string up to 32 chars`)
+      unknownKeys(m, ['family', 'slot', 'transforms', 'intent', 'key', 'emotion', 'technique'], 'meta', e)
+      for (const k of ['family', 'slot', 'intent', 'key', 'emotion', 'technique']) if (k in m && (typeof m[k] !== 'string' || m[k].length > 32)) e.push(`meta.${k}: string up to 32 chars`)
       if ('transforms' in m && (!Array.isArray(m.transforms) || m.transforms.length > 8 || !m.transforms.every((s) => typeof s === 'string' && s.length <= 24))) {
         e.push('meta.transforms: up to 8 short strings')
       }

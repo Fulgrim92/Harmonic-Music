@@ -55,7 +55,8 @@ test('percussion appears only at structural moments', () => {
   const { out } = plans(8, 60)
   for (const c of out) {
     const perc = c.plan.tracks.filter((t) => t.role === 'perc')
-    if (perc.length) assert.ok(['R', 'R~', 'Aa', 'Aa~', 'Dev', 'T'].includes(c.info.slot), `percussion in ${c.info.slot}`)
+    // Cadences, climaxes, crossings, and the film techniques that build into or land an arrival.
+    if (perc.length) assert.ok(['R', 'R~', 'Aa', 'Aa~', 'Dev', 'T'].includes(c.info.slot) || ['riser', 'hit'].includes(c.info.technique), `percussion in ${c.info.slot}`)
   }
 })
 

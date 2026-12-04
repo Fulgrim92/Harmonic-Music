@@ -175,8 +175,10 @@ function applyColour(tracks, src, colour, dyn) {
   }
   if (colour === 'solo' && src.lead) {
     const notes = src.lead.notes
-    const patch = ['flugelhorn', 'cornet'].find((p) => notes.every((n) => inRange(p, n[2])))
-    if (patch) replace('lead', [{ role: 'lead', patch, articulation: 'legato', dynamics: dyn('lead'), notes: notes.map((n) => n.slice()) }])
+    // The solo instrument takes the line, an octave away if that is where it fits.
+    const patch = ['flugelhorn', 'cornet'].find((p) => notes.every((n) => inRange(p, n[2]))) || 'flugelhorn'
+    const shift = notes.every((n) => inRange(patch, n[2])) ? 0 : bestShift(patch, notes)
+    replace('lead', [{ role: 'lead', patch, articulation: 'legato', dynamics: dyn('lead'), notes: notes.map((n) => [n[0], n[1], fit(patch, n[2] + shift), n[3]]) }])
   }
   if (colour === 'low') {
     if (src.bass) tracks.push({ role: 'bass', patch: 'tuba', articulation: 'legato', notes: src.bass.notes.map((n) => [n[0], n[1], fit('tuba', n[2]), velClamp(n[3] - 6)]) })
@@ -208,7 +210,8 @@ export function orchestrate(plan, ctx) {
     }
     tracks.push({ role: 'lead', patch: primary, articulation: 'legato', dynamics: dyn('lead'), notes: notes.map((n) => [n[0], n[1], fit(primary, n[2] + leadShift), n[3]]) })
     for (const [patch, shift] of pal.lead[tier].slice(1)) {
-      const doubled = notes.filter((n) => inRange(patch, n[2] + shift)).map((n) => [n[0], n[1], n[2] + shift, velClamp(n[3] - 10)])
+      // Doublings stay inside the instrument's range and the lead range.
+      const doubled = notes.filter((n) => inRange(patch, n[2] + shift) && n[2] + shift >= 55).map((n) => [n[0], n[1], n[2] + shift, velClamp(n[3] - 10)])
       if (doubled.length >= notes.length * 0.6) tracks.push({ role: 'lead', patch, articulation: 'legato', notes: doubled })
     }
   }
@@ -314,6 +317,15 @@ export function orchestrate(plan, ctx) {
     perc.push(['cymbal', 3 * TICKS_PER_BAR, TICKS_PER_BAR, 60, 58, 'tremolo'])
   }
   if (tier >= 1 && ctx.slotBase === 'T') perc.push(['cymbal', 3 * TICKS_PER_BAR, TICKS_PER_BAR, 60, 64, 'tremolo'])
+  // Film transition techniques (src/music/emotion.js).
+  if (ctx.technique === 'riser') {
+    const roll = 3 * TICKS_PER_BAR
+    for (let t = roll, k = 0; t < 4 * TICKS_PER_BAR; t += 120, k++) perc.push(['timpani', t, 110, timp(roll), 34 + k * 5, 'marcato'])
+    if (!perc.some((x) => x[0] === 'cymbal')) perc.push(['cymbal', 3 * TICKS_PER_BAR, TICKS_PER_BAR, 60, 70, 'tremolo'])
+  }
+  if (ctx.technique === 'hit') {
+    perc.push(['cymbal', 0, 1500, 60, 82, 'sustain'], ['bass_drum', 0, 900, 36, 86, 'marcato'], ['timpani', 0, 900, timp(0), 92, 'marcato'])
+  }
   const percByPatch = new Map()
   for (const [patch, t, d, p, v, art] of perc) {
     if (!percByPatch.has(patch)) percByPatch.set(patch, { art, notes: [] })
@@ -321,6 +333,15 @@ export function orchestrate(plan, ctx) {
   }
   for (const [patch, { art, notes }] of percByPatch) tracks.push({ role: 'perc', patch, articulation: art, notes })
 
+  if (ctx.technique === 'drop') {
+    // Subito: the orchestra falls away to the melody over a quiet bed.
+    const keepLead = tracks.find((t) => t.role === 'lead')
+    for (let i = tracks.length - 1; i >= 0; i--) {
+      const t = tracks[i]
+      if (t.role === 'arp' || t.role === 'perc' || t.role === 'counter' || (t.role === 'lead' && t !== keepLead)) tracks.splice(i, 1)
+      else if (t.role === 'pad' || t.role === 'bass') for (const n of t.notes) n[3] = velClamp(n[3] - 10)
+    }
+  }
   const out = { ...plan, tracks, space: pal.space }
   const rit = RITARDANDO[ctx.slotBase]
   if (rit) out.ritardando = rit

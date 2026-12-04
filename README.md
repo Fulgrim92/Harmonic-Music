@@ -28,6 +28,17 @@ Node.js 22 or later. No `npm install`: there are no dependencies.
 
 `dist/` and `out/` are generated and not committed.
 
+## How the music tells a story
+
+Each phrase carries an emotion (serene, wonder, mystery, tension, triumph, melancholy) from its realm's story arc, bent by the player's choices. Changes between emotions use film-scoring techniques:
+- a riser into a big arrival (hit);
+- a sudden drop to a single instrument;
+- a key lift for wonder;
+- a held pedal for suspense;
+- a plagal "amen" for peace.
+
+Themes return transformed: minor and slower in melancholy, major and broader in triumph. Composer techniques (Bach, Pärt, Debussy, Chopin, Mozart, Glass and Reich, Purcell, Beethoven) shape the accompaniment and voice-leading. See `npm run showcase` and `out/listen/12-cathedral-story.wav`.
+
 ## Recorded orchestra (VSCO 2 CE)
 
 The game plays real instrument recordings from [VSCO 2 Community Edition](https://versilian-studios.com/vsco-community/) by Versilian Studios (CC0, public domain). They cover strings, woodwinds, brass, harp, timpani, glockenspiel, piano and percussion. The choir, celesta and pads stay synthesized.

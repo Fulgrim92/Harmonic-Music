@@ -233,3 +233,26 @@ The director chose "colour in orchestra" for the brass band.
 - **Kept rare:** colours are at least three phrases apart, about one phrase in five overall (measured 35 of 160). Band instruments never appear outside a colour moment.
 - **The full brass-band ensemble** (`?ensemble=brass`) stays as a development and audition option only, not a player choice.
 - **Measured:** 126 tests; causality 24 of 24; the five-minute journey has six colour moments (solo, solo, fanfare, chorale, low, chorale). Listening is pending.
+
+## 2026-12-05 — Film-music emotion system (director request)
+
+The director asked to "think of movie music to inspire us in a coherent and fluent way to change emotional switches". Details: [review packet](docs/reviews/2026-12-05-film-emotion.md), [design card](docs/design-cards/film-emotion.md).
+
+**Decisions**
+
+- **Emotion is a per-phrase state** (six emotions) drawn from a realm story arc and bent by intents. It is planned one phrase ahead so that build-ups precede arrivals, which a strictly phrase-by-phrase planner could not do.
+- **Leitmotif transformation by mode change on the degree-space skeleton:** the same theme becomes minor and slower, or major and broader, with its contour and rhythm intact. This is the cheapest way to get the film technique of a theme that returns "changed by the story".
+- **Transitions are explicit techniques** (riser, hit, drop, lift, pedal, amen), and any jump of more than half the energy range must use one. The techniques are general film-scoring practice, not quotations.
+- **Restraint, after the first renders were melodramatic** (triumph every six phrases):
+  - triumph at least eight phrases apart;
+  - a calmer second chapter on later cycles;
+  - the mediant lift at most once in six phrases and never on a theme's first statement;
+  - hit percussion softened after a +2.4 dBFS pre-limiter peak.
+- **Emotions may call for brass colours** (melancholy solo, triumphant low brass), within the three-phrase colour spacing.
+- **Test-driven fixes:**
+  - brass-band lead doublings now stay inside the lead range (the mystery register shift had pushed them below it, causing three validation fallbacks);
+  - a brass solo that does not fit its range moves by an octave instead of silently not applying.
+
+**Measured** (desktop): 136 tests; causality 24 of 24; 30-minute soak clean (peak −1.4 dBFS, 563 distinct 4-chord sequences).
+
+**Unverified:** all listening, in particular whether the switches feel fluent.

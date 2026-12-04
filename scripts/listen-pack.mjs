@@ -29,6 +29,7 @@ const PACK = [
   { name: '09-river-synthesized', family: 'river', seconds: 100, autoTravel: false, samples: 'off', what: 'A/B: exactly the score of 02, played by the synthesized orchestra instead of the recordings' },
   { name: '10-vault-brass-band', family: 'vault', seconds: 100, autoTravel: false, ensemble: 'brass', what: 'The Cathedral theme played by a brass band: flugelhorn and cornets, tenor horns, euphoniums, trombones, tubas, timpani' },
   { name: '11-journey-brass-band', family: 'lumen', seconds: 300, autoTravel: false, ensemble: 'brass', actions: [{ at: 25, intent: 'ornament' }, { at: 60, travel: 'river' }, { at: 110, intent: 'texture' }, { at: 150, intent: 'foundation' }, { at: 185, travel: 'vault' }, { at: 230, intent: 'texture' }], what: 'The five-minute journey of 07, same choices, played by the brass band' },
+  { name: '12-cathedral-story', family: 'vault', seconds: 150, autoTravel: false, actions: [{ at: 50, intent: 'foundation' }], what: 'Film-music arc in the Cathedral: tension over a dominant pedal, melancholy with a solo, a riser into a triumphant hit (the theme in B major), then an amen back to calm' },
   { name: '08-baseline-random', family: 'river', seconds: 60, baseline: true, what: 'Scale-constrained random baseline through the same instruments, for comparison (rubric 5.1 item 7)' },
 ]
 

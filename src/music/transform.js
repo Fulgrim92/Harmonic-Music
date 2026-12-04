@@ -84,7 +84,7 @@ export function repairLead(sk) {
   return sk
 }
 
-function adaptQuality(q, mode, deg) {
+export function adaptQuality(q, mode, deg) {
   if (['maj7', 'dom7', 'min7', 'm7b5', 'maj9', 'dom9', 'min9', '7sus4'].includes(q)) return diatonicQuality(mode, deg, true)
   if (['add9', '69', '6'].includes(q) || ['madd9', 'm6'].includes(q)) {
     const t = diatonicQuality(mode, deg, false)

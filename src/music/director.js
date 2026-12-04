@@ -3,6 +3,7 @@ import { cloneSkeleton, applyTransform, repairLead } from './transform.js'
 import { realize, chordSpans } from './arranger.js'
 import { IDIOMS, SKELETON_IDIOMS, applyPlanIdiom } from './idioms.js'
 import { orchestrate, tierFor } from './orchestrator.js'
+import { EMOTIONS, targetEmotion, techniqueFor, applyEmotionToSkeleton, shapeTension, applyPedal } from './emotion.js'
 import { validatePhrase, contourOf } from './validator.js'
 import { compilePhrase } from './score.js'
 import { createRng, rngNext } from './rng.js'
@@ -64,7 +65,7 @@ function clamp(x, lo, hi) {
 export function createDirector({ seed = 1, family = 'lumen', autoTravel = true, movementPhrases = 10, idioms = null, ensemble = 'orchestra' } = {}) {
   if (!FAMILIES[family]) throw new Error(`Unknown family ${family}`)
   return {
-    seed, autoTravel, movementPhrases, forcedIdioms: idioms, recentIdioms: [], ensemble, lastColourPhrase: -99,
+    seed, autoTravel, movementPhrases, forcedIdioms: idioms, recentIdioms: [], ensemble, lastColourPhrase: -99, emotion: null, prevEmotion: null, lastLift: -99, lastTriumph: -99,
     familyId: family, phrasesInFamily: 0, visits: { [family]: 1 }, visitedOrder: [family], revisit: false,
     queue: EXPOSITION.slice(), lastSlot: null,
     phraseIndex: 0, startBar: 0, revision: 0,
@@ -288,7 +289,23 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
   }
   const idioms = fallbackSlot || sparse ? [] : chooseIdioms(d, fam, slot, slotBase, rng, intent)
   for (const name of idioms) if (SKELETON_IDIOMS.includes(name)) applyTransform(sk, name, rng)
-  const tension = (SLOT_TENSION[slotBase] || SLOT_TENSION.C).map((t) => clamp(t + 0.08 * d.levels.foundation, 0, 1))
+  // Film-music emotion: this phrase's emotion, the one expected next, and the
+  // technique that bridges them (planned one phrase ahead so a riser can precede an arrival).
+  let emotion = d.emotion || 'serene'
+  let technique = null
+  if (!fallbackSlot && !sparse) {
+    // Triumph is the rare arrival: at least eight phrases apart, otherwise wonder.
+    const rare = (e, at) => (e === 'triumph' && at - d.lastTriumph < 8 ? 'wonder' : e)
+    emotion = rare(targetEmotion(fam.id, slotBase, d.levels, intent, d.emotion, slot.endsWith('~') || slotBase === 'C'), idx)
+    const after = slot === 'T' ? 'Aq' : (d.queue[0] === slot ? d.queue[1] : d.queue[0]) || CYCLE[0]
+    const next = rare(targetEmotion(fam.id, after.replace('~', ''), d.levels, null, emotion, after.endsWith('~')), idx + 1)
+    technique = slot === 'T' ? null : techniqueFor(d.emotion, emotion, next, rng)
+    // The mediant lift is a rare effect: never on a theme's first statement, at most once in six phrases.
+    const firstStatement = !slot.endsWith('~') && slotBase !== 'Dev'
+    if (technique === 'lift' && (firstStatement || idx - d.lastLift < 6)) technique = null
+    if (slot !== 'T') applyEmotionToSkeleton(sk, emotion, technique, fam.mode, rng)
+  }
+  const tension = shapeTension((SLOT_TENSION[slotBase] || SLOT_TENSION.C).map((t) => clamp(t + 0.08 * d.levels.foundation, 0, 1)), emotion, technique)
   let arr = arrangementFor(d, fam, slotBase, idx)
   if (sparse) arr = { bass: Math.min(arr.bass, 1), pad: 1, arp: 0, counter: 0 }
   const prev = structuredClone(d.prev)
@@ -296,15 +313,18 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
     rng, prev, startBar: d.startBar, revision: d.revision,
     formRole: SLOT_ROLE[slotBase], motifId: `${fam.id}-${sk.motif || 'a'}`,
     tension, quote, transition,
-    meta: { family: fam.id, slot, transforms: sk.transforms.slice(0, 8), intent: intent || 'none', key: `${fam.tonicMidi}-${fam.mode}` },
+    meta: { family: fam.id, slot, transforms: sk.transforms.slice(0, 8), intent: intent || 'none', key: `${sk.tonicMidi}-${sk.mode}`, emotion, technique: technique || 'none' },
   })
   const applied = idioms.filter((n) => SKELETON_IDIOMS.includes(n) && sk.transforms.includes(n))
   const ictx = { spans: chordSpans(sk), tonicMidi: sk.tonicMidi, mode: sk.mode, end: sk.bars * TICKS_PER_BAR }
   for (const name of idioms) if (!SKELETON_IDIOMS.includes(name) && applyPlanIdiom(functional, name, ictx)) applied.push(name)
   if (applied.length) functional.meta.transforms = sk.transforms.filter((t) => !applied.includes(t)).concat(applied).slice(-8)
-  const colour = fallbackSlot || sparse ? null : chooseColour(d, fam, slot, slotBase, tension, idx, rng, intent)
-  const plan = orchestrate(functional, { familyId: fam.id, slotBase, arr, ensemble: d.ensemble, colour })
-  return { slot, slotBase, fam, sk, plan, prev, arr, idioms: applied, colour }
+  if (technique === 'pedal') applyPedal(functional)
+  let colour = fallbackSlot || sparse ? null : chooseColour(d, fam, slot, slotBase, tension, idx, rng, intent)
+  // An emotion can call for its own colour (melancholy solo, triumphant low brass).
+  if (!colour && !fallbackSlot && !sparse && d.ensemble !== 'brass' && EMOTIONS[emotion].colour && idx - d.lastColourPhrase >= 3) colour = EMOTIONS[emotion].colour
+  const plan = orchestrate(functional, { familyId: fam.id, slotBase, arr, ensemble: d.ensemble, colour, technique })
+  return { slot, slotBase, fam, sk, plan, prev, arr, idioms: applied, colour, emotion, technique }
 }
 
 // Plans, validates and compiles the next phrase. Commits any pending intent.
@@ -373,7 +393,13 @@ export function nextCompiled(d) {
     arrangement: built.arr, chords: result.plan.chords.map((c) => c.symbol), warnings: result.warnings, repairs: result.repairs,
     idioms: built.idioms || [],
     colour: built.colour || null,
+    emotion: built.emotion || null,
+    technique: built.technique || null,
   }
+  d.prevEmotion = d.emotion
+  if (built.technique === 'lift') d.lastLift = idx
+  if (built.emotion === 'triumph') d.lastTriumph = idx
+  d.emotion = built.emotion || d.emotion
   if (built.colour) d.lastColourPhrase = idx
   d.recentIdioms = (built.idioms || []).concat(d.recentIdioms).slice(0, 3)
   d.log.push({ phrase: idx, startBar: d.startBar, family: fam.id, slot, intent, transforms: built.sk.transforms.slice(), idioms: built.idioms || [] })
