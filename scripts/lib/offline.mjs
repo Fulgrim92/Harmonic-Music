@@ -10,9 +10,9 @@ export const BLOCK = 128
 // actions: [{ at: seconds, intent } | { at: seconds, travel: true | familyId }], sorted by time.
 export function runOffline({
   seed = 1, seconds, sampleRate = 48000, collect = false, family = 'lumen', baseline = false,
-  autoTravel = true, actions = [], solo = null, render = true, onEvents = null, onPhrase = null,
+  autoTravel = true, actions = [], solo = null, render = true, onEvents = null, onPhrase = null, idioms = null,
 }) {
-  const director = baseline ? createBaselineDirector({ seed, family }) : createDirector({ seed, family, autoTravel })
+  const director = baseline ? createBaselineDirector({ seed, family }) : createDirector({ seed, family, autoTravel, idioms })
   const phrases = []
   let planMs = 0
   let planMaxMs = 0

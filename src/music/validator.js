@@ -22,7 +22,7 @@ export const LIMITS = {
   bpm: [50, 160],
 }
 export const FORM_ROLES = ['intro', 'question', 'answer', 'contrast', 'development', 'variation', 'reprise', 'cadence', 'connective', 'transition']
-const ROLE_RANGES = { lead: [55, 100], counter: [40, 88], pad: [40, 88], arp: [48, 108], bass: [26, 62], accent: [36, 100], inner: [36, 91], perc: [24, 100] }
+const ROLE_RANGES = { lead: [55, 100], counter: [40, 88], pad: [40, 88], arp: [40, 108], bass: [26, 62], accent: [36, 100], inner: [36, 91], perc: [24, 100] }
 const STRONG_TOLERANCE = 24 // ticks; humanization never moves an onset further
 const ID_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/
 const TOP_KEYS = ['version', 'stateRevision', 'startBar', 'bars', 'ppq', 'meter', 'bpm', 'tonicMidi', 'mode', 'motifId', 'formRole', 'tension', 'chords', 'tracks', 'transition', 'meta', 'ritardando', 'space']

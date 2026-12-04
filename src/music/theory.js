@@ -103,7 +103,8 @@ export function pcAtOrAbove(pc, lo) {
 // Chooses a voicing for the given pitch classes inside [lo, hi] that moves as
 // little as possible from prev, avoids low-register clusters and keeps
 // spacing open but connected. Deterministic. Not for hot paths.
-export function voiceChord(pcs, prev, { lo = 52, hi = 79, maxVoices = 4, omitPc = -1 } = {}) {
+// penalty(v), when given, adds a cost for a candidate voicing (e.g. parallel fifths).
+export function voiceChord(pcs, prev, { lo = 52, hi = 79, maxVoices = 4, omitPc = -1, penalty = null } = {}) {
   let use = pcs.filter((pc) => pc !== omitPc)
   if (use.length > maxVoices) {
     // Drop the perfect fifth first, then the root.
@@ -145,6 +146,7 @@ export function voiceChord(pcs, prev, { lo = 52, hi = 79, maxVoices = 4, omitPc 
         cost += Math.abs(mean - center)
       }
       cost += 0.01 * (v[v.length - 1] - v[0]) // mild preference for closer voicings
+      if (penalty) cost += penalty(v)
       if (cost < bestCost - 1e-9 || (Math.abs(cost - bestCost) < 1e-9 && best && lexLess(v, best))) {
         bestCost = cost
         best = v
@@ -172,4 +174,23 @@ export function voiceChord(pcs, prev, { lo = 52, hi = 79, maxVoices = 4, omitPc 
 function lexLess(a, b) {
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i]
   return false
+}
+
+// Counts parallel perfect fifths and octaves (including compound intervals)
+// between voices of two consecutive sonorities, voices matched by height.
+// Both voices must move, in the same direction, into the same perfect interval.
+export function parallelPerfects(a, b) {
+  if (!a || !b || a.length !== b.length) return 0
+  let count = 0
+  for (let i = 0; i < a.length; i++) {
+    for (let j = i + 1; j < a.length; j++) {
+      const before = mod(a[j] - a[i], 12)
+      const after = mod(b[j] - b[i], 12)
+      if (before !== after || (after !== 0 && after !== 7)) continue
+      const mi = b[i] - a[i]
+      const mj = b[j] - a[j]
+      if (mi !== 0 && mj !== 0 && Math.sign(mi) === Math.sign(mj)) count++
+    }
+  }
+  return count
 }

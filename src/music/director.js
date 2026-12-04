@@ -1,6 +1,7 @@
 import { FAMILIES, FAMILY_ORDER } from './families.js'
 import { cloneSkeleton, applyTransform, repairLead } from './transform.js'
-import { realize } from './arranger.js'
+import { realize, chordSpans } from './arranger.js'
+import { IDIOMS, SKELETON_IDIOMS, applyPlanIdiom } from './idioms.js'
 import { orchestrate } from './orchestrator.js'
 import { validatePhrase, contourOf } from './validator.js'
 import { compilePhrase } from './score.js'
@@ -14,6 +15,16 @@ import { TICKS_PER_BAR } from './transport.js'
 
 export const INTENTS = ['foundation', 'texture', 'ornament']
 const INTENT_TRANSFORM = { foundation: 'harmonicRhythm', texture: 'reharmonize', ornament: 'diminution' }
+
+// Composer idioms per realm (weights) and the idioms each intent favours. See
+// src/music/idioms.js and docs/design-cards/composer-idioms.md.
+const STYLES = {
+  lumen: { tintinnabuli: 3, planing: 3, nocturne: 2, suspension: 2, chorale: 1, alberti: 1, liquidation: 1 },
+  river: { additive: 3, ground: 3, planing: 2, canon: 2, alberti: 2, circleOfFifths: 1 },
+  vault: { chorale: 3, canon: 3, suspension: 3, circleOfFifths: 2, liquidation: 2, nocturne: 1 },
+}
+const INTENT_IDIOMS = { ornament: ['canon', 'alberti', 'additive', 'nocturne'], texture: ['chorale', 'planing', 'suspension'], foundation: ['ground', 'nocturne'] }
+const SKELETON_SLOTS = { circleOfFifths: ['Dev', 'B'], liquidation: ['Dev', 'Aq'] }
 const INTENT_DECAY_PHRASES = 8
 
 const EXPOSITION = ['Aq', 'Aa', 'B', 'R']
@@ -48,10 +59,11 @@ function clamp(x, lo, hi) {
   return Math.max(lo, Math.min(hi, x))
 }
 
-export function createDirector({ seed = 1, family = 'lumen', autoTravel = true, movementPhrases = 10 } = {}) {
+// idioms: null = chosen by style; an array forces those idioms where applicable (showcase, tests).
+export function createDirector({ seed = 1, family = 'lumen', autoTravel = true, movementPhrases = 10, idioms = null } = {}) {
   if (!FAMILIES[family]) throw new Error(`Unknown family ${family}`)
   return {
-    seed, autoTravel, movementPhrases,
+    seed, autoTravel, movementPhrases, forcedIdioms: idioms, recentIdioms: [],
     familyId: family, phrasesInFamily: 0, visits: { [family]: 1 }, visitedOrder: [family], revisit: false,
     queue: EXPOSITION.slice(), lastSlot: null,
     phraseIndex: 0, startBar: 0, revision: 0,
@@ -172,6 +184,44 @@ function chooseVariations(d, slotBase, rng, exclude) {
 }
 
 // sparse: 0 normal; 1 thin arrangement; 2 thin and no foreshadowing quote (transition retries).
+// Picks at most one idiom per category and at most two per phrase. The first
+// statement of a theme only takes accompaniment or voicing idioms.
+function chooseIdioms(d, fam, slot, slotBase, rng, intent) {
+  if (slot === 'T') return []
+  const exposition = !slot.endsWith('~') && slotBase !== 'Dev'
+  const allowed = (name) => {
+    const cat = IDIOMS[name].category
+    if (SKELETON_IDIOMS.includes(name)) return (SKELETON_SLOTS[name] || []).includes(slotBase) && !exposition
+    return !exposition || cat === 'accomp' || cat === 'voicing'
+  }
+  // Forced (showcase): plan idioms everywhere; skeleton idioms still only in their slots.
+  if (d.forcedIdioms) return d.forcedIdioms.filter((n) => !SKELETON_IDIOMS.includes(n) || allowed(n))
+  if (exposition && rngNext(rng) < 0.5) return []
+  const style = STYLES[fam.id] || {}
+  const favoured = new Set()
+  for (const k of Object.keys(INTENT_IDIOMS)) if (k === intent || d.levels[k] > 0) for (const n of INTENT_IDIOMS[k]) favoured.add(n)
+  const pool = Object.keys(style).filter(allowed).map((name) => {
+    let w = style[name] * (favoured.has(name) ? 3 : 1)
+    if (d.recentIdioms.includes(name)) w *= 0.3
+    return [name, w]
+  })
+  const count = exposition ? 1 : rngNext(rng) < 0.55 ? 1 : 2
+  const out = []
+  const cats = new Set()
+  while (out.length < count && pool.length) {
+    const total = pool.reduce((a, [, w]) => a + w, 0)
+    let r = rngNext(rng) * total
+    let i = 0
+    while (i < pool.length - 1 && r >= pool[i][1]) r -= pool[i++][1]
+    const [name] = pool.splice(i, 1)[0]
+    const cat = IDIOMS[name].category
+    if (cats.has(cat)) continue
+    cats.add(cat)
+    out.push(name)
+  }
+  return out
+}
+
 function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
   let slot
   if (fallbackSlot) slot = fallbackSlot
@@ -208,6 +258,8 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
       repairLead(sk)
     }
   }
+  const idioms = fallbackSlot || sparse ? [] : chooseIdioms(d, fam, slot, slotBase, rng, intent)
+  for (const name of idioms) if (SKELETON_IDIOMS.includes(name)) applyTransform(sk, name, rng)
   const tension = (SLOT_TENSION[slotBase] || SLOT_TENSION.C).map((t) => clamp(t + 0.08 * d.levels.foundation, 0, 1))
   let arr = arrangementFor(d, fam, slotBase, idx)
   if (sparse) arr = { bass: Math.min(arr.bass, 1), pad: 1, arp: 0, counter: 0 }
@@ -218,8 +270,12 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
     tension, quote, transition,
     meta: { family: fam.id, slot, transforms: sk.transforms.slice(0, 8), intent: intent || 'none', key: `${fam.tonicMidi}-${fam.mode}` },
   })
+  const applied = idioms.filter((n) => SKELETON_IDIOMS.includes(n) && sk.transforms.includes(n))
+  const ictx = { spans: chordSpans(sk), tonicMidi: sk.tonicMidi, mode: sk.mode, end: sk.bars * TICKS_PER_BAR }
+  for (const name of idioms) if (!SKELETON_IDIOMS.includes(name) && applyPlanIdiom(functional, name, ictx)) applied.push(name)
+  if (applied.length) functional.meta.transforms = sk.transforms.filter((t) => !applied.includes(t)).concat(applied).slice(-8)
   const plan = orchestrate(functional, { familyId: fam.id, slotBase, arr })
-  return { slot, slotBase, fam, sk, plan, prev, arr }
+  return { slot, slotBase, fam, sk, plan, prev, arr, idioms: applied }
 }
 
 // Plans, validates and compiles the next phrase. Commits any pending intent.
@@ -286,8 +342,10 @@ export function nextCompiled(d) {
   compiled.info = {
     index: idx, family: fam.id, realm: fam.realm, slot, intent, transforms: built.sk.transforms.slice(),
     arrangement: built.arr, chords: result.plan.chords.map((c) => c.symbol), warnings: result.warnings, repairs: result.repairs,
+    idioms: built.idioms || [],
   }
-  d.log.push({ phrase: idx, startBar: d.startBar, family: fam.id, slot, intent, transforms: built.sk.transforms.slice() })
+  d.recentIdioms = (built.idioms || []).concat(d.recentIdioms).slice(0, 3)
+  d.log.push({ phrase: idx, startBar: d.startBar, family: fam.id, slot, intent, transforms: built.sk.transforms.slice(), idioms: built.idioms || [] })
   d.startBar += result.plan.bars
   d.revision++
   d.phraseIndex++

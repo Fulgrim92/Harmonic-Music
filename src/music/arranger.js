@@ -36,6 +36,17 @@ function fitRange(pitch, lo, hi) {
   return pitch
 }
 
+// Resolved harmony per chord: tick span, pitch classes (root first), bass pitch class, symbol.
+export function chordSpans(sk) {
+  const end = sk.bars * TICKS_PER_BAR
+  return sk.chords.map((c, i) => {
+    const r = resolved(sk, c)
+    const start = chordTick(c)
+    const stop = i + 1 < sk.chords.length ? chordTick(sk.chords[i + 1]) : end
+    return { start, stop, pcs: r.pcs, bassPc: r.bassPc, symbol: r.symbol }
+  })
+}
+
 export function realize(sk, family, arr, ctx) {
   const rng = ctx.rng
   const end = sk.bars * TICKS_PER_BAR
@@ -44,12 +55,7 @@ export function realize(sk, family, arr, ctx) {
   const prev = ctx.prev
 
   // Harmony: resolve and voice every chord.
-  const spans = sk.chords.map((c, i) => {
-    const r = resolved(sk, c)
-    const start = chordTick(c)
-    const stop = i + 1 < sk.chords.length ? chordTick(sk.chords[i + 1]) : end
-    return { start, stop, pcs: r.pcs, bassPc: r.bassPc, symbol: r.symbol }
-  })
+  const spans = chordSpans(sk)
   let voicing = prev.voicing
   for (const s of spans) {
     voicing = voiceChord(s.pcs, voicing, { lo: 50, hi: 77, maxVoices: arr.pad >= 2 ? 5 : 4 })

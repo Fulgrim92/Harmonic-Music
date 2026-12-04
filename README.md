@@ -6,7 +6,7 @@ A mobile-first game in which you compose a world: every choice is a musical deci
 - Process: [WORKFLOW.md](WORKFLOW.md)
 - Progress and decisions: [DECISIONS.md](DECISIONS.md)
 
-Status: **Milestone A (music-first proof)** built with a synthesized orchestra and MIDI output; the listening gate is pending. The scene is still the Milestone 0 placeholder.
+Status: **Milestone A (music-first proof)** built with a synthesized orchestra, MIDI output and composer-technique idioms; the listening gate is pending. The scene is still the Milestone 0 placeholder.
 
 ## Requirements
 
@@ -20,6 +20,7 @@ Node.js 22 or later. No `npm install`: there are no dependencies.
 | `npm run build` | Writes `dist/index.html` and prints exact raw, gzip and Brotli sizes |
 | `npm run serve` | Dev server at http://localhost:5173, rebuilds on every reload |
 | `npm run listen` | Renders the listening pack to `out/listen/`: eight WAVs, a matching `.mid` score for each, and a README |
+| `npm run showcase` | One render per composer technique (Pärt, Bach, Debussy, Chopin, Mozart, Glass/Reich, Purcell, Beethoven) in `out/showcase/`, with MIDI |
 | `npm run render -- --family river --seconds 60 --actions texture@10,travel@40` | Renders any scenario offline; also `--baseline`, `--solo lead`, `--seed N` |
 | `npm run causality` | Checks that each player intent changes the score structurally |
 | `npm run soak -- --minutes 30` | Simulates a long session with a virtual player (`--idle` for no input) |

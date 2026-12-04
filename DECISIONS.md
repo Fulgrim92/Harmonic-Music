@@ -144,3 +144,30 @@ The director asked for "a proper orchestra with MIDI if needed, or solutions whi
 **Unverified:** all listening, phone CPU, live MIDI into a DAW.
 
 **Next:** director listening (orchestral pack plus the MIDI comparison), then decide on samples. Then Milestone B.
+
+## 2026-12-05 — Composer idioms (director request)
+
+The director asked to "be inspired by the most famous composers and build through reverse engineering their patterns". Details: [review packet](docs/reviews/2026-12-05-composer-idioms.md), [design card](docs/design-cards/composer-idioms.md).
+
+**Decisions**
+
+- **Techniques, not tunes.** Each composer is represented by a documented technique turned into a rule with a test of its defining property. No melodies, hooks or scores are reproduced; this keeps the music original (design doc §6.3) and avoids pastiche of specific works.
+- **Eleven idioms in two layers:**
+  - Skeleton (harmony or melody, before realization): circle of fifths, liquidation.
+  - Plan (counter-voice, voicing, accompaniment or bass, after the arranger and before the orchestrator): tintinnabuli, canon, chorale, suspension, planing, alberti, nocturne, additive, ground.
+- **Selection by realm style, intent bias, category exclusivity, at most two per phrase, and recency damping.** The first statement of each theme only takes accompaniment and voicing idioms, so the theme is heard plainly first. Forced idioms (showcase) apply everywhere except the skeleton ones, which stay in development and variation phrases.
+- **Canon picks the strictest option.** It tries the octave and the diatonic fifth at a one-bar and a half-bar delay, and keeps the variant needing the fewest strong-beat corrections. A fixed one-bar octave canon needed too many corrections in some phrases (only 4 of 7 entries exact).
+- **Chorale reuses the voicing search,** with a penalty for parallel fifths and octaves, bass included.
+- **Test-driven fixes:**
+  - Suspension hold length was wrong when two suspensions chained.
+  - Planing now skips chromatic melody notes.
+  - The orchestrator's pizzicato doubling no longer drops low arpeggio notes below range.
+  - The validator's arpeggio range now starts at MIDI 40 for nocturne left-hand figures.
+
+**Measured** (desktop): 105 tests; causality 24 of 24; 30-minute soak clean; planning p99 1.9 ms.
+
+**Unverified:**
+- All listening.
+- Audio-thread timing during this session (the machine was under other load; see the review packet).
+
+**Left uncommitted on purpose:** the interactive-world files from the rewound turns (`src/game/`, `src/gpu/`, `docs/design-cards/conducting-the-world.md`, and the player-dynamics control in `src/audio/engine.js` and `src/shared/ids.js`).

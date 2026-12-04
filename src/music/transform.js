@@ -293,8 +293,38 @@ export function harmonicRhythm(sk) {
   return changed
 }
 
+// Baroque Fortspinnung (Vivaldi, Bach): development harmony falls by fifths
+// through bars 1-2, each chord a diatonic seventh; the melody is then repaired.
+export function circleOfFifths(sk) {
+  const first = sk.chords.find((c) => chordTick(c) === 0)
+  if (!first || first.res) return false
+  const keep = sk.chords.filter((c) => c.bar === 0 || c.bar >= 3)
+  const chain = [1, 2].map((k) => {
+    const deg = mod(first.deg + 3 * k, 7)
+    return { bar: k, beat: 0, deg, alt: 0, q: diatonicQuality(sk.mode, deg, true), inv: 0 }
+  })
+  sk.chords = keep.filter((c) => c.bar === 0).concat(chain, keep.filter((c) => c.bar >= 3))
+  return true
+}
+
+// Beethoven's liquidation (Schoenberg's term): the motif is worn down to its
+// head, which repeats and climbs toward the cadence in bars 1-2.
+export function liquidation(sk) {
+  const head = sk.lead.filter((n) => n[0] < TICKS_PER_BAR).slice(0, 2)
+  if (head.length < 2) return false
+  const rest = sk.lead.filter((n) => n[0] < TICKS_PER_BAR || n[0] >= 3 * TICKS_PER_BAR)
+  const added = []
+  for (let k = 0; k < 4; k++) {
+    const t = TICKS_PER_BAR + k * (TICKS_PER_BAR / 2)
+    added.push([t, PPQ, head[0][2] + k, Math.min(127, head[0][3] + 3 * k), 0], [t + PPQ, PPQ, head[1][2] + k, Math.min(127, head[1][3] + 3 * k), 0])
+  }
+  sk.lead = rest.concat(added).sort((a, b) => a[0] - b[0])
+  return true
+}
+
 export const TRANSFORMS = {
   diminution, sequence, inversion, fragmentation, reharmonize, register: registerShift, breath, displacement, augmentation, harmonicRhythm,
+  circleOfFifths, liquidation,
 }
 
 export function applyTransform(sk, name, rng, opts) {

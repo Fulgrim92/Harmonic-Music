@@ -168,7 +168,7 @@ export function orchestrate(plan, ctx) {
   if (src.arp) {
     for (const patch of pal.arp[tier]) {
       if (patch === 'harp') tracks.push({ role: 'arp', patch, articulation: 'pizzicato', notes: src.arp.notes.map((n) => n.slice()) })
-      else if (patch === 'strings_pizz') tracks.push({ role: 'arp', patch, articulation: 'pizzicato', notes: src.arp.notes.filter((_, i) => i % 2 === 0).map((n) => [n[0], n[1], fit(patch, n[2] - 12), velClamp(n[3] - 14)]) })
+      else if (patch === 'strings_pizz') tracks.push({ role: 'arp', patch, articulation: 'pizzicato', notes: src.arp.notes.filter((n, i) => i % 2 === 0 && n[2] >= 64).map((n) => [n[0], n[1], fit(patch, n[2] - 12), velClamp(n[3] - 14)]) })
       else {
         const shift = patch === 'glockenspiel' ? 24 : 12
         const accents = src.arp.notes.filter((n) => n[0] % (TICKS_PER_BAR / 2) < 30)
