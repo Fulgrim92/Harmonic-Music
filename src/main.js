@@ -2,7 +2,8 @@ import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelInte
 import { createScheduler, scheduleUntil, soundingAt, soundingInto } from './music/scheduler.js'
 import { chordAt } from './music/score.js'
 import { createWorld, updateWorld, writeInstances, unproject, ACTION_STRIDE, ACTION_INTENT, ACTION_CANCEL, ACTION_TRAVEL, ACTION_CANCEL_TRAVEL, ACTION_HARMONY, ACTION_PREVIEW, ACTION_CHOSEN, KIND_INTENT, KIND_FOUNDATION, KIND_TEXTURE, KIND_ORNAMENT } from './game/world.js'
-import { createRenderer, drawFrame, MAX_SPRITES, SPRITE_FLOATS } from './gpu/renderer.js'
+import { createRenderer, drawFrame, MAX_SPRITES, SPRITE_FLOATS, MAX_SCENERY, SKY_FLOATS } from './gpu/renderer.js'
+import { createScenery, updateScenery, writeScenery, SCN_FLOATS } from './game/scenery.js'
 import { FAMILIES, FAMILY_ORDER } from './music/families.js'
 import { nearestPcPitch } from './music/theory.js'
 import { EVENT_STRIDE, ROLES, PATCHES, ARTICULATIONS, CONTROL_PLAYER } from './shared/ids.js'
@@ -95,7 +96,12 @@ const EMOTION_TINT = {
 }
 const look = Float32Array.from(LOOKS.lumen)
 const lookTarget = Float32Array.from(LOOKS.lumen)
-const skyData = new Float32Array(16)
+const skyData = new Float32Array(SKY_FLOATS)
+const sceneryInst = new Float32Array(MAX_SCENERY * SCN_FLOATS)
+// Realm places: travels with the frame clock, reads the phrase that is heard.
+const scenery = createScenery({ seed: SEED, sampleRate: 1000, growth: PARAMS.has('grow') ? Number(PARAMS.get('grow')) : -1 })
+let sceneryMs = 0
+const SCENERY_ON = PARAMS.get('scenery') !== '0'
 const palette = new Float32Array(18)
 const instances = new Float32Array(MAX_SPRITES * SPRITE_FLOATS)
 const snd = { phrase: null, start: 0, fpt: 0, tick: 0 }
@@ -542,6 +548,7 @@ function frame(t) {
     if (frameFilled < FRAME_RING) frameFilled++
     if (dt > LONG_FRAME_MS) longFrames++
   }
+  const frameDt = lastFrameT > 0 ? t - lastFrameT : 0
   lastFrameT = t
   let count = 0
   if (audio !== null && world !== null && audio.ctx.state === 'running') {
@@ -576,6 +583,16 @@ function frame(t) {
   if (gpu !== null && !sceneHidden) {
     resizeCanvas()
     updateLook(t)
+    let info = null
+    let bpm = 80
+    const running = audio !== null && audio.ctx.state === 'running'
+    if (running && soundingInto(audio.sched, (audio.ctx.currentTime - (audio.ctx.outputLatency || 0)) * audio.sr, sndAt)) {
+      info = sndAt.phrase.info
+      bpm = sndAt.phrase.bpm
+    }
+    if (running || audio === null) sceneryMs += Math.min(100, Math.max(0, frameDt))
+    updateScenery(scenery, sceneryMs, info, bpm, world !== null ? world.dynamics : 0.5)
+    const sceneryCount = SCENERY_ON ? writeScenery(scenery, sceneryInst, MAX_SCENERY) : 0
     skyData[0] = t / 1000
     skyData[1] = scorePulse()
     skyData[2] = ui.canvas.width / ui.canvas.height
@@ -584,8 +601,10 @@ function frame(t) {
       skyData[4 + c] = look[c]
       skyData[8 + c] = look[3 + c]
       skyData[12 + c] = look[6 + c]
+      skyData[16 + c] = scenery.weights[c]
     }
-    drawFrame(gpu, skyData, instances, count, skyData[2], t / 1000)
+    skyData[19] = scenery.travel
+    drawFrame(gpu, skyData, sceneryInst, sceneryCount, instances, count, skyData[2], t / 1000)
   }
 }
 

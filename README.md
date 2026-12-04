@@ -74,6 +74,8 @@ URL options:
 - `&seed=N` sets the seed.
 - `&baseline=1` plays the random baseline for comparison.
 - `&diag=1` opens diagnostics.
+- `&grow=1` shows each realm fully grown (review aid; `&grow=0` shows it bare).
+- `&scenery=0` turns the realm scenery off (for A/B frame timing on the phone).
 
 ## Testing on the phone (Poco X3 NFC)
 

@@ -1,18 +1,34 @@
-// WebGPU renderer: one render pass, two draws.
-//   1. Sky: full-screen triangle; realm colours, score pulse, travelling ground.
-//   2. Sprites: instanced quads for the world's beings, melody motes and the
+// WebGPU renderer: one render pass, three draws.
+//   1. Sky: full-screen triangle; realm colours, ridges, fog, the ground plane.
+//   2. Scenery: instanced, alpha-blended realm places (trees, arches, shards...).
+//   3. Sprites: instanced quads for the world's beings, melody motes and the
 //      conductor; additive glow with a distinct shape per kind.
 // The projection matches src/game/world.js project(). Every GPU object is
 // created once; per frame only the uniform and instance buffers are written.
 
 import { HORIZON_CLIP_Y } from '../game/world.js'
+import { SCN_FLOATS } from '../game/scenery.js'
 
 export const MAX_SPRITES = 128
 export const SPRITE_FLOATS = 12
+export const MAX_SCENERY = 64
+export const SKY_FLOATS = 20
 
-const SKY_WGSL = /* wgsl */ `
-struct U { time: f32, pulse: f32, aspect: f32, energy: f32, top: vec4f, glow: vec4f, ground: vec4f }
+// Shared by the sky and scenery shaders (80 bytes): time, pulse, aspect,
+// energy; sky top, horizon glow, ground colours; realm weights
+// (genesis, forest, cathedral) and the travelled distance in w.
+const U_WGSL = /* wgsl */ `
+struct U { time: f32, pulse: f32, aspect: f32, energy: f32, top: vec4f, glow: vec4f, ground: vec4f, rw: vec4f }
 @group(0) @binding(0) var<uniform> u: U;
+fn h1(n: f32) -> f32 { return fract(sin(n * 127.1) * 43758.5453); }
+fn h2(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
+fn n1(x: f32) -> f32 { let i = floor(x); let f = fract(x); return mix(h1(i), h1(i + 1.0), f * f * (3.0 - 2.0 * f)); }
+fn sstep(a: f32, b: f32, x: f32) -> f32 { let t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
+fn fogColour() -> vec3f { return u.top.rgb * 1.5 + u.glow.rgb * 0.2; }
+fn tone(c: vec3f) -> vec3f { return pow(c / (1.0 + c), vec3f(1.0 / 2.2)); }
+`
+
+const SKY_WGSL = U_WGSL + /* wgsl */ `
 struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
 
 @vertex fn vs(@builtin(vertex_index) i: u32) -> VO {
@@ -23,30 +39,229 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
   return o;
 }
 
+// Horizon silhouette height (uv units above the horizon) for a ridge layer:
+// far = 1 is the distant range, far = 0 the nearer one. Shaped per realm.
+fn ridge(x: f32, far: f32) -> f32 {
+  let gen = 0.01 + 0.016 * n1(x * 1.3 + far * 7.0) + 0.005 * n1(x * 4.0 + far * 3.0);
+  let hills = 0.016 + 0.03 * n1(x * 2.2 + far * 11.0) + 0.01 * n1(x * 19.0 + far * 5.0);
+  let sp = fract(x * (4.0 + far * 3.0) + far * 0.37);
+  let spire = 0.012 + 0.01 * n1(x * 1.7 + far * 5.0) + 0.07 * pow(max(0.0, 1.0 - abs(sp - 0.5) * 3.5), 3.0) * step(0.45, n1(x * 2.5 + far * 9.0));
+  return (gen * u.rw.x + hills * u.rw.y + spire * u.rw.z) * (0.75 + 0.55 * far);
+}
+
 @fragment fn fs(v: VO) -> @location(0) vec4f {
   let x = (v.uv.x - 0.5) * u.aspect;
   let y = v.uv.y - 0.42;
+  let fogC = fogColour();
   var col = mix(u.top.rgb * 1.6, u.top.rgb * 0.35, clamp(y * 1.7, 0.0, 1.0));
-  let glow = exp(-abs(y) * 9.0) * (0.4 + 0.6 * u.pulse + 0.25 * u.energy);
-  col += u.glow.rgb * glow * 0.5;
   // Distant light sources drifting above the horizon.
   let n = sin(x * 23.0 + u.time * 0.05) * sin(y * 31.0) * sin(x * 7.0 - y * 13.0);
   col += u.glow.rgb * smoothstep(0.985, 1.0, n) * 0.6 * clamp(y * 4.0, 0.0, 1.0);
-  if (y < 0.0) {
-    // Ground lines rushing toward the viewer convey forward travel.
-    let depth = 0.08 / (0.08 - y);
-    let lines = 0.5 + 0.5 * sin(depth * 40.0 - u.time * 2.2);
-    let lanes = exp(-abs(fract(x * depth * 1.4 + 0.5) - 0.5) * 30.0) * 0.35;
-    let ground = u.ground.rgb + u.glow.rgb * (0.05 * lines + lanes * 0.12) * exp(y * 6.0);
-    col = mix(ground, col, exp(y * 7.0));
+  if (y >= 0.0) {
+    // Two ridge layers with rim light, then low mist.
+    let rf = ridge(x, 1.0);
+    let rn = ridge(x, 0.0);
+    col = mix(col, mix(fogC, u.ground.rgb, 0.3) + u.glow.rgb * 0.3 * exp(-max(rf - y, 0.0) * 140.0), sstep(0.0015, -0.0015, y - rf));
+    col = mix(col, mix(fogC, u.ground.rgb, 0.68) + u.glow.rgb * 0.2 * exp(-max(rn - y, 0.0) * 220.0), sstep(0.0015, -0.0015, y - rn));
+    col += fogC * 0.25 * exp(-y * 40.0);
+  } else {
+    // The ground plane (y = -1 in the world), in the beings' perspective.
+    let p = -2.5 * y;
+    let dd = (1.0 / p - 0.9) / 6.0;
+    let X = (v.uv.x * 2.0 - 1.0) / (p * 0.85);
+    let Z = dd + u.rw.w;
+    let fogK = 1.0 - exp(-max(dd, 0.0) * 0.9);
+    let near = 1.0 - smoothstep(0.3, 1.6, dd);
+    // Genesis: pale luminous dunes with glitter.
+    let dune = 0.5 + 0.5 * sin(Z * 7.0 + sin(X * 0.9 + Z) * 1.8);
+    let cell = vec2f(X * 26.0, Z * 55.0);
+    let glit = step(0.986, h2(floor(cell))) * sstep(0.3, 0.0, length(fract(cell) - 0.5)) * (0.5 + 0.5 * sin(u.time * 3.0 + X * 40.0));
+    let gen = u.ground.rgb * (1.5 + 0.8 * dune) + u.glow.rgb * (0.05 * dune + 0.35 * glit * near);
+    // Forest: moss and a glowing river winding toward the horizon.
+    let rx = 0.5 * sin(Z * 2.3) + 0.22 * sin(Z * 5.1 + 1.3);
+    let rd = abs(X - rx);
+    let water = sstep(0.3, 0.24, rd);
+    let flow = 0.5 + 0.5 * sin(Z * 45.0 + u.time * 2.5 + sin(X * 9.0) * 2.0);
+    let moss = u.ground.rgb * (0.55 + 0.6 * n1(X * 3.0 + Z * 5.0));
+    let bank = exp(-abs(rd - 0.27) * 40.0) * near;
+    let fst = mix(moss, u.glow.rgb * (0.22 + 0.18 * flow * near) + u.top.rgb * 0.8, water) + u.glow.rgb * bank * 0.22;
+    // Cathedral: a polished floor of tiles that reflects the glow, a lit nave.
+    let gx = exp(-abs(fract(X * 1.25 + 0.5) - 0.5) * 30.0);
+    let gz = exp(-abs(fract(Z * 5.0) - 0.5) * 30.0);
+    let cat = u.ground.rgb * 1.3 + u.glow.rgb * ((gx + gz) * 0.1 * near + exp(-X * X * 3.0) * 0.1 + 0.12 * exp(y * 10.0));
+    var g = gen * u.rw.x + fst * u.rw.y + cat * u.rw.z;
+    g = mix(g, fogC, fogK);
+    col = g + fogC * 0.25 * exp(y * 30.0);
   }
-  col = col / (1.0 + col);
-  return vec4f(pow(col, vec3f(1.0 / 2.2)), 1.0);
+  // Horizon glow follows the music.
+  let glow = exp(-abs(y) * 9.0) * (0.4 + 0.6 * u.pulse + 0.25 * u.energy);
+  col += u.glow.rgb * glow * 0.45;
+  return vec4f(tone(col), 1.0);
+}
+`
+
+// Scenery: alpha-blended (premultiplied) quads in world perspective, drawn far
+// to near before the beings. Silhouettes are dark with rim light; emissive
+// parts add light with zero alpha. Instance layout: see src/game/scenery.js.
+const SCENERY_WGSL = U_WGSL + /* wgsl */ `
+struct VO { @builtin(position) p: vec4f, @location(0) lp: vec2f, @location(1) k: vec4f, @location(2) m: vec4f }
+
+@vertex fn vs(@builtin(vertex_index) vi: u32, @location(0) pos: vec4f, @location(1) ext: vec4f, @location(2) misc: vec4f) -> VO {
+  var corners = array<vec2f, 6>(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0), vec2f(-1.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0));
+  let c = corners[vi];
+  let persp = 1.0 / (0.9 + 6.0 * pos.z);
+  let kind = i32(ext.z + 0.5);
+  let py = pos.y + (c.y + 1.0) * ext.y * pos.w;
+  var cx = pos.x * persp * 0.85;
+  if (kind == 1) {
+    // Arches span the nave in world units.
+    cx = (pos.x + c.x * ext.x * pos.w) * persp * 0.85;
+  } else {
+    // Everything else keeps its own proportions on any screen.
+    cx += c.x * ext.x * pos.w * persp * 0.75 / u.aspect;
+  }
+  var o: VO;
+  o.p = vec4f(cx, ${HORIZON_CLIP_Y} + (py * 0.75 - 0.05) * persp, 0.0, 1.0);
+  o.lp = vec2f(c.x * ext.x, (c.y + 1.0) * ext.y);
+  o.k = vec4f(ext.z, ext.w, misc.x, misc.y);
+  o.m = vec4f(pos.z, c.x, c.y, 0.0);
+  return o;
+}
+
+fn seg(p: vec2f, a: vec2f, b: vec2f) -> f32 {
+  let pa = p - a;
+  let ba = b - a;
+  return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0));
+}
+
+// Distance to a pointed (gothic) arch outline: pillars at +-w up to the
+// springline hs, then two arcs of radius r meeting at the apex. q.x >= 0.
+fn archD(q: vec2f, w: f32, hs: f32, r: f32) -> f32 {
+  if (q.y < hs) { return abs(q.x - w); }
+  return abs(length(q - vec2f(w - r, hs)) - r);
+}
+
+@fragment fn fs(v: VO) -> @location(0) vec4f {
+  let p = v.lp;
+  let kind = i32(v.k.x + 0.5);
+  let g = v.k.y;
+  let va = v.k.z;
+  let t = u.time;
+  let fogK = 1.0 - exp(-max(v.m.x, 0.0) * 0.8);
+  let sil = u.ground.rgb * 0.5;
+  var a = 0.0; // silhouette coverage
+  var e = vec3f(0.0); // emitted light
+  if (kind == 0) {
+    // Bioluminescent branching tree: trunk, up to three forks, lantern tips.
+    var dm = seg(p, vec2f(0.0, 0.0), vec2f(0.0, 1.0)) - mix(0.1, 0.05, clamp(p.y, 0.0, 1.0));
+    var tips: array<vec2f, 8>;
+    var angs: array<f32, 8>;
+    tips[0] = vec2f(0.0, 1.0);
+    angs[0] = (va - 0.5) * 0.3;
+    var n = 1u;
+    var len = 0.8;
+    var wid = 0.045;
+    let levels = 1u + u32(clamp(g * 3.0, 0.0, 2.99));
+    for (var l = 0u; l < 3u; l++) {
+      if (l >= levels) { break; }
+      var nt: array<vec2f, 8>;
+      var na: array<f32, 8>;
+      for (var i = 0u; i < 4u; i++) {
+        if (i >= n) { break; }
+        for (var s = 0u; s < 2u; s++) {
+          let sg = select(-1.0, 1.0, s == 1u);
+          let an = angs[i] + sg * (0.38 + 0.18 * sin(va * 17.0 + f32(i * 2u + s) * 2.3 + f32(l) * 1.7)) + 0.04 * sin(t * 0.8 + va * 6.0 + f32(l));
+          let en = tips[i] + len * vec2f(sin(an), cos(an));
+          dm = min(dm, seg(p, tips[i], en) - wid);
+          nt[i * 2u + s] = en;
+          na[i * 2u + s] = an;
+        }
+      }
+      tips = nt;
+      angs = na;
+      n = n * 2u;
+      len *= 0.7;
+      wid *= 0.65;
+    }
+    var tip = 0.0;
+    var halo = 0.0;
+    for (var i = 0u; i < 8u; i++) {
+      if (i >= n) { break; }
+      let q = p - tips[i];
+      let qq = dot(q, q);
+      tip += exp(-qq * 160.0) * (0.6 + 0.4 * sin(t * 1.7 + f32(i) * 1.3 + va * 9.0));
+      halo += exp(-qq * 7.0);
+    }
+    a = sstep(0.015, -0.015, dm);
+    e = u.glow.rgb * (exp(-abs(dm) * 70.0) * 0.3 * smoothstep(0.6, 1.4, p.y) + halo * 0.06 * g) + (u.glow.rgb * 0.8 + vec3f(0.12)) * tip;
+  } else if (kind == 1) {
+    // Glass arch: pillars, then the pointed arch, then tracery and a rose window.
+    let q = vec2f(abs(p.x), p.y);
+    let ph = 1.3 * (0.55 + 1.35 * g);
+    var dOut = 0.0;
+    if (g < 0.34) {
+      dOut = select(length(q - vec2f(1.25, ph)), abs(q.x - 1.25), q.y < ph);
+    } else {
+      dOut = archD(q, 1.25, 1.3, 1.6);
+    }
+    var frame = sstep(0.012, -0.012, dOut - 0.07);
+    var edge = exp(-abs(dOut - 0.07) * 45.0);
+    let inside = select(0.0, 1.0, q.x < 1.25 && (q.y < 1.3 || length(q - vec2f(-0.35, 1.3)) < 1.6));
+    if (g >= 0.67) {
+      let q2 = vec2f(abs(q.x - 0.62), q.y);
+      let dIn = archD(q2, 0.5, 1.15, 0.64);
+      frame = max(frame, sstep(0.01, -0.01, dIn - 0.03) * inside);
+      edge += exp(-abs(dIn - 0.03) * 60.0) * inside * 0.6;
+      let rq = p - vec2f(0.0, 2.28);
+      let rr = length(rq);
+      let petals = abs(sin(atan2(rq.y, rq.x) * 4.0)) * 0.12;
+      let dRose = min(abs(rr - 0.32), abs(rr - 0.12 - petals));
+      frame = max(frame, sstep(0.012, -0.012, dRose - 0.025));
+      edge += exp(-abs(dRose - 0.025) * 60.0) * 0.8;
+      e += (u.glow.rgb + u.top.rgb) * 0.3 * sstep(0.34, 0.2, rr);
+    }
+    let shimmer = 0.5 + 0.5 * sin(p.y * 7.0 + p.x * 4.0 - t * 0.6 + va * 6.0);
+    a = frame * 0.88;
+    // Far arches stack up in the middle of the view; their light fades with depth so the beings stay brightest.
+    let depthDim = exp(-max(v.m.x, 0.0) * 1.8);
+    e = e * depthDim + u.glow.rgb * edge * 0.5 * min(1.0, 0.4 + g) * depthDim + (u.glow.rgb * 0.6 + u.top.rgb) * inside * (1.0 - frame) * 0.08 * shimmer * g * depthDim;
+  } else if (kind == 2) {
+    // Hanging crystal shard: a turning rhombus with a bright central facet.
+    let ang = (va - 0.5) * 0.6 + 0.1 * sin(t * 0.5 + va * 9.0);
+    let cs = cos(ang);
+    let sn = sin(ang);
+    let q0 = p - vec2f(0.0, 1.05);
+    let q = vec2f(cs * q0.x - sn * q0.y, sn * q0.x + cs * q0.y);
+    let m = abs(q.x) / 0.3 + abs(q.y) / 1.0;
+    a = sstep(1.02, 0.98, m) * 0.6;
+    e = u.glow.rgb * (exp(-abs(m - 1.0) * 25.0) * 0.6 + exp(-abs(q.x) * 40.0) * max(0.0, 1.0 - m) * 0.8) + u.top.rgb * 0.3 * max(0.0, 1.0 - m);
+  } else if (kind == 3) {
+    // Genesis filament: a single tone unfolding upward into light.
+    let topY = 1.6 + 2.6 * g;
+    let off = 0.06 * sin(p.y * 2.5 - t * 1.2 + va * 6.0) * (p.y / 4.4);
+    let dx = abs(p.x - off);
+    let fade = sstep(topY, topY - 1.2, p.y);
+    let bud = p - vec2f(off, topY);
+    e = u.glow.rgb * ((exp(-dx * 70.0) * 0.6 + exp(-dx * 9.0) * 0.12) * fade + exp(-dot(bud, bud) * 40.0) * (0.8 + 0.2 * sin(t * 2.0 + va * 5.0)));
+  } else {
+    // Luminous dust.
+    let r2 = dot(p, p);
+    e = (u.glow.rgb + vec3f(0.3)) * exp(-r2 * 5.0) * (0.55 + 0.45 * sin(t * 1.3 + va * 40.0));
+  }
+  // Fade everything to zero at the quad border, so no glow is ever cut off square.
+  let border = (1.0 - smoothstep(0.88, 1.0, abs(v.m.y))) * (1.0 - smoothstep(0.85, 1.0, v.m.z));
+  let alpha = v.k.w * border;
+  // Silhouettes use the sky's tone curve, so fogged ones melt into it. Light is
+  // added linearly, like the beings: a gamma curve per layer would turn many faint
+  // overlapping glows into white.
+  let rgb = tone(sil * (1.0 - fogK) + fogColour() * fogK) * a + e * (1.0 - 0.7 * fogK);
+  return vec4f(rgb * alpha, a * alpha);
 }
 `
 
 const SPRITE_WGSL = /* wgsl */ `
 struct G { aspect: f32, time: f32, horizon: f32, pad: f32 }
+fn sstep(a: f32, b: f32, x: f32) -> f32 { let t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
 @group(0) @binding(0) var<uniform> g: G;
 struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f, @location(1) col: vec4f, @location(2) misc: vec4f }
 
@@ -95,7 +310,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f, @location(1) co
   }
   // Highlight: the being the conductor is reaching for (or a held conductor).
   a += v.misc.y * 0.8 * exp(-abs(r - 1.15 - 0.05 * sin(t * 8.0)) * 14.0);
-  a *= smoothstep(1.6, 1.25, r);
+  a *= sstep(1.6, 1.25, r);
   return vec4f(v.col.rgb * a * v.col.a, 0.0);
 }
 `
@@ -111,8 +326,18 @@ export async function createRenderer(canvas) {
   context.configure({ device, format, alphaMode: 'opaque' })
 
   const skyModule = device.createShaderModule({ code: SKY_WGSL })
+  const sceneryModule = device.createShaderModule({ code: SCENERY_WGSL })
   const spriteModule = device.createShaderModule({ code: SPRITE_WGSL })
-  const [sky, sprites] = await Promise.all([
+  const instanceLayout = (stride) => [{
+    arrayStride: stride * 4,
+    stepMode: 'instance',
+    attributes: [
+      { shaderLocation: 0, offset: 0, format: 'float32x4' },
+      { shaderLocation: 1, offset: 16, format: 'float32x4' },
+      { shaderLocation: 2, offset: 32, format: 'float32x4' },
+    ],
+  }]
+  const [sky, scenery, sprites] = await Promise.all([
     device.createRenderPipelineAsync({
       layout: 'auto',
       vertex: { module: skyModule, entryPoint: 'vs' },
@@ -121,19 +346,17 @@ export async function createRenderer(canvas) {
     }),
     device.createRenderPipelineAsync({
       layout: 'auto',
-      vertex: {
-        module: spriteModule,
-        entryPoint: 'vs',
-        buffers: [{
-          arrayStride: SPRITE_FLOATS * 4,
-          stepMode: 'instance',
-          attributes: [
-            { shaderLocation: 0, offset: 0, format: 'float32x4' },
-            { shaderLocation: 1, offset: 16, format: 'float32x4' },
-            { shaderLocation: 2, offset: 32, format: 'float32x4' },
-          ],
-        }],
+      vertex: { module: sceneryModule, entryPoint: 'vs', buffers: instanceLayout(SCN_FLOATS) },
+      fragment: {
+        module: sceneryModule,
+        entryPoint: 'fs',
+        targets: [{ format, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' } } }],
       },
+      primitive: { topology: 'triangle-list' },
+    }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: spriteModule, entryPoint: 'vs', buffers: instanceLayout(SPRITE_FLOATS) },
       fragment: {
         module: spriteModule,
         entryPoint: 'fs',
@@ -142,13 +365,15 @@ export async function createRenderer(canvas) {
       primitive: { topology: 'triangle-list' },
     }),
   ])
-  const skyUniforms = device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
+  const skyUniforms = device.createBuffer({ size: SKY_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
+  const sceneryInstances = device.createBuffer({ size: MAX_SCENERY * SCN_FLOATS * 4, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST })
   const spriteUniforms = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
   const instances = device.createBuffer({ size: MAX_SPRITES * SPRITE_FLOATS * 4, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST })
   const attachment = { view: null, clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }
   return {
-    device, context, sky, sprites, skyUniforms, spriteUniforms, instances,
+    device, context, sky, scenery, sprites, skyUniforms, spriteUniforms, instances, sceneryInstances,
     skyBind: device.createBindGroup({ layout: sky.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: skyUniforms } }] }),
+    sceneryBind: device.createBindGroup({ layout: scenery.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: skyUniforms } }] }),
     spriteBind: device.createBindGroup({ layout: sprites.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: spriteUniforms } }] }),
     attachment, passDesc: { colorAttachments: [attachment] },
     spriteGlobals: new Float32Array([1, 0, HORIZON_CLIP_Y, 0]),
@@ -160,10 +385,12 @@ export async function createRenderer(canvas) {
   }
 }
 
-// skyData: Float32Array(16) [time, pulse, aspect, energy, top rgb_, glow rgb_, ground rgb_].
-export function drawFrame(r, skyData, instanceData, count, aspect, time) {
+// skyData: Float32Array(20) [time, pulse, aspect, energy, top rgb_, glow rgb_,
+// ground rgb_, realm weights (genesis, forest, cathedral), travel].
+export function drawFrame(r, skyData, sceneryData, sceneryCount, instanceData, count, aspect, time) {
   const q = r.device.queue
   q.writeBuffer(r.skyUniforms, 0, skyData)
+  if (sceneryCount > 0) q.writeBuffer(r.sceneryInstances, 0, sceneryData, 0, sceneryCount * SCN_FLOATS)
   r.spriteGlobals[0] = aspect
   r.spriteGlobals[1] = time
   q.writeBuffer(r.spriteUniforms, 0, r.spriteGlobals)
@@ -174,6 +401,12 @@ export function drawFrame(r, skyData, instanceData, count, aspect, time) {
   pass.setPipeline(r.sky)
   pass.setBindGroup(0, r.skyBind)
   pass.draw(3)
+  if (sceneryCount > 0) {
+    pass.setPipeline(r.scenery)
+    pass.setBindGroup(0, r.sceneryBind)
+    pass.setVertexBuffer(0, r.sceneryInstances)
+    pass.draw(6, sceneryCount)
+  }
   if (count > 0) {
     pass.setPipeline(r.sprites)
     pass.setBindGroup(0, r.spriteBind)

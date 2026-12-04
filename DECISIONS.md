@@ -284,3 +284,34 @@ The director asked for interaction through game elements instead of buttons, and
 - Frame timing (the pane was hidden, so drawing was throttled).
 - The phone.
 - Look and feel (visual and playtest gates).
+
+## 2026-12-05 — Realm places (visual plan step 2)
+
+Details: [review packet](docs/reviews/2026-12-05-realm-places.md), [design card](docs/design-cards/realm-places.md).
+
+**Decisions**
+
+- **Places are drawn procedurally in shaders on instanced quads, with no meshes or textures.**
+  - The sky pass draws ridges, mist and the ground plane in the beings' perspective.
+  - One scenery draw holds up to 64 quads.
+  - This keeps to the no-assets rule and stays small, about 19 KB of source for the renderer.
+- **Scenery spawns in the realm that is sounding.** A realm change becomes a journey: the old place passes while the new one approaches. The sky and ground crossfade at 0.35 per second.
+- **Growth follows the score.**
+  - Forest and Genesis grow as the theme recurs within a realm (`phrasesInFamily / 6`).
+  - The Cathedral also grows with Texture choices: pillars, then arches, then tracery and a rose window.
+- **Speed is tempo:** 0.07 depth units per second at 80 BPM, scaled by the player's dynamics between 0.85× and 1.15×.
+- **Shader rules learned here:**
+  - Never rely on `smoothstep` with reversed edges (use `sstep`).
+  - Clamp `exp()` arguments that can grow.
+  - Add light linearly; only silhouettes use the sky's tone curve.
+- **Review aids:** `?grow=0..1` and `?scenery=0`.
+
+**Measured:**
+- 154 tests.
+- Browser screenshots of all three realms at phone and desktop sizes, no console errors.
+- `index.html` 258,554 bytes raw, 101% of the minified budget, without a minifier.
+
+**Unverified:**
+- Frame timing (hidden pane; nothing on the phone).
+- Realm transitions watched in the browser.
+- The visual gate.
