@@ -13,7 +13,7 @@ import { SCN_FLOATS } from '../game/scenery.js'
 export const MAX_SPRITES = 128
 export const SPRITE_FLOATS = 12
 export const MAX_SCENERY = 96
-export const SKY_FLOATS = 28
+export const SKY_FLOATS = 40
 export const MAX_STARS = 48
 export const GRADE_FLOATS = 8
 
@@ -22,9 +22,10 @@ export const GRADE_FLOATS = 8
 // (genesis, forest, cathedral) and the travelled distance in w; landmark
 // weights (the current realm's, plus the next realm's when a journey nears)
 // and, in lm.w, the sky detail of the quality level (1 full, 0 low); fx:
-// awakening (0 mist .. 1 radiant) and the journey rush (src/game/awakening.js).
+// awakening (0 mist .. 1 radiant) and the journey rush (src/game/awakening.js);
+// c0..c2: the sounding chord's colours, abstraction in c0.w (src/game/synesthesia.js).
 const U_WGSL = /* wgsl */ `
-struct U { time: f32, pulse: f32, aspect: f32, energy: f32, top: vec4f, glow: vec4f, ground: vec4f, rw: vec4f, lm: vec4f, fx: vec4f }
+struct U { time: f32, pulse: f32, aspect: f32, energy: f32, top: vec4f, glow: vec4f, ground: vec4f, rw: vec4f, lm: vec4f, fx: vec4f, c0: vec4f, c1: vec4f, c2: vec4f }
 @group(0) @binding(0) var<uniform> u: U;
 fn h1(n: f32) -> f32 { return fract(sin(n * 127.1) * 43758.5453); }
 fn h2(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
@@ -32,6 +33,14 @@ fn n1(x: f32) -> f32 { let i = floor(x); let f = fract(x); return mix(h1(i), h1(
 fn sstep(a: f32, b: f32, x: f32) -> f32 { let t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
 fn fogColour() -> vec3f { return u.top.rgb * 1.5 + u.glow.rgb * 0.2; }
 fn tone(c: vec3f) -> vec3f { return pow(c / (1.0 + c), vec3f(1.0 / 2.2)); }
+fn n2(p: vec2f) -> f32 {
+  let i = floor(p);
+  let f = fract(p);
+  let w = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h2(i), h2(i + vec2f(1.0, 0.0)), w.x), mix(h2(i + vec2f(0.0, 1.0)), h2(i + vec2f(1.0, 1.0)), w.x), w.y);
+}
+// Chord colour for a piece of scenery, picked by its variant.
+fn chordTint(va: f32) -> vec3f { return select(select(u.c2.rgb, u.c1.rgb, va < 0.66), u.c0.rgb, va < 0.33); }
 // Mist of an unawakened world: 1 at the start, 0 once it has bloomed.
 fn mist() -> f32 { return 1.0 - sstep(0.12, 0.6, u.fx.x); }
 `
@@ -64,6 +73,31 @@ fn ridge(x: f32, far: f32) -> f32 {
     h += (0.012 + 0.01 * n1(x * 1.7 + far * 5.0) + 0.07 * pow(max(0.0, 1.0 - abs(sp - 0.5) * 3.5), 3.0) * step(0.45, n1(x * 2.5 + far * 9.0))) * u.rw.z;
   }
   return h * (0.75 + 0.55 * far);
+}
+
+// Synesthetic colour field: the sounding chord's three colours, flowing and
+// mirrored around the path like a kaleidoscope; bright veins where the flows
+// meet swell with the music.
+fn field(q0: vec2f, detail: bool) -> vec3f {
+  let t = u.time;
+  let q = vec2f(abs(q0.x), q0.y) * 3.0;
+  var f = 0.0;
+  var g = 0.0;
+  if (detail) {
+    let w1 = vec2f(n2(q * 0.9 + vec2f(0.0, t * 0.07)), n2(q * 0.9 + vec2f(5.2, -t * 0.06)));
+    f = n2(q * 1.3 + w1 * 2.4 + vec2f(t * 0.04, 0.0));
+    g = n2(q * 1.9 - w1 * 1.8 + vec2f(1.7, t * 0.05));
+  } else {
+    f = n2(q * 1.3 + vec2f(t * 0.04, 0.0));
+    g = n2(q * 1.9 + vec2f(1.7, t * 0.05));
+  }
+  // Distinct zones of the chord's colours (no muddy averages between them).
+  var c = mix(u.c0.rgb, u.c1.rgb, sstep(0.46, 0.54, f));
+  c = mix(c, u.c2.rgb, sstep(0.5, 0.58, g));
+  // Marbled contour lines flowing through the zones, and veins where flows meet.
+  let lines = pow(0.5 + 0.5 * sin(f * 26.0 + g * 9.0 - t * 0.5), 10.0);
+  let vein = exp(-abs(f - g) * 25.0);
+  return c * (0.12 + (0.7 + 0.6 * u.pulse) * lines + 0.35 * vein + 0.08 * u.energy);
 }
 
 @fragment fn fs(v: VO) -> @location(0) vec4f {
@@ -188,6 +222,14 @@ fn ridge(x: f32, far: f32) -> f32 {
     }
     g = mix(g, fogC, fogK);
     col = g + fogC * 0.25 * exp(y * 30.0);
+  }
+  // Abstraction: the place dissolves into the colours of the harmony. The
+  // ground mirrors the field, dimmer, so the beings arriving there stay clear.
+  let ab = u.c0.w;
+  if (ab > 0.01) {
+    let fq = select(vec2f(x, -y * 1.6 - 0.05), vec2f(x, y), y >= 0.0);
+    let fc = field(fq, detail) * select(0.5, 1.0, y >= 0.0);
+    col = mix(col, fc + col * 0.25 * (1.0 - ab), ab * 0.92);
   }
   // Horizon glow follows the music.
   let glow = exp(-abs(y) * 9.0) * (0.4 + 0.6 * u.pulse + 0.25 * u.energy + 0.8 * rush);
@@ -409,6 +451,10 @@ fn archD(q: vec2f, w: f32, hs: f32, r: f32) -> f32 {
   }
   // The world breathes with the music: light brightens on note onsets.
   e *= 0.8 + 0.6 * u.pulse;
+  // Abstraction: bodies fade, and their light takes the chord's colours.
+  let ab = u.c0.w;
+  e = mix(e, chordTint(va) * dot(e, vec3f(0.3, 0.59, 0.11)) * 1.8, ab * 0.8);
+  a *= 1.0 - 0.75 * ab;
   // Fade everything to zero at the quad border, so no glow is ever cut off square.
   let border = (1.0 - smoothstep(0.88, 1.0, abs(v.m.y))) * (1.0 - smoothstep(0.85, 1.0, v.m.z));
   let alpha = v.k.w * border;

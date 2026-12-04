@@ -7,6 +7,7 @@ import { createScenery, updateScenery, writeScenery, SCN_FLOATS, REALMS } from '
 import { createGfx, updateGfx, GFX_LEVELS } from './game/quality.js'
 import { createAwakening, updateAwakening, awakeStage, AWAKE_STAGES } from './game/awakening.js'
 import { createStarfield, updateStarfield, writeStars } from './game/starfield.js'
+import { createSynesthesia, updateSynesthesia } from './game/synesthesia.js'
 import { createTutorial, updateTutorial } from './game/tutorial.js'
 import { createCues, updateCues } from './game/cues.js'
 import { FAMILIES, FAMILY_ORDER } from './music/families.js'
@@ -189,6 +190,10 @@ const awakening = createAwakening({
   fixedRush: PARAMS.has('rush') ? Number(PARAMS.get('rush')) : -1,
 })
 let starfield = null
+// Synesthesia: the sounding chord's colours, and how abstract the picture is
+// (it follows the awakening; ?abstract=0..1 pins it).
+const synesthesia = createSynesthesia()
+const ABSTRACT_FIXED = PARAMS.has('abstract') ? Number(PARAMS.get('abstract')) : -1
 const starInst = new Float32Array(MAX_STARS * SPRITE_FLOATS)
 let pointerDown = false
 let pointerDownAt = 0
@@ -696,6 +701,7 @@ function frame(t) {
     updateCues(cues, heardS, ci, progress, bars)
     if (running || audio === null) sceneryMs += Math.min(100, Math.max(0, frameDt))
     updateAwakening(awakening, Math.min(0.1, frameDt / 1000), info, progress, world)
+    updateSynesthesia(synesthesia, Math.min(0.1, frameDt / 1000), info !== null ? sndAt.phrase : null, sndAt.tick, awakening.value, ABSTRACT_FIXED)
     updateScenery(scenery, sceneryMs, info, bpm, world !== null ? world.dynamics : 0.5, 3 * awakening.rush)
     const sceneryCount = SCENERY_ON ? writeScenery(scenery, sceneryInst, MAX_SCENERY, GFX_LEVELS[gfx.level].thin) : 0
     skyData[0] = t / 1000
@@ -722,6 +728,10 @@ function frame(t) {
     skyData[19] = scenery.travel
     skyData[24] = awakening.value
     skyData[25] = awakening.rush
+    for (let k = 0; k < 3; k++) {
+      for (let c = 0; c < 3; c++) skyData[28 + k * 4 + c] = synesthesia.colours[k * 3 + c]
+    }
+    skyData[31] = synesthesia.abstract
     updateLandmarks(info, Math.min(0.1, frameDt / 1000))
     for (let c = 0; c < 3; c++) skyData[20 + c] = landmarks[c]
     skyData[23] = GFX_LEVELS[gfx.level].detail
@@ -736,7 +746,7 @@ function frame(t) {
     }
     let starCount = 0
     if (starfield !== null && running) {
-      starCount = writeStars(starfield, heardS * audio.sr, starInst, MAX_STARS, 0.6 + 0.4 * palette[12], 0.6 + 0.4 * palette[13], 0.6 + 0.4 * palette[14], skyData[1], awakening.value, t / 1000)
+      starCount = writeStars(starfield, heardS * audio.sr, starInst, MAX_STARS, 0.6 + 0.4 * palette[12], 0.6 + 0.4 * palette[13], 0.6 + 0.4 * palette[14], skyData[1], awakening.value, t / 1000, 0.35 + 0.65 * synesthesia.abstract)
     }
     drawFrame(gpu, skyData, sceneryInst, sceneryCount, instances, count, skyData[2], t / 1000, grade, starInst, starCount)
   }
@@ -781,7 +791,7 @@ function renderDiag() {
     lines.push(`long frames     ${longFrames} over ${LONG_FRAME_MS} ms since load`)
   }
   lines.push(`display         dpr ${window.devicePixelRatio}, css ${innerWidth}x${innerHeight}, render ${ui.canvas.width}x${ui.canvas.height} (scale ${GFX_LEVELS[gfx.level].scale})`)
-  lines.push(`awakening       ${AWAKE_STAGES[awakeStage(awakening.value)]} ${awakening.value.toFixed(2)} (target ${awakening.target.toFixed(2)})${awakening.pinned ? ', fixed by ?awake' : ''}; rush ${awakening.rush.toFixed(2)}; stars ${starfield !== null ? starfield.count : 0}`)
+  lines.push(`awakening       ${AWAKE_STAGES[awakeStage(awakening.value)]} ${awakening.value.toFixed(2)} (target ${awakening.target.toFixed(2)})${awakening.pinned ? ', fixed by ?awake' : ''}; rush ${awakening.rush.toFixed(2)}; stars ${starfield !== null ? starfield.count : 0}; abstraction ${synesthesia.abstract.toFixed(2)}${ABSTRACT_FIXED >= 0 ? ' (fixed)' : ''}`)
   lines.push(`graphics        ${GFX_LEVELS[gfx.level].name} (level ${gfx.level}, ${gfx.auto ? 'automatic' : 'fixed'}): ${gfx.reason}${gfx.auto ? `; last window ${Math.round(gfx.lastShare * 100)}% slow` : ''}`)
   lines.push(`browser         ${navigator.userAgent}`)
   ui.diag.textContent = lines.join('\n')

@@ -417,3 +417,23 @@ Details: [review packet](docs/reviews/2026-12-05-awakening.md), [design card](do
 - The rush in a real transition.
 - Frame time.
 - The visual and playtest gates.
+
+## 2026-12-05 — Synesthesia: the world dissolves into the colours of the harmony
+
+Details: [review packet](docs/reviews/2026-12-05-synesthesia.md), [design card](docs/design-cards/synesthesia.md).
+
+**Decisions**
+
+- **Colour is harmony:** pitch class goes to hue around the circle of fifths, and the three colours of the field are the sounding chord's tones at the heard tick. Key changes and drones are therefore visible.
+- **Abstraction is the end of the awakening, not a mode:** the session starts as a muted place and dissolves into pure colour as the player makes music (0.15 to 1). `?abstract=` pins it.
+- **The field is distinct colour zones plus marbled contour lines, mirrored around the path.** Plain blends of chord colours turned grey-brown and were rejected.
+- **Beings, motes and the conductor never change colour or shape;** only the place dissolves.
+
+**Measured:**
+- 193 tests.
+- Minified build 205,814 bytes (80.4%).
+- Browser: abstraction 0.6 and 1 render without errors; the palette follows chord changes.
+
+**Unverified:**
+- Frame time (the field adds about 5 noise lookups per sky pixel).
+- The visual and playtest gates.

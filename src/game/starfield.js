@@ -1,4 +1,5 @@
 import { ACTION_HARMONY, ACTION_STRIDE, HORIZON_CLIP_Y, perspective } from './world.js'
+import { pcHue, hueRgb } from './synesthesia.js'
 
 // The stars you made (design card docs/design-cards/awakening.md). Every
 // harmony note the player plays launches a light from the touch, on the note's
@@ -20,6 +21,7 @@ export function createStarfield({ sampleRate = 48000 } = {}) {
     fromX: new Float32Array(STAR_N), fromY: new Float32Array(STAR_N),
     toX: new Float32Array(STAR_N), toY: new Float32Array(STAR_N),
     phase: new Float32Array(STAR_N),
+    rgb: new Float32Array(STAR_N * 3), // the colour of the note's pitch class
   }
 }
 
@@ -44,15 +46,17 @@ export function updateStarfield(sf, w) {
     sf.toX[j] = -0.88 + 1.76 * ((n * 0.6180339887 + 0.31) % 1)
     sf.toY[j] = HORIZON_CLIP_Y + 0.24 + 0.58 * h + 0.08 * (hash01(n) - 0.5)
     sf.phase[j] = hash01(n + 17) * 6.2832
+    hueRgb(pcHue(Math.round(pitch) % 12), 0.75, 1, sf.rgb, j * 3)
     sf.head = (j + 1) % STAR_N
     sf.total++
     if (sf.count < STAR_N) sf.count++
   }
 }
 
-// now: heard frame. rgb: the star colour. pulse: score onsets 0..1. awake: 0..1.
+// now: heard frame. r, g, b: the plain star colour; colourful (0..1) blends it
+// toward the note's own colour. pulse: score onsets 0..1. awake: 0..1.
 // Writes far-first sprite instances into out; returns the count.
-export function writeStars(sf, now, out, max, r, g, b, pulse, awake, time) {
+export function writeStars(sf, now, out, max, r, g, b, pulse, awake, time, colourful = 0) {
   const p0 = perspective(0)
   let n = 0
   for (let k = 0; k < sf.count && n < max; k++) {
@@ -80,9 +84,9 @@ export function writeStars(sf, now, out, max, r, g, b, pulse, awake, time) {
     out[o + 1] = ((cy - HORIZON_CLIP_Y) / p0 + 0.05) / 0.75
     out[o + 2] = 0
     out[o + 3] = size
-    out[o + 4] = r
-    out[o + 5] = g
-    out[o + 6] = b
+    out[o + 4] = r + (sf.rgb[j * 3] - r) * colourful
+    out[o + 5] = g + (sf.rgb[j * 3 + 1] - g) * colourful
+    out[o + 6] = b + (sf.rgb[j * 3 + 2] - b) * colourful
     out[o + 7] = alpha
     out[o + 8] = KIND_STAR
     out[o + 9] = settled ? 0 : 1 - e // misc.y: flying (the comet's tail)

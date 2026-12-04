@@ -55,3 +55,16 @@ test('the sky keeps the newest 48 and the oldest fade; output is finite and dete
   for (const s of list) assert.ok(Math.abs(s[0] * p0 * 0.85) <= 0.9, 'inside the view')
   assert.deepEqual(run(), list)
 })
+
+test('each star takes the colour of its pitch class', () => {
+  const sf = createStarfield({ sampleRate: SR })
+  for (const p of [60, 72, 67, 64]) harmony(sf, 0, p) // C, C, G, E
+  const out = new Float32Array(STAR_N * 12)
+  const n = writeStars(sf, 5 * SR, out, STAR_N, 1, 1, 1, 0.5, 1, 0, 1)
+  assert.equal(n, 4)
+  const rgb = (i) => Array.from(out.subarray(i * 12 + 4, i * 12 + 7))
+  assert.deepEqual(rgb(0), rgb(1), 'both Cs alike')
+  assert.notDeepEqual(rgb(0), rgb(2))
+  assert.notDeepEqual(rgb(2), rgb(3))
+  assert.ok(rgb(0)[0] > rgb(0)[2], 'C is red')
+})
