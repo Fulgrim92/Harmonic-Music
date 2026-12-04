@@ -2,8 +2,9 @@ import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelInte
 import { createScheduler, scheduleUntil, soundingAt, soundingInto } from './music/scheduler.js'
 import { chordAt } from './music/score.js'
 import { createWorld, updateWorld, writeInstances, unproject, ACTION_STRIDE, ACTION_INTENT, ACTION_CANCEL, ACTION_TRAVEL, ACTION_CANCEL_TRAVEL, ACTION_HARMONY, ACTION_PREVIEW, ACTION_CHOSEN, KIND_INTENT, KIND_FOUNDATION, KIND_TEXTURE, KIND_ORNAMENT } from './game/world.js'
-import { createRenderer, drawFrame, MAX_SPRITES, SPRITE_FLOATS, MAX_SCENERY, SKY_FLOATS } from './gpu/renderer.js'
+import { createRenderer, drawFrame, MAX_SPRITES, SPRITE_FLOATS, MAX_SCENERY, SKY_FLOATS, GRADE_FLOATS } from './gpu/renderer.js'
 import { createScenery, updateScenery, writeScenery, SCN_FLOATS } from './game/scenery.js'
+import { createCues, updateCues } from './game/cues.js'
 import { FAMILIES, FAMILY_ORDER } from './music/families.js'
 import { nearestPcPitch } from './music/theory.js'
 import { EVENT_STRIDE, ROLES, PATCHES, ARTICULATIONS, CONTROL_PLAYER } from './shared/ids.js'
@@ -102,6 +103,28 @@ const sceneryInst = new Float32Array(MAX_SCENERY * SCN_FLOATS)
 const scenery = createScenery({ seed: SEED, sampleRate: 1000, growth: PARAMS.has('grow') ? Number(PARAMS.get('grow')) : -1 })
 let sceneryMs = 0
 const SCENERY_ON = PARAMS.get('scenery') !== '0'
+// Score-driven cues (film techniques and emotions) on the realm colours and the grade pass.
+const cues = createCues()
+const gradeData = new Float32Array(GRADE_FLOATS)
+const graded = new Float32Array(9) // top, glow, ground after hue, light and warmth
+const GOLD = [1.0, 0.78, 0.45]
+// Review aid: ?cue=riser|hit|drop|lift|pedal|amen applies that technique's visuals to every phrase.
+const CUE_FORCE = PARAMS.get('cue')
+const cueInfo = { index: -1, emotion: 'serene', technique: null }
+
+// Rotates the hue of src[so..so+2] by angle about the grey axis into dst[do..do+2].
+function hueRotateInto(src, so, angle, dst, dOff) {
+  const c = Math.cos(angle)
+  const s = Math.sin(angle)
+  const k = (1 - c) / 3
+  const q = Math.sqrt(1 / 3) * s
+  const r = src[so]
+  const g = src[so + 1]
+  const b = src[so + 2]
+  dst[dOff] = r * (c + k) + g * (k - q) + b * (k + q)
+  dst[dOff + 1] = r * (k + q) + g * (c + k) + b * (k - q)
+  dst[dOff + 2] = r * (k - q) + g * (k + q) + b * (c + k)
+}
 const palette = new Float32Array(18)
 const instances = new Float32Array(MAX_SPRITES * SPRITE_FLOATS)
 const snd = { phrase: null, start: 0, fpt: 0, tick: 0 }
@@ -585,11 +608,24 @@ function frame(t) {
     updateLook(t)
     let info = null
     let bpm = 80
+    let progress = 0
+    let bars = 4
     const running = audio !== null && audio.ctx.state === 'running'
-    if (running && soundingInto(audio.sched, (audio.ctx.currentTime - (audio.ctx.outputLatency || 0)) * audio.sr, sndAt)) {
+    const heardS = running ? audio.ctx.currentTime - (audio.ctx.outputLatency || 0) - (audio.ctx.baseLatency || 0) : t / 1000
+    if (running && soundingInto(audio.sched, heardS * audio.sr, sndAt)) {
       info = sndAt.phrase.info
       bpm = sndAt.phrase.bpm
+      progress = sndAt.tick / sndAt.phrase.lengthTicks
+      bars = sndAt.phrase.bars
     }
+    let ci = info
+    if (CUE_FORCE && info !== null) {
+      cueInfo.index = info.index
+      cueInfo.emotion = info.emotion
+      cueInfo.technique = CUE_FORCE
+      ci = cueInfo
+    }
+    updateCues(cues, heardS, ci, progress, bars)
     if (running || audio === null) sceneryMs += Math.min(100, Math.max(0, frameDt))
     updateScenery(scenery, sceneryMs, info, bpm, world !== null ? world.dynamics : 0.5)
     const sceneryCount = SCENERY_ON ? writeScenery(scenery, sceneryInst, MAX_SCENERY) : 0
@@ -597,14 +633,27 @@ function frame(t) {
     skyData[1] = scorePulse()
     skyData[2] = ui.canvas.width / ui.canvas.height
     skyData[3] = world !== null ? world.dynamics : 0.5
+    // Cues bend the realm colours: hue (lift), light (riser, pedal), warmth (amen).
+    for (let i = 0; i < 3; i++) hueRotateInto(look, i * 3, cues.hue, graded, i * 3)
+    const glowMax = Math.max(graded[3], graded[4], graded[5])
     for (let c = 0; c < 3; c++) {
-      skyData[4 + c] = look[c]
-      skyData[8 + c] = look[3 + c]
-      skyData[12 + c] = look[6 + c]
+      graded[3 + c] = (graded[3 + c] + (GOLD[c] * glowMax - graded[3 + c]) * cues.warm) * cues.light
+      skyData[4 + c] = Math.max(0, graded[c])
+      skyData[8 + c] = Math.max(0, graded[3 + c])
+      skyData[12 + c] = Math.max(0, graded[6 + c])
       skyData[16 + c] = scenery.weights[c]
     }
     skyData[19] = scenery.travel
-    drawFrame(gpu, skyData, sceneryInst, sceneryCount, instances, count, skyData[2], t / 1000)
+    let grade = null
+    if (cues.flash > 0.003 || cues.vignette > 0.01 || cues.dim < 0.995) {
+      gradeData[0] = skyData[2]
+      gradeData[1] = cues.flash
+      gradeData[2] = cues.vignette
+      gradeData[3] = cues.dim
+      for (let c = 0; c < 3; c++) gradeData[4 + c] = 0.35 + 0.65 * skyData[8 + c] / Math.max(1e-3, glowMax * cues.light)
+      grade = gradeData
+    }
+    drawFrame(gpu, skyData, sceneryInst, sceneryCount, instances, count, skyData[2], t / 1000, grade)
   }
 }
 

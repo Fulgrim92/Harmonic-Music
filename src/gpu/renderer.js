@@ -1,8 +1,9 @@
-// WebGPU renderer: one render pass, three draws.
+// WebGPU renderer: one render pass, up to four draws.
 //   1. Sky: full-screen triangle; realm colours, ridges, fog, the ground plane.
 //   2. Scenery: instanced, alpha-blended realm places (trees, arches, shards...).
 //   3. Sprites: instanced quads for the world's beings, melody motes and the
 //      conductor; additive glow with a distinct shape per kind.
+//   4. Grade (optional): score-driven flash, vignette and dim.
 // The projection matches src/game/world.js project(). Every GPU object is
 // created once; per frame only the uniform and instance buffers are written.
 
@@ -13,6 +14,7 @@ export const MAX_SPRITES = 128
 export const SPRITE_FLOATS = 12
 export const MAX_SCENERY = 64
 export const SKY_FLOATS = 20
+export const GRADE_FLOATS = 8
 
 // Shared by the sky and scenery shaders (80 bytes): time, pulse, aspect,
 // energy; sky top, horizon glow, ground colours; realm weights
@@ -259,6 +261,31 @@ fn archD(q: vec2f, w: f32, hs: f32, r: f32) -> f32 {
 }
 `
 
+// Grade: one full-screen pass after everything else, with fixed-function
+// blending result = src.rgb + dst * src.a. The alpha darkens (vignette, dim);
+// the colour adds a flash. It needs no texture read and no extra target.
+const GRADE_WGSL = /* wgsl */ `
+struct K { aspect: f32, flash: f32, vignette: f32, dim: f32, flashCol: vec4f }
+@group(0) @binding(0) var<uniform> k: K;
+struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
+
+@vertex fn vs(@builtin(vertex_index) i: u32) -> VO {
+  var p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+  var o: VO;
+  o.pos = vec4f(p[i], 0.0, 1.0);
+  o.uv = p[i] * 0.5 + 0.5;
+  return o;
+}
+
+@fragment fn fs(v: VO) -> @location(0) vec4f {
+  let q = (v.uv - vec2f(0.5, 0.45)) * vec2f(min(k.aspect, 1.0), 1.0) * 2.0;
+  let r = length(q);
+  let keep = k.dim * (1.0 - k.vignette * smoothstep(0.35, 1.25, r));
+  let add = k.flashCol.rgb * k.flash * (1.0 - 0.5 * smoothstep(0.0, 1.2, r));
+  return vec4f(add, keep);
+}
+`
+
 const SPRITE_WGSL = /* wgsl */ `
 struct G { aspect: f32, time: f32, horizon: f32, pad: f32 }
 fn sstep(a: f32, b: f32, x: f32) -> f32 { let t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
@@ -328,6 +355,7 @@ export async function createRenderer(canvas) {
   const skyModule = device.createShaderModule({ code: SKY_WGSL })
   const sceneryModule = device.createShaderModule({ code: SCENERY_WGSL })
   const spriteModule = device.createShaderModule({ code: SPRITE_WGSL })
+  const gradeModule = device.createShaderModule({ code: GRADE_WGSL })
   const instanceLayout = (stride) => [{
     arrayStride: stride * 4,
     stepMode: 'instance',
@@ -337,7 +365,7 @@ export async function createRenderer(canvas) {
       { shaderLocation: 2, offset: 32, format: 'float32x4' },
     ],
   }]
-  const [sky, scenery, sprites] = await Promise.all([
+  const [sky, scenery, sprites, grade] = await Promise.all([
     device.createRenderPipelineAsync({
       layout: 'auto',
       vertex: { module: skyModule, entryPoint: 'vs' },
@@ -364,14 +392,26 @@ export async function createRenderer(canvas) {
       },
       primitive: { topology: 'triangle-list' },
     }),
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module: gradeModule, entryPoint: 'vs' },
+      fragment: {
+        module: gradeModule,
+        entryPoint: 'fs',
+        targets: [{ format, blend: { color: { srcFactor: 'one', dstFactor: 'src-alpha', operation: 'add' }, alpha: { srcFactor: 'zero', dstFactor: 'one', operation: 'add' } } }],
+      },
+      primitive: { topology: 'triangle-list' },
+    }),
   ])
+  const gradeUniforms = device.createBuffer({ size: GRADE_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
   const skyUniforms = device.createBuffer({ size: SKY_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
   const sceneryInstances = device.createBuffer({ size: MAX_SCENERY * SCN_FLOATS * 4, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST })
   const spriteUniforms = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
   const instances = device.createBuffer({ size: MAX_SPRITES * SPRITE_FLOATS * 4, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST })
   const attachment = { view: null, clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }
   return {
-    device, context, sky, scenery, sprites, skyUniforms, spriteUniforms, instances, sceneryInstances,
+    device, context, sky, scenery, sprites, grade, skyUniforms, spriteUniforms, gradeUniforms, instances, sceneryInstances,
+    gradeBind: device.createBindGroup({ layout: grade.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: gradeUniforms } }] }),
     skyBind: device.createBindGroup({ layout: sky.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: skyUniforms } }] }),
     sceneryBind: device.createBindGroup({ layout: scenery.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: skyUniforms } }] }),
     spriteBind: device.createBindGroup({ layout: sprites.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: spriteUniforms } }] }),
@@ -387,9 +427,11 @@ export async function createRenderer(canvas) {
 
 // skyData: Float32Array(20) [time, pulse, aspect, energy, top rgb_, glow rgb_,
 // ground rgb_, realm weights (genesis, forest, cathedral), travel].
-export function drawFrame(r, skyData, sceneryData, sceneryCount, instanceData, count, aspect, time) {
+// gradeData: Float32Array(8) [aspect, flash, vignette, dim, flash rgb_], or null to skip the pass.
+export function drawFrame(r, skyData, sceneryData, sceneryCount, instanceData, count, aspect, time, gradeData) {
   const q = r.device.queue
   q.writeBuffer(r.skyUniforms, 0, skyData)
+  if (gradeData !== null) q.writeBuffer(r.gradeUniforms, 0, gradeData)
   if (sceneryCount > 0) q.writeBuffer(r.sceneryInstances, 0, sceneryData, 0, sceneryCount * SCN_FLOATS)
   r.spriteGlobals[0] = aspect
   r.spriteGlobals[1] = time
@@ -412,6 +454,11 @@ export function drawFrame(r, skyData, sceneryData, sceneryCount, instanceData, c
     pass.setBindGroup(0, r.spriteBind)
     pass.setVertexBuffer(0, r.instances)
     pass.draw(6, count)
+  }
+  if (gradeData !== null) {
+    pass.setPipeline(r.grade)
+    pass.setBindGroup(0, r.gradeBind)
+    pass.draw(3)
   }
   pass.end()
   q.submit([enc.finish()])

@@ -315,3 +315,34 @@ Details: [review packet](docs/reviews/2026-12-05-realm-places.md), [design card]
 - Frame timing (hidden pane; nothing on the phone).
 - Realm transitions watched in the browser.
 - The visual gate.
+
+## 2026-12-05 — Score-driven visual cues (visual plan step 3)
+
+Details: [review packet](docs/reviews/2026-12-05-score-driven-cues.md), [design card](docs/design-cards/score-driven-cues.md).
+
+**Decisions**
+
+- **Each film technique has one visual gesture:**
+  - riser: light builds and the view closes in;
+  - hit: a flash on the downbeat;
+  - lift: a hue turn;
+  - drop: a sudden dim that recovers;
+  - pedal: a throb on each beat;
+  - amen: golden warmth.
+
+  Emotions set a frame of vignette and dim.
+- **Cues are timed by the heard audio time and the phrase position.** There are no timers, so they inherit the director's rarity rules.
+- **Colour cues change the realm colours before upload, never the beings.** Flash, vignette and dim come from one grade pass with fixed-function blending (`src + dst × srcAlpha`), so there is no extra render target on the phone. The pass is skipped when it is idle.
+- **Readability limits:** flash at most 0.35, dim at least 0.55.
+- **Review aid:** `?cue=<technique>`.
+
+**Measured:**
+- 162 tests.
+- Browser: riser across one phrase in screenshots; recorded hit flash 0.30 at phrase starts, decaying to 0.006 after 2 s; no console errors.
+- `index.html` 266,456 bytes raw.
+
+**Unverified:**
+- Whether a cue is in step with what is heard.
+- Frame timing.
+- Lift, drop, pedal and amen in the browser.
+- The visual gate.
