@@ -2,6 +2,9 @@
 Game concept analysis.pdf
 
 node_modules/
+# Generated build output and development renders
+dist/
+out/
 # Development-only audio previews are never committed (design doc §7)
 *.wav
 .claude/settings.local.json

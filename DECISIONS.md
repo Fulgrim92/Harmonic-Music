@@ -41,3 +41,37 @@ Newest entries at the bottom. Record decisions, measured results (with environme
 - Variant confirmed by the director: Poco X3 NFC (Snapdragon 732G, Adreno 618).
 - Open: its Android version, and whether Chrome on it exposes WebGPU. Chrome for Android's WebGPU support requires Android 12 or later, so this has to be checked on the actual device before it is treated as the target. Unverified.
 - Expectation, not a measurement: this is a mid-range GPU behind a 1080×2400 display, so the 60 FPS target will most likely depend on rendering below native resolution and on the quality tiers in design doc §11. Milestone 0 should include a one-page WebGPU capability check that can be opened on the phone.
+
+## 2026-12-04 — Milestone 0 harness built
+
+**Done**
+
+- Pure music core, pure DSP engine, AudioWorklet shell, WebGPU shell with device check, bundler, build, serve, render and soak scripts, 16 unit tests. See the [design card](docs/design-cards/m0-harness.md) and [review packet](docs/reviews/2026-12-04-m0-harness.md).
+
+**Measured** (Node 24.22.3 on Windows 11; browser numbers from the Claude desktop browser pane, Chromium 156, desktop)
+
+- `dist/index.html`: 27,150 bytes raw, 10,079 gzip -9, 8,608 Brotli 11. Minified: not measured.
+- Offline render: sample peak −8.01 dBFS, RMS −20.6 dBFS, no non-finite samples.
+- 30-minute soak: max 6 pending events, 13 voices, 0 late, 0 dropped.
+- Browser: WebGPU and AudioWorklet up, 48 kHz, base latency 10 ms, output latency 40 ms, no console errors.
+
+**Decisions**
+
+- Bundler is a ~70-line dependency-free script with strict rules: relative named imports only, `export <declaration>` only, unique top-level names across the bundle. If Milestone A outgrows it, switch to esbuild as a dev-only tool.
+- `dist/` and `out/` are generated and git-ignored. `npm run build` recreates the deliverable.
+- Gain staging set so the placeholder music peaks around −8 dBFS; the soft limiter catches the rest. To be retuned with the real patches.
+- Phone testing uses `adb reverse` so the phone sees `localhost` (a secure context); plain LAN http would disable WebGPU and AudioWorklet.
+- Diagnostics refresh on a timer rather than per frame, so the panel stays live when frames are throttled and the frame loop builds no strings.
+
+**Unverified**
+
+- Frame-time percentiles (the browser pane was hidden during the run).
+- Anything on the Poco X3 NFC.
+- Pause/resume and backgrounding.
+- The two saved Claude Code workflows still have not been run.
+- Seeds 1–3 give identical first 46 seconds: the 2-phrase stub planner makes the same early choices. Expected for the stub; real diversity is a Milestone A requirement.
+
+**Next**
+
+- Director: run the phone check (review packet, item 1) and send the report.
+- Milestone A: compose the three theme families, then the real planner, validator and three patches. Start with a design card via the `design-increment` workflow if wanted.
