@@ -1,15 +1,19 @@
-import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelIntent, requestTravel, INTENTS } from './music/director.js'
-import { createScheduler, scheduleUntil, soundingAt } from './music/scheduler.js'
+import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelIntent, requestTravel, cancelTravel, INTENTS } from './music/director.js'
+import { createScheduler, scheduleUntil, soundingAt, soundingInto } from './music/scheduler.js'
+import { chordAt } from './music/score.js'
+import { createWorld, updateWorld, writeInstances, unproject, ACTION_STRIDE, ACTION_INTENT, ACTION_CANCEL, ACTION_TRAVEL, ACTION_CANCEL_TRAVEL, ACTION_HARMONY, ACTION_PREVIEW, ACTION_CHOSEN, KIND_INTENT, KIND_FOUNDATION, KIND_TEXTURE, KIND_ORNAMENT } from './game/world.js'
+import { createRenderer, drawFrame, MAX_SPRITES, SPRITE_FLOATS } from './gpu/renderer.js'
 import { FAMILIES, FAMILY_ORDER } from './music/families.js'
 import { nearestPcPitch } from './music/theory.js'
-import { EVENT_STRIDE, ROLES, PATCHES, ARTICULATIONS } from './shared/ids.js'
+import { EVENT_STRIDE, ROLES, PATCHES, ARTICULATIONS, CONTROL_PLAYER } from './shared/ids.js'
 import { exportSmf, createLiveMidi, liveMidiEvent } from './music/midi.js'
 import { loadSamplePack } from './audio/sample-loader.js'
 
-// Milestone A browser shell: the local director plays continuously; three
-// intents commit at the next phrase boundary with an immediate audible
-// acknowledgement; an audition panel exposes the music without the scene.
-// WORKLET_SOURCE is injected by the build.
+// Browser shell. The player steers a point of light through the world
+// (src/game/world.js): musical beings fly in before each phrase boundary and
+// are chosen by steering into them; the melody streams past as motes that add
+// harmony when touched; height and holding shape live dynamics. The audition
+// panel exposes the music without the scene. WORKLET_SOURCE is injected by the build.
 
 const PARAMS = new URLSearchParams(location.search)
 const SEED = Number(PARAMS.get('seed')) || 1
@@ -43,7 +47,7 @@ const ui = {
   audition: $('audition'), auditionInfo: $('audition-info'), mutes: $('mutes'), families: $('families'),
   midiDownload: $('midi-download'), midiLive: $('midi-live'), midiPort: $('midi-port'), synthOn: $('synth-on'), economy: $('economy'), recorded: $('recorded'), ensemble: $('ensemble'),
   seed: $('seed'), restart: $('restart'), baseline: $('baseline'), hideScene: $('hide-scene'),
-  panel: $('diag-panel'), diag: $('diag'), copy: $('copy'),
+  panel: $('diag-panel'), diag: $('diag'), copy: $('copy'), hint: $('hint'),
 }
 const intentButtons = {}
 for (const intent of INTENTS) intentButtons[intent] = $(`intent-${intent}`)
@@ -75,70 +79,50 @@ let shownPhrase = -1
 const sampleStatus = { state: 'idle', loaded: 0, total: 0 }
 const accentBatch = new Float64Array(EVENT_STRIDE)
 
-// ---------- WebGPU ----------
+// ---------- WebGPU and the world ----------
 
-const SHADER = /* wgsl */ `
-struct U { time: f32, pulse: f32, aspect: f32, pad: f32 }
-@group(0) @binding(0) var<uniform> u: U;
-struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
-
-@vertex fn vs(@builtin(vertex_index) i: u32) -> VO {
-  var p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
-  var o: VO;
-  o.pos = vec4f(p[i], 0.0, 1.0);
-  o.uv = p[i] * 0.5 + 0.5;
-  return o;
+// Realm looks: sky top, horizon glow, ground; then sprite colours per kind
+// (foundation, texture, ornament, gate, mote, conductor).
+const LOOKS = {
+  lumen: [0.07, 0.08, 0.18, 1.0, 0.62, 0.38, 0.02, 0.025, 0.04, 1, 0.55, 0.25, 0.55, 0.8, 1, 1, 0.95, 0.7, 0.9, 0.7, 1, 1, 0.85, 0.6, 1, 1, 1],
+  river: [0.015, 0.07, 0.08, 0.3, 0.95, 0.7, 0.01, 0.035, 0.03, 0.95, 0.6, 0.3, 0.4, 0.95, 0.85, 0.85, 1, 0.6, 0.7, 0.8, 1, 0.5, 1, 0.8, 0.9, 1, 0.95],
+  vault: [0.05, 0.03, 0.12, 0.75, 0.62, 1.0, 0.03, 0.02, 0.06, 1, 0.55, 0.35, 0.7, 0.75, 1, 1, 0.9, 1, 0.95, 0.8, 0.5, 0.85, 0.8, 1, 1, 0.95, 1],
 }
-
-@fragment fn fs(v: VO) -> @location(0) vec4f {
-  let x = (v.uv.x - 0.5) * u.aspect;
-  let y = v.uv.y - 0.42;
-  var col = mix(vec3f(0.10, 0.11, 0.21), vec3f(0.012, 0.016, 0.05), clamp(y * 1.7, 0.0, 1.0));
-  let glow = exp(-abs(y) * 9.0) * (0.45 + 0.7 * u.pulse);
-  col += vec3f(1.0, 0.6, 0.36) * glow * 0.55;
-  if (y < 0.0) {
-    let ripple = 0.5 + 0.5 * sin(40.0 / (0.08 - y) - u.time * 1.3);
-    let ground = vec3f(0.018, 0.022, 0.04) + vec3f(0.05, 0.035, 0.03) * ripple * exp(y * 10.0);
-    col = mix(ground, col, exp(y * 7.0));
-  }
-  let d = length(vec2f(x, y - 0.13));
-  col += vec3f(0.85, 0.82, 1.0) * (0.02 / (d * d + 0.002)) * (0.06 + 0.3 * u.pulse);
-  col = col / (1.0 + col);
-  return vec4f(pow(col, vec3f(1.0 / 2.2)), 1.0);
+// Emotion tint on the glow: [brightness, r, g, b] multipliers (film emotion system).
+const EMOTION_TINT = {
+  serene: [1, 1, 1, 1], wonder: [1.3, 1, 1.05, 1.15], mystery: [0.7, 0.8, 0.95, 1.1],
+  tension: [1.1, 1.25, 0.82, 0.75], triumph: [1.6, 1.2, 1.05, 0.8], melancholy: [0.55, 0.85, 0.9, 1.05],
 }
-`
+const look = Float32Array.from(LOOKS.lumen)
+const lookTarget = Float32Array.from(LOOKS.lumen)
+const skyData = new Float32Array(16)
+const palette = new Float32Array(18)
+const instances = new Float32Array(MAX_SPRITES * SPRITE_FLOATS)
+const snd = { phrase: null, start: 0, fpt: 0, tick: 0 }
+const sndAt = { phrase: null, start: 0, fpt: 0, tick: 0 }
+const worldPhrase = { compiled: null, start: 0, fpt: 0 }
+const input = { x: 0, y: -0.35, active: false, held: false }
+const tmp2 = new Float64Array(2)
+let world = null
+let pointerDown = false
+let pointerDownAt = 0
+let lastMouseMove = -1e9
+let lastDynSent = 0.5
+let lastDynAt = 0
+let lastLookT = 0
 
 async function initGpu() {
   if (!caps.secure) throw new Error('not a secure context (use https or localhost)')
-  if (!caps.webgpu) throw new Error('navigator.gpu missing: this browser does not expose WebGPU')
-  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })
-  if (!adapter) throw new Error('requestAdapter() returned null: WebGPU blocked or unsupported on this GPU/driver')
+  const r = await createRenderer(ui.canvas)
   caps.adapter = true
-  const info = adapter.info || {}
-  caps.adapterInfo = [info.vendor, info.architecture, info.device, info.description].filter(Boolean).join(' / ') || 'not reported'
-  caps.features = ['timestamp-query', 'shader-f16'].filter((f) => adapter.features.has(f)).join(', ') || 'none of interest'
-  caps.maxTex = adapter.limits.maxTextureDimension2D
-  const device = await adapter.requestDevice()
-  device.lost.then((lost) => {
+  caps.adapterInfo = r.info.adapter
+  caps.features = r.info.features
+  caps.maxTex = r.info.maxTex
+  r.device.lost.then((lost) => {
     gpu = null
     showNote(`GPU device lost (${lost.reason || 'unknown'}). Reload the page.`)
   })
-  const context = ui.canvas.getContext('webgpu')
-  const format = navigator.gpu.getPreferredCanvasFormat()
-  context.configure({ device, format, alphaMode: 'opaque' })
-  const module = device.createShaderModule({ code: SHADER })
-  const pipeline = await device.createRenderPipelineAsync({
-    layout: 'auto',
-    vertex: { module, entryPoint: 'vs' },
-    fragment: { module, entryPoint: 'fs', targets: [{ format }] },
-    primitive: { topology: 'triangle-list' },
-  })
-  const uniforms = new Float32Array(4)
-  const uniformBuffer = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
-  const bindGroup = device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: uniformBuffer } }] })
-  const attachment = { view: null, clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }
-  const passDesc = { colorAttachments: [attachment] }
-  return { device, context, pipeline, uniforms, uniformBuffer, bindGroup, attachment, passDesc }
+  return r
 }
 
 function resizeCanvas() {
@@ -149,6 +133,94 @@ function resizeCanvas() {
     ui.canvas.width = w
     ui.canvas.height = h
   }
+}
+
+function pointerToWorld(e) {
+  const r = ui.canvas.getBoundingClientRect()
+  unproject(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2, tmp2)
+  input.x = tmp2[0]
+  input.y = tmp2[1]
+}
+
+// One note scheduled straight into the worklet (previews, harmony, acknowledgements).
+function scheduleNote(frame, pitch, patch, vel, seconds, art) {
+  const a = audio
+  accentBatch[0] = Math.max(frame, a.ctx.currentTime * a.sr + 64)
+  accentBatch[1] = seconds * a.sr
+  accentBatch[2] = pitch
+  accentBatch[3] = vel
+  accentBatch[4] = patch
+  accentBatch[5] = ROLE_ACCENT
+  accentBatch[6] = art
+  a.node.port.postMessage({ type: 'events', events: accentBatch, count: 1 })
+}
+
+function soundingChordPcs(frame) {
+  if (!soundingInto(audio.sched, frame, sndAt)) return null
+  return chordAt(sndAt.phrase, sndAt.tick).pcs
+}
+
+// Preview voice per being: what it will bring, sounding before you reach it.
+const PREVIEW = [[PATCHES.indexOf('timpani'), 45, 0.9], [PATCHES.indexOf('harp'), 67, 0.9], [PATCHES.indexOf('celesta'), 84, 0.6], [PATCHES.indexOf('glockenspiel'), 91, 0.8]]
+
+function handleWorldActions(heardSeconds) {
+  const d = audio.director
+  const acts = world.actions
+  for (let i = 0; i < world.actionCount; i++) {
+    const o = i * ACTION_STRIDE
+    const type = acts[o]
+    if (type === ACTION_INTENT) {
+      setIntent(d, KIND_INTENT[acts[o + 1]])
+      if (navigator.vibrate) navigator.vibrate(8)
+    } else if (type === ACTION_CANCEL) {
+      if (d.pending === KIND_INTENT[acts[o + 1]]) cancelIntent(d)
+    } else if (type === ACTION_TRAVEL) {
+      requestTravel(d)
+      if (navigator.vibrate) navigator.vibrate(8)
+    } else if (type === ACTION_CANCEL_TRAVEL) {
+      cancelTravel(d)
+    } else if (type === ACTION_HARMONY) {
+      const frame = acts[o + 1]
+      const melody = acts[o + 2]
+      const pcs = soundingChordPcs(frame)
+      if (pcs) {
+        let p = nearestPcPitch(melody + 4, pcs)
+        if (p <= melody) p += 12
+        scheduleNote(frame, p, PATCHES.indexOf(p >= 72 ? 'celesta' : 'harp'), 64, 0.7, ART_MARCATO)
+        pushOnset(frame / audio.sr, 0.5)
+      }
+    } else if (type === ACTION_PREVIEW) {
+      const frame = acts[o + 1]
+      const kind = acts[o + 2]
+      const pcs = soundingChordPcs(frame)
+      if (pcs) {
+        const [patch, target, seconds] = PREVIEW[kind]
+        const pitch = kind === KIND_FOUNDATION ? nearestPcPitch(target, [pcs[0]]) : nearestPcPitch(target, pcs)
+        scheduleNote(frame, pitch, patch, acts[o + 3], seconds, ART_MARCATO)
+      }
+    } else if (type === ACTION_CHOSEN) {
+      pushOnset(heardSeconds, 1)
+      if (navigator.vibrate) navigator.vibrate(20)
+    }
+  }
+}
+
+function updateLook(t) {
+  const dt = lastLookT ? Math.min(0.1, (t - lastLookT) / 1000) : 0
+  lastLookT = t
+  let fam = 'lumen'
+  let emotion = 'serene'
+  if (audio !== null && soundingInto(audio.sched, audio.ctx.currentTime * audio.sr, snd)) {
+    fam = snd.phrase.info.family
+    emotion = snd.phrase.info.emotion || 'serene'
+  }
+  const base = LOOKS[fam] || LOOKS.lumen
+  const tint = EMOTION_TINT[emotion] || EMOTION_TINT.serene
+  for (let i = 0; i < 27; i++) lookTarget[i] = base[i]
+  for (let c = 0; c < 3; c++) lookTarget[3 + c] = base[3 + c] * tint[0] * tint[1 + c]
+  const k = 1 - Math.exp(-dt * 0.8)
+  for (let i = 0; i < 27; i++) look[i] += (lookTarget[i] - look[i]) * k
+  for (let i = 0; i < 18; i++) palette[i] = look[9 + i]
 }
 
 // ---------- Audio and music ----------
@@ -471,21 +543,49 @@ function frame(t) {
     if (dt > LONG_FRAME_MS) longFrames++
   }
   lastFrameT = t
+  let count = 0
+  if (audio !== null && world !== null && audio.ctx.state === 'running') {
+    const a = audio
+    const ahead = a.ctx.currentTime * a.sr
+    const heard = (a.ctx.currentTime - (a.ctx.outputLatency || 0) - (a.ctx.baseLatency || 0)) * a.sr
+    input.active = pointerDown || t - lastMouseMove < 300
+    input.held = pointerDown && t - pointerDownAt > 350
+    const ok = soundingInto(a.sched, ahead, snd)
+    worldPhrase.compiled = ok ? snd.phrase : null
+    worldPhrase.start = snd.start
+    worldPhrase.fpt = snd.fpt
+    const d = a.director
+    const offerGate = !d.baseline && d.phrasesInFamily >= 6 && !d.travelTarget
+    updateWorld(world, heard, ahead, ok ? worldPhrase : null, offerGate, input)
+    if (!d.baseline) handleWorldActions(heard / a.sr)
+    // Live dynamics from the conductor's height and hold.
+    if (Math.abs(world.dynamics - lastDynSent) > 0.02 && t - lastDynAt > 60) {
+      lastDynSent = world.dynamics
+      lastDynAt = t
+      accentBatch[0] = ahead
+      accentBatch[1] = 0
+      accentBatch[2] = world.dynamics
+      accentBatch[3] = 0
+      accentBatch[4] = CONTROL_PLAYER
+      accentBatch[5] = 0
+      accentBatch[6] = 0
+      a.node.port.postMessage({ type: 'events', events: accentBatch, count: 1 })
+    }
+    count = writeInstances(world, heard, instances, MAX_SPRITES, palette, t / 1000)
+  }
   if (gpu !== null && !sceneHidden) {
     resizeCanvas()
-    const g = gpu
-    g.uniforms[0] = t / 1000
-    g.uniforms[1] = scorePulse()
-    g.uniforms[2] = ui.canvas.width / ui.canvas.height
-    g.device.queue.writeBuffer(g.uniformBuffer, 0, g.uniforms)
-    g.attachment.view = g.context.getCurrentTexture().createView()
-    const enc = g.device.createCommandEncoder()
-    const pass = enc.beginRenderPass(g.passDesc)
-    pass.setPipeline(g.pipeline)
-    pass.setBindGroup(0, g.bindGroup)
-    pass.draw(3)
-    pass.end()
-    g.device.queue.submit([enc.finish()])
+    updateLook(t)
+    skyData[0] = t / 1000
+    skyData[1] = scorePulse()
+    skyData[2] = ui.canvas.width / ui.canvas.height
+    skyData[3] = world !== null ? world.dynamics : 0.5
+    for (let c = 0; c < 3; c++) {
+      skyData[4 + c] = look[c]
+      skyData[8 + c] = look[3 + c]
+      skyData[12 + c] = look[6 + c]
+    }
+    drawFrame(gpu, skyData, instances, count, skyData[2], t / 1000)
   }
 }
 
@@ -546,8 +646,14 @@ ui.start.addEventListener('click', async () => {
     await startAudio()
     ui.overlay.classList.add('gone')
     ui.pause.hidden = false
-    ui.conductor.classList.remove('hidden')
-    renderConductor()
+    world = createWorld({ seed: SEED, sampleRate: audio.sr })
+    // Buttons remain only as a developer fallback (?buttons=1); play happens in the world.
+    if (PARAMS.get('buttons') === '1') {
+      ui.conductor.classList.remove('hidden')
+      renderConductor()
+    }
+    ui.hint.classList.add('show')
+    setTimeout(() => ui.hint.classList.remove('show'), 7000)
   } catch (err) {
     caps.audioError = String(err && err.message ? err.message : err)
     showNote(`Audio could not start: ${caps.audioError}`)
@@ -555,6 +661,25 @@ ui.start.addEventListener('click', async () => {
 })
 
 for (const intent of INTENTS) intentButtons[intent].addEventListener('click', () => onIntent(intent))
+
+// Steering: a finger anywhere (or a mouse) moves the conductor light.
+ui.canvas.addEventListener('pointerdown', (e) => {
+  pointerDown = true
+  pointerDownAt = performance.now()
+  ui.canvas.setPointerCapture(e.pointerId)
+  pointerToWorld(e)
+})
+ui.canvas.addEventListener('pointermove', (e) => {
+  if (pointerDown || e.pointerType === 'mouse') {
+    pointerToWorld(e)
+    if (e.pointerType === 'mouse') lastMouseMove = performance.now()
+  }
+})
+const release = () => {
+  pointerDown = false
+}
+ui.canvas.addEventListener('pointerup', release)
+ui.canvas.addEventListener('pointercancel', release)
 ui.travel.addEventListener('click', onTravel)
 
 ui.pause.addEventListener('click', async () => {
@@ -608,6 +733,7 @@ initGpu()
     gpu = g
   })
   .catch((err) => {
+    caps.webgpu = false
     caps.gpuError = String(err && err.message ? err.message : err)
     ui.panel.classList.remove('hidden')
   })

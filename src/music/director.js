@@ -94,6 +94,10 @@ export function requestTravel(d, familyId) {
   return true
 }
 
+export function cancelTravel(d) {
+  d.travelTarget = null
+}
+
 function skeletonFrom(fam, slot) {
   const p = fam.phrases[slot]
   return {

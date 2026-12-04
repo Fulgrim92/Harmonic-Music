@@ -24,3 +24,5 @@ body { touch-action: none; user-select: none; -webkit-user-select: none; }
 #diag-panel { position: fixed; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom) + 84px); max-height: 40dvh; overflow: auto; padding: 8px 10px calc(env(safe-area-inset-bottom) + 8px); background: #000000c8; touch-action: pan-y; z-index: 4; }
 #diag-panel.hidden { display: none; }
 #diag { margin: 0 0 6px; font: 11px/1.35 ui-monospace, monospace; white-space: pre-wrap; user-select: text; -webkit-user-select: text; }
+#hint { position: fixed; left: 24px; right: 24px; bottom: calc(env(safe-area-inset-bottom) + 28px); margin: 0; text-align: center; font-size: 13px; line-height: 1.45; opacity: 0; transition: opacity 1.2s; pointer-events: none; color: #e8ebff; text-shadow: 0 1px 8px #000; }
+#hint.show { opacity: 0.85; }

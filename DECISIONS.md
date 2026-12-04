@@ -256,3 +256,31 @@ The director asked to "think of movie music to inspire us in a coherent and flue
 **Measured** (desktop): 136 tests; causality 24 of 24; 30-minute soak clean (peak −1.4 dBFS, 563 distinct 4-chord sequences).
 
 **Unverified:** all listening, in particular whether the switches feel fluent.
+
+## 2026-12-05 — Conducting the world: first playable visuals
+
+The director asked for interaction through game elements instead of buttons, and then how to proceed with visuals. Step 1 of the visual plan is built. Details: [review packet](docs/reviews/2026-12-05-conducting-the-world.md), [design card](docs/design-cards/conducting-the-world.md).
+
+**Decisions**
+
+- **Visual plan, in order:**
+  1. playable world interaction (done here);
+  2. real places per realm (terrain, vegetation, crystal architecture, fog, lighting);
+  3. score-driven visual events (emotion and film techniques);
+  4. phone performance and quality tiers, plus a minifier.
+- **Choices are made spatially:** three beings per phrase with fixed heights and shapes, lanes shuffled, audible previews on every bar line.
+  - Only deliberate steering counts: input within the last 2.5 s. An idle player chooses nothing.
+  - The selection locks 0.5 s before the boundary, ahead of the director's 200 ms commitment.
+- **The melody becomes motes** spawned from the sounding phrase's lead line. Harmony is decided 150 ms ahead of the audio clock so it lands on the note.
+- **The world simulation is pure and deterministic** (testable in Node with the real director and scheduler). The renderer is one pass, sky plus one instanced draw of at most 128 sprites. A new `soundingInto` gives the frame loop an allocation-free scheduler query.
+- **Buttons remain only behind `?buttons=1`**; keyboard shortcuts remain for development.
+
+**Measured:**
+- 144 tests.
+- Browser: the scene renders, steering selects and commits a choice, no console errors.
+- `index.html` 239,299 bytes raw.
+
+**Unverified:**
+- Frame timing (the pane was hidden, so drawing was throttled).
+- The phone.
+- Look and feel (visual and playtest gates).

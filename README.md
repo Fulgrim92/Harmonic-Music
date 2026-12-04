@@ -60,11 +60,13 @@ In the browser, the Audition panel has **Download score (.mid)** and **Live MIDI
 
 ## Playing it
 
-Tap to begin. Then:
-- **Foundation**, **Texture** and **Ornament** each play an immediate note and change the music at the next phrase. Tap again before then to cancel, or tap another to replace.
-- **Travel** crosses to the next realm.
+Tap to begin, then drag anywhere to steer the point of light (on desktop, move the mouse).
+- Before each phrase change, three shapes rise from the horizon. Each plays a preview of what it brings: a low orb (Foundation), a crystal (Texture) and a star (Ornament), with a ring gate now and then for travelling to the next realm.
+- Steer into a shape to choose it; steer elsewhere to change your mind before it reaches you.
+- The melody streams toward you as small lights; touch them to add harmony.
+- Reaching higher, or holding your finger down, makes the orchestra louder and brighter.
 
-On desktop, use keys 1, 2, 3, T and Space instead.
+The old buttons are available for development with `?buttons=1` (keys 1, 2, 3, T and Space also work).
 
 URL options:
 - `?audition=1` opens the audition panel and hides the scene.

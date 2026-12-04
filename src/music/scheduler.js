@@ -63,3 +63,22 @@ export function soundingAt(s, frame) {
   }
   return null
 }
+
+// Allocation-free variant of soundingAt for per-frame use: fills `out`
+// ({ phrase, start, fpt, tick }) and returns true, or false if nothing sounds.
+export function soundingInto(s, frame, out) {
+  for (let i = 1; i >= 0; i--) {
+    const h = s.history[i]
+    if (h && frame >= h.start) {
+      const tick = (frame - h.start) / h.fpt
+      if (tick < h.phrase.lengthTicks || i === 1) {
+        out.phrase = h.phrase
+        out.start = h.start
+        out.fpt = h.fpt
+        out.tick = tick
+        return true
+      }
+    }
+  }
+  return false
+}
