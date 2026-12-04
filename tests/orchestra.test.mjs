@@ -179,3 +179,30 @@ test('the same score can be played by either ensemble', () => {
   }
   assert.deepEqual(notes('brass'), notes('orchestra'), 'composition identical; only instrumentation differs')
 })
+
+test('brass colour inside the orchestra: rare, spaced, structural, in range and valid', () => {
+  const BAND = ['cornet', 'flugelhorn', 'euphonium', 'tuba']
+  for (const seed of [1, 4, 9]) {
+    const d = createDirector({ seed })
+    let coloured = 0
+    let last = -99
+    for (let i = 0; i < 120; i++) {
+      if (i % 9 === 4) setIntent(d, ['texture', 'ornament', 'foundation'][i % 3])
+      const c = nextCompiled(d)
+      const band = c.plan.tracks.filter((t) => BAND.includes(t.patch))
+      if (c.info.colour) {
+        coloured++
+        assert.ok(i - last >= 3, `colours at least three phrases apart (${last} -> ${i})`)
+        last = i
+        assert.ok(band.length > 0, `${c.info.colour} brings band instruments`)
+        for (const t of band) {
+          const [lo, hi] = RANGES[t.patch]
+          for (const n of t.notes) assert.ok(n[2] >= lo && n[2] <= hi, `${t.patch} ${n[2]}`)
+        }
+      } else assert.equal(band.length, 0, 'no band instruments outside colour moments')
+      assert.equal(validatePhrase(c.plan).ok, true)
+    }
+    assert.ok(coloured >= 8 && coloured <= 40, `seed ${seed}: ${coloured}/120 phrases coloured`)
+    assert.equal(d.diagnostics.length, 0)
+  }
+})

@@ -213,3 +213,23 @@ The director found the synthesized orchestra "too synthetic", approved recorded 
 - Deployment of the pack (web host or APK).
 
 **Committed along with this:** the small player-dynamics control from the rewound interactive-world turns (`CONTROL_PLAYER` in `src/audio/engine.js` and `src/shared/ids.js`), because it shares the engine file and is covered by the tests. The rest of that work (`src/game/`, `src/gpu/`, `docs/design-cards/conducting-the-world.md`) stays uncommitted.
+
+## 2026-12-05 — Brass band as colour inside the orchestra (director decision)
+
+The director chose "colour in orchestra" for the brass band.
+
+- **Four colours** in `src/music/orchestrator.js`:
+  - chorale: a soft band hymn replaces the pad;
+  - solo: flugelhorn or cornet takes the melody;
+  - low: tuba doubles the bass and a euphonium takes the counter-line;
+  - fanfare: band chorale plus cornet pulses.
+- **The director chooses them structurally,** with seeded probabilities tilted by realm and intent:
+  - fanfare at realm crossings;
+  - chorale at reprises and breathing phrases in Vault and Lumen;
+  - low brass in tier-2 developments;
+  - occasional solos in varied themes.
+
+  Foundation favours low, Texture chorale, Ornament solo.
+- **Kept rare:** colours are at least three phrases apart, about one phrase in five overall (measured 35 of 160). Band instruments never appear outside a colour moment.
+- **The full brass-band ensemble** (`?ensemble=brass`) stays as a development and audition option only, not a player choice.
+- **Measured:** 126 tests; causality 24 of 24; the five-minute journey has six colour moments (solo, solo, fanfare, chorale, low, chorale). Listening is pending.

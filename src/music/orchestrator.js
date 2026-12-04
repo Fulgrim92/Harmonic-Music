@@ -139,6 +139,51 @@ function dynamicsFor(tension, slotBase, tier, role, bars) {
 }
 
 // plan: realized plan with functional tracks. ctx: { familyId, slotBase, arr }.
+// Brass-band colours the orchestra can take on for a phrase:
+//   chorale  a soft band hymn replaces the pad (flugelhorn, tenor horn, euphonium, tuba)
+//   solo     flugelhorn (or cornet) takes the melody alone
+//   low      tuba doubles the bass and a euphonium sings the counter-line
+//   fanfare  band chorale plus short cornet pulses (realm crossings)
+export const COLOURS = ['chorale', 'solo', 'low', 'fanfare']
+
+function bandPad(src, dyn) {
+  const byPatch = new Map()
+  for (const n of src.pad.notes) {
+    const patch = n[2] >= 66 ? 'flugelhorn' : n[2] >= 57 ? 'horn' : n[2] >= 46 ? 'euphonium' : 'tuba'
+    if (!byPatch.has(patch)) byPatch.set(patch, [])
+    byPatch.get(patch).push([n[0], n[1], fit(patch, n[2]), velClamp(n[3] - 4)])
+  }
+  let first = true
+  const out = []
+  for (const [patch, notes] of byPatch) {
+    const t = { role: 'pad', patch, articulation: 'sustain', notes }
+    if (first) { t.dynamics = dyn('pad'); first = false }
+    out.push(t)
+  }
+  return out
+}
+
+function applyColour(tracks, src, colour, dyn) {
+  const replace = (role, add) => {
+    for (let i = tracks.length - 1; i >= 0; i--) if (tracks[i].role === role) tracks.splice(i, 1)
+    tracks.push(...add)
+  }
+  if ((colour === 'chorale' || colour === 'fanfare') && src.pad) replace('pad', bandPad(src, dyn))
+  if (colour === 'fanfare' && src.arp) {
+    const pulses = src.arp.notes.filter((n) => n[0] % (TICKS_PER_BAR / 2) < 30)
+    replace('arp', [{ role: 'arp', patch: 'cornet', articulation: 'staccato', notes: pulses.map((n) => [n[0], Math.min(n[1], 300), fit('cornet', n[2]), velClamp(n[3] - 4)]) }])
+  }
+  if (colour === 'solo' && src.lead) {
+    const notes = src.lead.notes
+    const patch = ['flugelhorn', 'cornet'].find((p) => notes.every((n) => inRange(p, n[2])))
+    if (patch) replace('lead', [{ role: 'lead', patch, articulation: 'legato', dynamics: dyn('lead'), notes: notes.map((n) => n.slice()) }])
+  }
+  if (colour === 'low') {
+    if (src.bass) tracks.push({ role: 'bass', patch: 'tuba', articulation: 'legato', notes: src.bass.notes.map((n) => [n[0], n[1], fit('tuba', n[2]), velClamp(n[3] - 6)]) })
+    if (src.counter) replace('counter', [{ role: 'counter', patch: 'euphonium', articulation: 'legato', dynamics: dyn('counter'), notes: src.counter.notes.map((n) => [n[0], n[1], fit('euphonium', n[2]), n[3]]) }])
+  }
+}
+
 export function orchestrate(plan, ctx) {
   const brass = ctx.ensemble === 'brass'
   const palettes = brass ? BRASS_PALETTES : PALETTES
@@ -246,6 +291,9 @@ export function orchestrate(plan, ctx) {
       }
     }
   }
+
+  // Brass-band colour inside the orchestra (director's choice per phrase).
+  if (ctx.colour && !brass) applyColour(tracks, src, ctx.colour, dyn)
 
   // Percussion, only at structural moments.
   const perc = []

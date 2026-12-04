@@ -2,7 +2,7 @@ import { FAMILIES, FAMILY_ORDER } from './families.js'
 import { cloneSkeleton, applyTransform, repairLead } from './transform.js'
 import { realize, chordSpans } from './arranger.js'
 import { IDIOMS, SKELETON_IDIOMS, applyPlanIdiom } from './idioms.js'
-import { orchestrate } from './orchestrator.js'
+import { orchestrate, tierFor } from './orchestrator.js'
 import { validatePhrase, contourOf } from './validator.js'
 import { compilePhrase } from './score.js'
 import { createRng, rngNext } from './rng.js'
@@ -64,7 +64,7 @@ function clamp(x, lo, hi) {
 export function createDirector({ seed = 1, family = 'lumen', autoTravel = true, movementPhrases = 10, idioms = null, ensemble = 'orchestra' } = {}) {
   if (!FAMILIES[family]) throw new Error(`Unknown family ${family}`)
   return {
-    seed, autoTravel, movementPhrases, forcedIdioms: idioms, recentIdioms: [], ensemble,
+    seed, autoTravel, movementPhrases, forcedIdioms: idioms, recentIdioms: [], ensemble, lastColourPhrase: -99,
     familyId: family, phrasesInFamily: 0, visits: { [family]: 1 }, visitedOrder: [family], revisit: false,
     queue: EXPOSITION.slice(), lastSlot: null,
     phraseIndex: 0, startBar: 0, revision: 0,
@@ -185,6 +185,33 @@ function chooseVariations(d, slotBase, rng, exclude) {
 }
 
 // sparse: 0 normal; 1 thin arrangement; 2 thin and no foreshadowing quote (transition retries).
+// Brass-band colour inside the orchestra: rare, structural, tilted by the realm
+// and the player's intents; never closer than three phrases apart.
+const COLOUR_RULES = [
+  { slots: ['T'], colour: 'fanfare', p: 0.7, minTier: 1 },
+  { slots: ['R'], colour: 'chorale', p: 0.5, families: ['vault', 'lumen'] },
+  { slots: ['C'], colour: 'chorale', p: 0.45, families: ['lumen', 'vault'] },
+  { slots: ['Dev'], colour: 'low', p: 0.45, minTier: 2 },
+  { slots: ['Aq', 'Aa', 'B'], colour: 'solo', p: 0.2, variationsOnly: true },
+]
+const INTENT_COLOUR = { foundation: 'low', texture: 'chorale', ornament: 'solo' }
+
+function chooseColour(d, fam, slot, slotBase, tension, idx, rng, intent) {
+  if (d.ensemble === 'brass' || idx - d.lastColourPhrase < 3) return null
+  const tier = tierFor(tension, slotBase)
+  const favoured = new Set()
+  for (const k of Object.keys(INTENT_COLOUR)) if (k === intent || d.levels[k] > 0) favoured.add(INTENT_COLOUR[k])
+  for (const r of COLOUR_RULES) {
+    if (!r.slots.includes(slotBase)) continue
+    if (r.families && !r.families.includes(fam.id)) continue
+    if (r.minTier && tier < r.minTier) continue
+    if (r.variationsOnly && !slot.endsWith('~')) continue
+    const p = Math.min(0.9, r.p * (favoured.has(r.colour) ? 1.6 : 1))
+    if (rngNext(rng) < p) return r.colour
+  }
+  return null
+}
+
 // Picks at most one idiom per category and at most two per phrase. The first
 // statement of a theme only takes accompaniment or voicing idioms.
 function chooseIdioms(d, fam, slot, slotBase, rng, intent) {
@@ -275,8 +302,9 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
   const ictx = { spans: chordSpans(sk), tonicMidi: sk.tonicMidi, mode: sk.mode, end: sk.bars * TICKS_PER_BAR }
   for (const name of idioms) if (!SKELETON_IDIOMS.includes(name) && applyPlanIdiom(functional, name, ictx)) applied.push(name)
   if (applied.length) functional.meta.transforms = sk.transforms.filter((t) => !applied.includes(t)).concat(applied).slice(-8)
-  const plan = orchestrate(functional, { familyId: fam.id, slotBase, arr, ensemble: d.ensemble })
-  return { slot, slotBase, fam, sk, plan, prev, arr, idioms: applied }
+  const colour = fallbackSlot || sparse ? null : chooseColour(d, fam, slot, slotBase, tension, idx, rng, intent)
+  const plan = orchestrate(functional, { familyId: fam.id, slotBase, arr, ensemble: d.ensemble, colour })
+  return { slot, slotBase, fam, sk, plan, prev, arr, idioms: applied, colour }
 }
 
 // Plans, validates and compiles the next phrase. Commits any pending intent.
@@ -344,7 +372,9 @@ export function nextCompiled(d) {
     index: idx, family: fam.id, realm: fam.realm, slot, intent, transforms: built.sk.transforms.slice(),
     arrangement: built.arr, chords: result.plan.chords.map((c) => c.symbol), warnings: result.warnings, repairs: result.repairs,
     idioms: built.idioms || [],
+    colour: built.colour || null,
   }
+  if (built.colour) d.lastColourPhrase = idx
   d.recentIdioms = (built.idioms || []).concat(d.recentIdioms).slice(0, 3)
   d.log.push({ phrase: idx, startBar: d.startBar, family: fam.id, slot, intent, transforms: built.sk.transforms.slice(), idioms: built.idioms || [] })
   d.startBar += result.plan.bars

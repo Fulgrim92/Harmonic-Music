@@ -32,9 +32,7 @@ Node.js 22 or later. No `npm install`: there are no dependencies.
 
 The game plays real instrument recordings from [VSCO 2 Community Edition](https://versilian-studios.com/vsco-community/) by Versilian Studios (CC0, public domain). They cover strings, woodwinds, brass, harp, timpani, glockenspiel, piano and percussion. The choir, celesta and pads stay synthesized.
 
-Two ensembles play the same compositions:
-- **Orchestra** (the default).
-- **Brass band:** cornets, flugelhorns, tenor horns, euphoniums, trombones, tubas and percussion. Select it with `?ensemble=brass`, the Audition panel, or `npm run render -- --ensemble brass`.
+The orchestra takes on brass-band colour at structural moments: band chorales at reprises, flugelhorn solos, low brass in climaxes, and fanfares at realm crossings. For auditioning, the whole piece can also be played by the brass band alone (`?ensemble=brass`, the Audition panel, or `npm run render -- --ensemble brass`).
 
 The recordings are not in git. Build the pack once:
 
