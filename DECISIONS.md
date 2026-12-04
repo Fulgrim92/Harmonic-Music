@@ -446,7 +446,7 @@ Details: [review packet](docs/reviews/2026-12-05-lean-colour.md), [design card](
 
 - **Replace, don't layer:** both pictures are paid for only during the hand-over (abstraction 0.85–0.97). Above that only the colour field and a plain gradient are drawn.
 - **The colour field is split:** the smooth flow values are rendered at low resolution from baked noise, and the sharp contour lines are made per screen pixel. The ground's reflection reuses the same values.
-- **Readability by brightness:** the field is 40% darker in the lanes on the ground. This is a visual change, pending the director's eye.
+- **Readability by brightness:** the field is 40% darker in the lanes on the ground and, after the director's "do both", in a soft window around the vanishing point where the beings first appear. This is a visual change, pending the director's eye.
 - **Measure per feature:** `?off=` switches and a `?bench=1` table with GPU timestamps where available. Budgets in ms are targets until the Poco fills them in.
 - **Resolution recovers:** a six-rung ladder that drops resolution before detail and steps back up with a doubling back-off. This supersedes "never steps up" from the performance-tiers card.
 

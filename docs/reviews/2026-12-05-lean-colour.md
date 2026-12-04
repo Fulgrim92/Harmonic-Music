@@ -13,7 +13,7 @@ Design card: [lean-colour.md](../design-cards/lean-colour.md). Director request:
    - The flow values f, g go into an `rg16float` target of W/4 × H×0.34: half resolution on each axis, one mirrored half, covering the sky and the ground's reflection.
    - The sky makes zones, contour lines and veins per screen pixel from the filtered values (`fieldColour`).
    - The target is recreated only when the canvas size changes.
-4. **Lane darkening:** on the ground, the field is 40% darker inside the play lanes (soft edge from |X| 0.9 to 1.3).
+4. **Lane darkening:** the field is 40% darker on the ground inside the play lanes (soft edge from |X| 0.9 to 1.3), and in a soft window around the vanishing point covering the far part of the play space, where the beings first appear (added after the director's "do both").
 5. **Toggles and bench** (`src/game/bench.js`, new):
    - `?off=field,place,scenery,stars,beings,grade` turns features off.
    - `?bench=1` runs seven 6 s steps with the rung held, and prints a table in the diagnostics.
@@ -41,8 +41,8 @@ The desktop frame intervals in the bench (33 ms) come from the throttled, hidden
 - **Visual gate (director):**
   - Does the low-resolution field look as sharp as before? Compare with the synesthesia screenshots.
   - Is the hand-over from place to gradient (abstraction 0.85–0.97) invisible?
-  - Do the darker lanes read as a calm road, or as a stain?
+  - Do the darker lanes and the far window read as a calm road and a doorway, or as stains?
 - **Playtest:** whether a step up in resolution is noticeable during play.
 
-## Open question for the director
-Should the lanes also be darkened in the sky near the horizon, where the beings first appear, or only on the ground as now?
+## Director answers
+- Darken the lanes in the sky near the horizon as well as on the ground: "do both". Done. A desktop screenshot at abstraction 1 in the Vault shows a soft, darker window around the vanishing point with no hard edge; it renders without errors.

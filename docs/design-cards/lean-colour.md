@@ -2,13 +2,17 @@
 Milestone: E groundwork (director: "Integriere all", the six techniques borrowed from shipped mobile games)   Status: built; phone measurement and visual gate pending
 
 ## Player experience
-Nothing new to see, except one thing: the colour field is darker in the lanes where the beings arrive, so they stand out at full abstraction. Everything else aims to look the same as before and cost less. On a phone that is struggling, the picture now sharpens again once it recovers, instead of staying soft for the rest of the session.
+Nothing new to see, except one thing: the colour field is darker in the lanes where the beings arrive and in the distance where they first appear, so they stand out at full abstraction. Everything else aims to look the same as before and cost less. On a phone that is struggling, the picture now sharpens again once it recovers, instead of staying soft for the rest of the session.
 
 ## What changes
 1. **Replace, don't layer.** At full abstraction, the place under the colour field is no longer computed. Between abstraction 0.85 and 0.97 the place gives way to a plain gradient (sky above, fogged ground below); above 0.97 only the gradient is drawn under the field. Below 0.85 nothing changes. This is a uniform branch, so it is free when it is not taken.
 2. **Pre-baked noise.** At startup the game computes a 256×256 tileable value-noise texture once, from the seeded PRNG (`src/gpu/noisetex.js`, no downloaded asset). The field reads it with filtered texture lookups instead of computing hashed noise per pixel: 4 lookups at high and medium, 2 at low, instead of 4 noise evaluations of 4 hashes each.
 3. **Smooth part at low resolution, sharp part at full.** The field's two flow values (f, g) are rendered in their own pass into a small `rg16float` texture: half resolution on each axis, and only one half of the mirrored picture. The ground's reflection reads the same texture. That is about 9% of the screen's pixels (desktop arithmetic, not a measurement). The sky pass then makes the colour zones and the thin contour lines per screen pixel from the filtered values, so the lines stay sharp.
-4. **Readability through brightness.** On the ground, the field is dimmed by 40% inside the play lanes (|X| < 1.05, soft edges), scaled by abstraction. The beings' lanes read as a calm, darker road through the colour. *This changes the look and needs your eye.*
+4. **Readability through brightness.** The field is dimmed by 40%, scaled by abstraction, in two places (director: "do both"):
+   - on the ground, inside the play lanes (|X| < 1.05, soft edges), so the lanes read as a calm, darker road through the colour;
+   - in the far part of the play space, where the beings first appear: a soft window around the vanishing point, covering depths beyond about 0.3 of the way to the horizon (from the world's projection).
+
+   *This changes the look and needs your eye.*
 5. **Budgets in ms, toggles to measure them.**
    - `?off=field,place,scenery,stars,beings,grade` turns features off, any combination.
    - `?bench=1` runs a 42 s benchmark: seven steps of 6 s (all on, then each of field / place / scenery / stars / beings off, then all on again to catch thermal drift). It measures 4 s of each step after a 2 s settle, pins the graphics level, and shows a table in the diagnostics: frame p50/p95, share of frames over 20 ms and, where the browser offers GPU timestamps, GPU ms of the field pass and the main pass.

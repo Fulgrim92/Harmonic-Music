@@ -227,14 +227,18 @@ fn place(uv: vec2f, x: f32, y: f32, fogC: vec3f, detail: bool) -> vec3f {
   var placeK = 1.0 - sstep(0.85, 0.97, ab);
   if ((off & 2u) != 0u) { placeK = 0.0; }
   var base = mix(u.top.rgb * 1.6, u.top.rgb * 0.35, clamp(y * 1.7, 0.0, 1.0));
-  var laneK = 0.0;
+  // The far part of the play space (src/game/world.js project()), where the
+  // beings first appear: preq is the nearest perspective at which this pixel
+  // is still inside |x|, |y| <= 1; small values are deep in the distance.
+  let preq = max(2.0 * abs(x) / (0.85 * u.aspect), max(y / 0.35, -y / 0.4));
+  var laneK = sstep(0.45, 0.2, preq);
   if (y < 0.0) {
     let p = -2.5 * y;
     let dd = (1.0 / p - 0.9) / 6.0;
     base = mix(u.ground.rgb * 1.3, fogC, 1.0 - exp(-max(dd, 0.0) * (0.9 + 2.6 * mist()))) + fogC * 0.25 * exp(y * 30.0);
     // The play lanes on the ground (|X| < 1.05 in the world), where the beings arrive.
     let X = (v.uv.x * 2.0 - 1.0) / (p * 0.85);
-    laneK = sstep(1.3, 0.9, abs(X));
+    laneK = max(laneK, sstep(1.3, 0.9, abs(X)));
   }
   var col = base;
   if (placeK > 0.001) { col = mix(base, place(v.uv, x, y, fogC, detail), placeK); }
