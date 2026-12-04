@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createScenery, updateScenery, writeScenery, SCN_FLOATS, SCN_TREE, SCN_ARCH, SCN_SHARD, SCN_DUST, SCN_FILAMENT, CLEAR_X } from '../src/game/scenery.js'
+import { createScenery, updateScenery, writeScenery, SCN_FLOATS, SCN_TREE, SCN_ARCH, SCN_SHARD, SCN_DUST, SCN_FILAMENT, SCN_TUFT, SCN_FIREFLY, CLEAR_X } from '../src/game/scenery.js'
 
 const SR = 48000
 const FRAME = SR / 60
@@ -22,8 +22,8 @@ function run(phrases, { seed = 1, dynamics = 0.5, onFrame } = {}) {
 }
 
 function instances(s) {
-  const out = new Float32Array(64 * SCN_FLOATS)
-  const n = writeScenery(s, out, 64)
+  const out = new Float32Array(96 * SCN_FLOATS)
+  const n = writeScenery(s, out, 96)
   const list = []
   for (let i = 0; i < n; i++) {
     const o = i * SCN_FLOATS
@@ -108,7 +108,7 @@ test('the play lanes stay clear except for the nave arches and dust', () => {
     const s = run(Array.from({ length: 8 }, () => ({ realm, seconds: 8 })))
     for (const e of instances(s)) {
       if (e.kind === SCN_ARCH) assert.equal(e.x, 0)
-      else if (e.kind === SCN_TREE || e.kind === SCN_SHARD || e.kind === SCN_FILAMENT) assert.ok(Math.abs(e.x) >= CLEAR_X, `${realm} kind ${e.kind} at ${e.x}`)
+      else if (e.kind === SCN_TREE || e.kind === SCN_SHARD || e.kind === SCN_FILAMENT || e.kind === SCN_TUFT || e.kind === SCN_FIREFLY) assert.ok(Math.abs(e.x) >= CLEAR_X, `${realm} kind ${e.kind} at ${e.x}`)
       else assert.equal(e.kind, SCN_DUST)
     }
   }
@@ -117,7 +117,7 @@ test('the play lanes stay clear except for the nave arches and dust', () => {
 test('instances are finite, bounded and faded at both ends', () => {
   const s = run([...forest(3), { realm: 'genesis', seconds: 20 }, { realm: 'cathedral', seconds: 20 }])
   const list = instances(s)
-  assert.ok(list.length <= 64)
+  assert.ok(list.length <= 96)
   for (const e of list) {
     for (const v of e.raw) assert.ok(Number.isFinite(v))
     assert.ok(e.alpha > 0 && e.alpha <= 1)
@@ -132,6 +132,17 @@ test('the first phrase heard sets the place at once, even after idling', () => {
   updateScenery(s, 5 * SR, { index: 0, realm: 'forest', family: 'river' }, 80, 0.5)
   const list = instances(s)
   assert.ok(list.filter((e) => e.kind === SCN_TREE).length >= 6)
-  assert.equal(list.filter((e) => e.kind === SCN_DUST).length, 0)
+  assert.ok(list.every((e) => e.raw[10] === 1), 'nothing left from Genesis')
   assert.ok(Math.min(...list.map((e) => e.d)) < 0.3, 'trees close by, not only at the horizon')
+})
+
+test('every realm has air, ground detail close by, and the forest has fireflies', () => {
+  for (const realm of ['genesis', 'forest', 'cathedral']) {
+    const list = instances(run(Array.from({ length: 4 }, () => ({ realm, seconds: 8 }))))
+    assert.ok(list.some((e) => e.kind === SCN_DUST), `${realm} air`)
+    assert.ok(list.some((e) => e.kind === SCN_TUFT && e.d < 0.5), `${realm} ground detail near`)
+    assert.ok(list.length < 96, `${realm} stays under the cap: ${list.length}`)
+  }
+  const forest = instances(run(Array.from({ length: 8 }, () => ({ realm: 'forest', seconds: 8 }))))
+  assert.ok(forest.some((e) => e.kind === SCN_FIREFLY))
 })

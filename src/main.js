@@ -1,9 +1,10 @@
 import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelIntent, requestTravel, cancelTravel, INTENTS } from './music/director.js'
 import { createScheduler, scheduleUntil, soundingAt, soundingInto } from './music/scheduler.js'
 import { chordAt } from './music/score.js'
-import { createWorld, updateWorld, writeInstances, unproject, ACTION_STRIDE, ACTION_INTENT, ACTION_CANCEL, ACTION_TRAVEL, ACTION_CANCEL_TRAVEL, ACTION_HARMONY, ACTION_PREVIEW, ACTION_CHOSEN, KIND_INTENT, KIND_FOUNDATION, KIND_TEXTURE, KIND_ORNAMENT } from './game/world.js'
+import { KIND_GATE, createWorld, updateWorld, writeInstances, unproject, ACTION_STRIDE, ACTION_INTENT, ACTION_CANCEL, ACTION_TRAVEL, ACTION_CANCEL_TRAVEL, ACTION_HARMONY, ACTION_PREVIEW, ACTION_CHOSEN, KIND_INTENT, KIND_FOUNDATION, KIND_TEXTURE, KIND_ORNAMENT } from './game/world.js'
 import { createRenderer, drawFrame, MAX_SPRITES, SPRITE_FLOATS, MAX_SCENERY, SKY_FLOATS, GRADE_FLOATS } from './gpu/renderer.js'
-import { createScenery, updateScenery, writeScenery, SCN_FLOATS } from './game/scenery.js'
+import { createScenery, updateScenery, writeScenery, SCN_FLOATS, REALMS } from './game/scenery.js'
+import { createTutorial, updateTutorial } from './game/tutorial.js'
 import { createCues, updateCues } from './game/cues.js'
 import { FAMILIES, FAMILY_ORDER } from './music/families.js'
 import { nearestPcPitch } from './music/theory.js'
@@ -110,6 +111,50 @@ const graded = new Float32Array(9) // top, glow, ground after hue, light and war
 const GOLD = [1.0, 0.78, 0.45]
 // Review aid: ?cue=riser|hit|drop|lift|pedal|amen applies that technique's visuals to every phrase.
 const CUE_FORCE = PARAMS.get('cue')
+// Landmarks: the current realm's, plus the next realm's rising as a journey nears.
+const landmarks = new Float32Array(3)
+const landmarkTarget = new Float32Array(3)
+// The tutorial is the first minute of play; it runs once unless ?tutorial=1.
+const TUTORIAL_KEY = 'qualia.tutorialDone'
+let tutorial = null
+let hintId = -1
+let hintTimer = 0
+
+function tutorialWanted() {
+  if (PARAMS.get('tutorial') === '1') return true
+  if (PARAMS.get('tutorial') === '0') return false
+  try { return localStorage.getItem(TUTORIAL_KEY) !== '1' } catch { return true }
+}
+
+// Crossfades the hint line when the tutorial's text changes.
+function showHint() {
+  if (tutorial === null || tutorial.textId === hintId) return
+  hintId = tutorial.textId
+  ui.hint.classList.remove('show')
+  clearTimeout(hintTimer)
+  if (tutorial.text === null) return
+  hintTimer = setTimeout(() => {
+    ui.hint.textContent = tutorial.text
+    ui.hint.classList.add('show')
+  }, 450)
+}
+
+function updateLandmarks(info, dt) {
+  for (let i = 0; i < 3; i++) landmarkTarget[i] = scenery.weights[i]
+  const d = audio !== null ? audio.director : null
+  if (d !== null && info !== null) {
+    let amount = 0
+    if (d.travelTarget || info.slot === 'T') amount = 1
+    else if (world !== null) for (let i = 0; i < world.kind.length; i++) if (world.kind[i] === KIND_GATE && world.state[i] === 1) { amount = 0.4; break }
+    if (amount > 0) {
+      const nextFam = d.travelTarget || FAMILY_ORDER[(FAMILY_ORDER.indexOf(info.family) + 1) % FAMILY_ORDER.length]
+      const r = REALMS.indexOf(FAMILIES[nextFam].realm)
+      if (r >= 0) landmarkTarget[r] = Math.max(landmarkTarget[r], amount)
+    }
+  }
+  const k = 1 - Math.exp(-dt * 0.5)
+  for (let i = 0; i < 3; i++) landmarks[i] += (landmarkTarget[i] - landmarks[i]) * k
+}
 const cueInfo = { index: -1, emotion: 'serene', technique: null }
 
 // Rotates the hue of src[so..so+2] by angle about the grey axis into dst[do..do+2].
@@ -588,6 +633,14 @@ function frame(t) {
     const offerGate = !d.baseline && d.phrasesInFamily >= 6 && !d.travelTarget
     updateWorld(world, heard, ahead, ok ? worldPhrase : null, offerGate, input)
     if (!d.baseline) handleWorldActions(heard / a.sr)
+    if (tutorial !== null) {
+      updateTutorial(tutorial, heard / a.sr, world)
+      showHint()
+      if (tutorial.finished && tutorial.active) {
+        tutorial.active = false
+        try { localStorage.setItem(TUTORIAL_KEY, '1') } catch {}
+      }
+    }
     // Live dynamics from the conductor's height and hold.
     if (Math.abs(world.dynamics - lastDynSent) > 0.02 && t - lastDynAt > 60) {
       lastDynSent = world.dynamics
@@ -644,6 +697,8 @@ function frame(t) {
       skyData[16 + c] = scenery.weights[c]
     }
     skyData[19] = scenery.travel
+    updateLandmarks(info, Math.min(0.1, frameDt / 1000))
+    for (let c = 0; c < 3; c++) skyData[20 + c] = landmarks[c]
     let grade = null
     if (cues.flash > 0.003 || cues.vignette > 0.01 || cues.dim < 0.995) {
       gradeData[0] = skyData[2]
@@ -720,8 +775,7 @@ ui.start.addEventListener('click', async () => {
       ui.conductor.classList.remove('hidden')
       renderConductor()
     }
-    ui.hint.classList.add('show')
-    setTimeout(() => ui.hint.classList.remove('show'), 7000)
+    tutorial = createTutorial({ active: !audio.director.baseline && tutorialWanted() })
   } catch (err) {
     caps.audioError = String(err && err.message ? err.message : err)
     showNote(`Audio could not start: ${caps.audioError}`)

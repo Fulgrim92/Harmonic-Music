@@ -77,6 +77,7 @@ URL options:
 - `&grow=1` shows each realm fully grown (review aid; `&grow=0` shows it bare).
 - `&scenery=0` turns the realm scenery off (for A/B frame timing on the phone).
 - `&cue=riser|hit|drop|lift|pedal|amen` shows that film technique's visuals on every phrase (review aid; the music is unchanged).
+- `&tutorial=1` replays the in-world tutorial (it runs once, then is remembered); `&tutorial=0` skips it.
 
 ## Testing on the phone (Poco X3 NFC)
 

@@ -12,15 +12,16 @@ import { SCN_FLOATS } from '../game/scenery.js'
 
 export const MAX_SPRITES = 128
 export const SPRITE_FLOATS = 12
-export const MAX_SCENERY = 64
-export const SKY_FLOATS = 20
+export const MAX_SCENERY = 96
+export const SKY_FLOATS = 24
 export const GRADE_FLOATS = 8
 
-// Shared by the sky and scenery shaders (80 bytes): time, pulse, aspect,
+// Shared by the sky and scenery shaders (96 bytes): time, pulse, aspect,
 // energy; sky top, horizon glow, ground colours; realm weights
-// (genesis, forest, cathedral) and the travelled distance in w.
+// (genesis, forest, cathedral) and the travelled distance in w; landmark
+// weights (the current realm's, plus the next realm's when a journey nears).
 const U_WGSL = /* wgsl */ `
-struct U { time: f32, pulse: f32, aspect: f32, energy: f32, top: vec4f, glow: vec4f, ground: vec4f, rw: vec4f }
+struct U { time: f32, pulse: f32, aspect: f32, energy: f32, top: vec4f, glow: vec4f, ground: vec4f, rw: vec4f, lm: vec4f }
 @group(0) @binding(0) var<uniform> u: U;
 fn h1(n: f32) -> f32 { return fract(sin(n * 127.1) * 43758.5453); }
 fn h2(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
@@ -61,9 +62,54 @@ fn ridge(x: f32, far: f32) -> f32 {
   col += u.glow.rgb * smoothstep(0.985, 1.0, n) * 0.6 * clamp(y * 4.0, 0.0, 1.0);
   if (y >= 0.0) {
     // Two ridge layers with rim light, then low mist.
+    // Light shafts fanning up from the horizon glow; they swell with the music.
+    let ang = atan2(y + 0.03, x);
+    let shafts = pow(n1(ang * 14.0 + u.time * 0.04), 4.0) * exp(-length(vec2f(x, y)) * 2.2) * (0.45 * u.rw.x + 0.15 * u.rw.y + 0.4 * u.rw.z) * (0.6 + 0.7 * u.pulse);
+    col += u.glow.rgb * shafts * 0.5;
+    // Genesis: a large, soft, low sun.
+    let sd = length(vec2f(x - 0.1 * min(u.aspect, 1.0), y - 0.02));
+    col += (u.glow.rgb * 1.1 + vec3f(0.2)) * u.rw.x * (sstep(0.045, 0.03, sd) * 0.4 + exp(-sd * 12.0) * 0.2);
+    // Forest: slow aurora curtains hanging from a drifting band.
+    let band = 0.3 + 0.05 * sin(x * 1.9 + u.time * 0.07) + 0.025 * sin(x * 5.3 - u.time * 0.11);
+    let hang = select(exp(-(y - band) * 60.0), exp(-(band - y) * 9.0), y < band);
+    let stripes = 0.55 + 0.45 * sin(x * 23.0 + n1(x * 4.0 + u.time * 0.05) * 6.0);
+    col += u.glow.rgb * vec3f(0.8, 1.15, 0.9) * hang * stripes * (0.7 + 0.3 * sin(u.time * 0.2 + x)) * 0.2 * u.rw.y * sstep(0.03, 0.14, y);
+    // Cathedral: a huge, slowly turning ring of stars, a rose window in the sky.
+    let rc = vec2f(x, y - 0.33);
+    let rr = length(rc);
+    let R1 = 0.12 + 0.1 * min(u.aspect, 1.0);
+    var ring = exp(-abs(rr - R1) * 500.0) * 0.12 + exp(-abs(rr - R1 * 0.55) * 500.0) * 0.08;
+    for (var j = 0; j < 2; j++) {
+      let rad = select(R1, R1 * 0.55, j == 1);
+      let cnt = select(24.0, 12.0, j == 1);
+      let turn = select(0.015, -0.025, j == 1) * u.time;
+      let cell = (atan2(rc.y, rc.x) + turn) / 6.2832 * cnt;
+      let arc = (fract(cell) - 0.5) * 6.2832 * rad / cnt;
+      let dd = length(vec2f(arc, rr - rad));
+      ring += exp(-dd * dd * 40000.0) * (0.7 + 0.3 * sin(u.time * 1.5 + floor(cell) * 2.1));
+    }
+    col += (u.glow.rgb + vec3f(0.2)) * ring * 0.6 * u.rw.z;
     let rf = ridge(x, 1.0);
     let rn = ridge(x, 0.0);
     col = mix(col, mix(fogC, u.ground.rgb, 0.3) + u.glow.rgb * 0.3 * exp(-max(rf - y, 0.0) * 140.0), sstep(0.0015, -0.0015, y - rf));
+    // Landmarks on the horizon. The next realm's rises before the journey.
+    let silC = mix(fogC, u.ground.rgb, 0.65);
+    let beam = exp(-abs(x) * 50.0) * (1.0 - smoothstep(0.0, 0.42 * u.lm.x + 0.001, y)) * u.lm.x;
+    col += (u.glow.rgb + vec3f(0.2)) * beam * 0.55;
+    let ty = y + (1.0 - u.lm.y) * 0.3;
+    let trunk = step(0.0, ty) * step(ty, 0.13) * sstep(0.002, -0.002, abs(x) - (0.008 + 0.04 * max(0.0, 0.03 - ty)));
+    let cq = vec2f(x / 0.15, (ty - 0.17) / 0.07);
+    let canopy = sstep(1.03, 0.97, length(cq) + 0.12 * n1(atan2(cq.y, cq.x) * 5.0 + 3.0));
+    let tree = max(trunk, canopy) * u.lm.y;
+    let lcell = vec2f(x * 110.0, ty * 110.0);
+    let lantern = step(0.9, h2(floor(lcell))) * sstep(0.32, 0.05, length(fract(lcell) - 0.5)) * canopy * u.lm.y;
+    col = mix(col, silC, tree) + u.glow.rgb * lantern * (0.3 + 0.4 * u.pulse);
+    let sy = y + (1.0 - u.lm.z) * 0.34;
+    let sw = 0.03 * (1.0 - sy / 0.32);
+    let side = 0.016 * (1.0 - sy / 0.17);
+    let spireD = min(abs(x) - sw, abs(abs(x) - 0.06) - side);
+    let spire = step(0.0, sy) * sstep(0.002, -0.002, spireD) * u.lm.z;
+    col = mix(col, silC, spire) + u.glow.rgb * exp(-abs(spireD) * 300.0) * step(0.0, sy) * step(sy, 0.32) * 0.25 * u.lm.z;
     col = mix(col, mix(fogC, u.ground.rgb, 0.68) + u.glow.rgb * 0.2 * exp(-max(rn - y, 0.0) * 220.0), sstep(0.0015, -0.0015, y - rn));
     col += fogC * 0.25 * exp(-y * 40.0);
   } else {
@@ -98,7 +144,8 @@ fn ridge(x: f32, far: f32) -> f32 {
   // Horizon glow follows the music.
   let glow = exp(-abs(y) * 9.0) * (0.4 + 0.6 * u.pulse + 0.25 * u.energy);
   col += u.glow.rgb * glow * 0.45;
-  return vec4f(tone(col), 1.0);
+  // A whisper of noise removes banding in the gradients on phone screens.
+  return vec4f(tone(col) + (h2(v.pos.xy) - 0.5) / 255.0, 1.0);
 }
 `
 
@@ -113,11 +160,18 @@ struct VO { @builtin(position) p: vec4f, @location(0) lp: vec2f, @location(1) k:
   let c = corners[vi];
   let persp = 1.0 / (0.9 + 6.0 * pos.z);
   let kind = i32(ext.z + 0.5);
-  let py = pos.y + (c.y + 1.0) * ext.y * pos.w;
-  var cx = pos.x * persp * 0.85;
+  var bx = pos.x;
+  var by = pos.y;
+  if (kind == 6) {
+    // Fireflies wander.
+    bx += 0.06 * sin(u.time * 0.6 + misc.x * 11.0);
+    by += 0.08 * sin(u.time * 0.9 + misc.x * 17.0);
+  }
+  let py = by + (c.y + 1.0) * ext.y * pos.w;
+  var cx = bx * persp * 0.85;
   if (kind == 1) {
     // Arches span the nave in world units.
-    cx = (pos.x + c.x * ext.x * pos.w) * persp * 0.85;
+    cx = (bx + c.x * ext.x * pos.w) * persp * 0.85;
   } else {
     // Everything else keeps its own proportions on any screen.
     cx += c.x * ext.x * pos.w * persp * 0.75 / u.aspect;
@@ -126,7 +180,7 @@ struct VO { @builtin(position) p: vec4f, @location(0) lp: vec2f, @location(1) k:
   o.p = vec4f(cx, ${HORIZON_CLIP_Y} + (py * 0.75 - 0.05) * persp, 0.0, 1.0);
   o.lp = vec2f(c.x * ext.x, (c.y + 1.0) * ext.y);
   o.k = vec4f(ext.z, ext.w, misc.x, misc.y);
-  o.m = vec4f(pos.z, c.x, c.y, 0.0);
+  o.m = vec4f(pos.z, c.x, c.y, misc.z);
   return o;
 }
 
@@ -245,11 +299,54 @@ fn archD(q: vec2f, w: f32, hs: f32, r: f32) -> f32 {
     let fade = sstep(topY, topY - 1.2, p.y);
     let bud = p - vec2f(off, topY);
     e = u.glow.rgb * ((exp(-dx * 70.0) * 0.6 + exp(-dx * 9.0) * 0.12) * fade + exp(-dot(bud, bud) * 40.0) * (0.8 + 0.2 * sin(t * 2.0 + va * 5.0)));
+  } else if (kind == 5) {
+    // Ground detail close by: reeds (forest), floor crystals (cathedral), pebbles (genesis).
+    let realm = i32(v.m.w + 0.5);
+    if (realm == 1) {
+      var dm = 1000.0;
+      var tipE = 0.0;
+      for (var i = 0; i < 5; i++) {
+        let fi = f32(i);
+        let bx = (fi - 2.0) * 0.12 + 0.05 * sin(va * 13.0 + fi * 3.1);
+        let h = 0.5 + 0.5 * fract(sin(va * 91.0 + fi * 7.7) * 43758.5);
+        let bend = (0.22 + 0.15 * sin(fi * 2.0 + va * 5.0)) * select(-1.0, 1.0, fi >= 2.0) + 0.05 * sin(t * 1.1 + fi + va * 9.0);
+        let yy = clamp(p.y / h, 0.0, 1.0);
+        let d = select(1000.0, abs(p.x - (bx + bend * yy * yy * h)) - 0.03 * (1.0 - yy), p.y <= h);
+        dm = min(dm, d);
+        let tp = p - vec2f(bx + bend * h, h);
+        tipE += exp(-dot(tp, tp) * 900.0);
+      }
+      a = sstep(0.01, -0.01, dm);
+      e = u.glow.rgb * tipE * 0.6;
+    } else if (realm == 2) {
+      for (var i = 0; i < 3; i++) {
+        let fi = f32(i);
+        let h = 0.35 + 0.6 * fract(sin(va * 57.0 + fi * 5.3) * 43758.5);
+        let q = p - vec2f((fi - 1.0) * 0.22, h * 0.5);
+        let m = abs(q.x + q.y * 0.15 * (fi - 1.0)) / 0.075 + abs(q.y) / (h * 0.5);
+        a = max(a, sstep(1.03, 0.97, m) * 0.55);
+        e += u.glow.rgb * (exp(-abs(m - 1.0) * 18.0) * 0.4 + max(0.0, 1.0 - m) * 0.25);
+      }
+    } else {
+      for (var i = 0; i < 3; i++) {
+        let fi = f32(i);
+        let m = length((p - vec2f((fi - 1.0) * 0.3 + 0.08 * sin(va * 9.0 + fi), 0.05)) / vec2f(0.11, 0.05));
+        a = max(a, sstep(1.03, 0.97, m) * 0.7);
+        e += (u.glow.rgb + vec3f(0.15)) * (exp(-abs(m - 1.0) * 10.0) * 0.25 + max(0.0, 1.0 - m) * 0.3);
+      }
+    }
+  } else if (kind == 6) {
+    // Firefly: warm, blinking, unlike the melody's lights.
+    let r2 = dot(p, p);
+    let blink = pow(0.5 + 0.5 * sin(t * 1.7 + va * 40.0), 3.0);
+    e = vec3f(1.0, 0.82, 0.4) * (exp(-r2 * 12.0) * 0.9 + exp(-r2 * 2.5) * 0.12) * (0.2 + 0.8 * blink);
   } else {
     // Luminous dust.
     let r2 = dot(p, p);
     e = (u.glow.rgb + vec3f(0.3)) * exp(-r2 * 5.0) * (0.55 + 0.45 * sin(t * 1.3 + va * 40.0));
   }
+  // The world breathes with the music: light brightens on note onsets.
+  e *= 0.8 + 0.6 * u.pulse;
   // Fade everything to zero at the quad border, so no glow is ever cut off square.
   let border = (1.0 - smoothstep(0.88, 1.0, abs(v.m.y))) * (1.0 - smoothstep(0.85, 1.0, v.m.z));
   let alpha = v.k.w * border;
@@ -331,9 +428,18 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f, @location(1) co
   } else if (k == 4) {
     // Melody mote.
     a = exp(-r * r * 12.0) + 0.25 * exp(-r * 4.0);
-  } else {
+  } else if (k == 5) {
     // Conductor.
     a = 1.4 * exp(-r * r * 18.0) + 0.35 * exp(-r * 2.5);
+  } else if (k == 6) {
+    // Spark of a chosen being.
+    a = exp(-r * r * 14.0) + 0.4 * exp(-r * 3.5);
+  } else if (k == 7) {
+    // Ripple of a touched note.
+    a = exp(-abs(r - 1.0) * 14.0) * 0.9;
+  } else {
+    // The conductor's trail.
+    a = exp(-r * r * 8.0) * 0.6;
   }
   // Highlight: the being the conductor is reaching for (or a held conductor).
   a += v.misc.y * 0.8 * exp(-abs(r - 1.15 - 0.05 * sin(t * 8.0)) * 14.0);

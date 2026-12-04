@@ -346,3 +346,28 @@ Details: [review packet](docs/reviews/2026-12-05-score-driven-cues.md), [design 
 - Frame timing.
 - Lift, drop, pedal and amen in the browser.
 - The visual gate.
+
+## 2026-12-05 — Tutorial in the world, effects and a fuller environment
+
+Details: [review packet](docs/reviews/2026-12-05-tutorial-effects-environment.md), [design card](docs/design-cards/tutorial-and-effects.md).
+
+**Decisions**
+
+- **The tutorial is the first minute of play,** with no screens or buttons. One line at a time, and the world rings what the line names. Steps end on the action and give up after a while. It runs once (`localStorage`); `?tutorial=1` and `?tutorial=0` override.
+- **First-time captions explain each being's musical effect** after it is chosen, and the first gate. Steps pause while a caption is up, so no line is skipped.
+- **Effects are bound to musical moments:** sparks on the chosen downbeat, ripples on the harmony note's own frame, and a trail for gesture.
+- **The environment is layered:** air, ground detail, scenery, landmarks, sky features and shafts.
+  - **Continuity:** the next realm's landmark rises on the horizon before the journey.
+  - **Music:** scenery light breathes with note onsets.
+  - **Within budget:** scenery quads at most 96, everything else analytic in the sky shader.
+- **Every piece of a scenery row shares one depth,** so the ring stays in drawing order.
+
+**Measured:**
+- 169 tests.
+- Browser: the tutorial advances on steering; screenshots of all three realms; no console errors.
+- `index.html` 283,533 bytes raw.
+
+**Unverified:**
+- Frame timing. The sky shader is heavier; the phone measurement is now the priority.
+- Effects, foreshadowing and the later tutorial steps watched live.
+- The playtest and visual gates.

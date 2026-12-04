@@ -134,3 +134,41 @@ test('the world is deterministic for a seed and input', () => {
   const b = simulate(20, steer).log.map((e) => [e.type, e.a, e.b])
   assert.deepEqual(a, b)
 })
+
+test('a chosen being bursts into sparks on its downbeat; a touched mote ripples on its note', async () => {
+  const { KIND_SPARK, KIND_RIPPLE, KIND_TRAIL } = await import('../src/game/world.js')
+  const probe = simulate(30, idle).w
+  const target = []
+  for (let i = 0; i < probe.kind.length; i++) if (probe.inGroup[i]) target.push({ x: probe.x[i], y: probe.y[i] })
+  const g = target[0]
+  const { w, log } = simulate(30, () => ({ x: g.x, y: g.y, active: true, held: false }))
+  const chosen = log.find((e) => e.type === ACTION_CHOSEN)
+  assert.ok(chosen)
+  // Sparks were born on the chosen frame, at the being.
+  const born = [...w.spBorn].filter((b) => Number.isFinite(b))
+  assert.ok(born.length >= 12)
+  assert.ok(born.some((b) => Math.abs(b - (chosen.ahead - 0.05 * SR)) < FRAME + 1))
+  // A ripple starts on its note's frame, never earlier.
+  const steerMotes = (t, ww) => {
+    let best = -1
+    let bestT = Infinity
+    for (let i = 0; i < ww.kind.length; i++) {
+      if (ww.state[i] !== 1 || ww.kind[i] !== KIND_MOTE) continue
+      const dt = ww.arrive[i] - ww.lastFrame
+      if (dt > 0 && dt < bestT) { bestT = dt; best = i }
+    }
+    return best < 0 ? { x: 0, y: 0, active: true, held: false } : { x: ww.x[best], y: ww.y[best], active: true, held: false }
+  }
+  const m = simulate(20, steerMotes)
+  const harmonyFrames = m.log.filter((e) => e.type === ACTION_HARMONY).map((e) => e.a)
+  for (const s of m.w.rpStart) if (Number.isFinite(s)) assert.ok(harmonyFrames.includes(s))
+  // Effects are drawn, bounded and finite, with the conductor still last.
+  const out = new Float32Array(128 * 12)
+  const n = writeInstances(m.w, m.w.lastFrame, out, 128, new Float32Array(18).fill(1), 1)
+  const kinds = new Set()
+  for (let i = 0; i < n; i++) { kinds.add(out[i * 12 + 8]); for (let k = 0; k < 12; k++) assert.ok(Number.isFinite(out[i * 12 + k])) }
+  assert.ok(kinds.has(KIND_TRAIL), 'a moving conductor leaves a trail')
+  assert.equal(out[(n - 1) * 12 + 8], 5)
+  void KIND_SPARK
+  void KIND_RIPPLE
+})

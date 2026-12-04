@@ -16,6 +16,10 @@ export const KIND_ORNAMENT = 2
 export const KIND_GATE = 3
 export const KIND_MOTE = 4
 export const KIND_CONDUCTOR = 5
+// Effect sprites (drawn by the same sprite shader).
+export const KIND_SPARK = 6
+export const KIND_RIPPLE = 7
+export const KIND_TRAIL = 8
 export const KIND_INTENT = ['foundation', 'texture', 'ornament']
 
 export const ACTION_INTENT = 1 // [type, kind]
@@ -40,6 +44,13 @@ const BURST_SECONDS = 0.7
 const LANES = [-0.64, 0, 0.64]
 const KIND_HEIGHT = [-0.55, 0.05, 0.6]
 const GATE_POS = [0, -0.92]
+const TRAIL_N = 10
+const TRAIL_STEP = 0.035 // seconds between trail samples
+const SPARK_N = 48
+const SPARKS_PER_CHOICE = 12
+const SPARK_SECONDS = 0.9
+const RIPPLE_N = 8
+const RIPPLE_SECONDS = 0.6
 
 export const HORIZON_CLIP_Y = -0.16
 
@@ -80,6 +91,13 @@ export function createWorld({ seed = 1, sampleRate = 48000 } = {}) {
     dynamics: 0.5,
     actions: new Float64Array(ACTION_CAP * ACTION_STRIDE), actionCount: 0,
     stats: { chosen: 0, harmonies: 0, motes: 0, groups: 0 },
+    // Tutorial emphasis: bit k rings every sprite of kind k (5 = the conductor).
+    emphasis: 0,
+    // Effects: the conductor's trail, sparks of a chosen being, ripples of touched notes.
+    trailX: new Float32Array(TRAIL_N), trailY: new Float32Array(TRAIL_N), trailT: new Float64Array(TRAIL_N).fill(-Infinity), trailHead: 0,
+    spX: new Float32Array(SPARK_N), spY: new Float32Array(SPARK_N), spVX: new Float32Array(SPARK_N), spVY: new Float32Array(SPARK_N),
+    spBorn: new Float64Array(SPARK_N).fill(-Infinity), spKind: new Uint8Array(SPARK_N), spHead: 0,
+    rpX: new Float32Array(RIPPLE_N), rpY: new Float32Array(RIPPLE_N), rpStart: new Float64Array(RIPPLE_N).fill(-Infinity), rpHead: 0,
   }
 }
 
@@ -135,6 +153,12 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
     w.cy += (-0.35 - w.cy) * k
   }
   w.held = !!input.held
+  if (now - w.trailT[(w.trailHead + TRAIL_N - 1) % TRAIL_N] >= TRAIL_STEP * sr) {
+    w.trailX[w.trailHead] = w.cx
+    w.trailY[w.trailHead] = w.cy
+    w.trailT[w.trailHead] = now
+    w.trailHead = (w.trailHead + 1) % TRAIL_N
+  }
   const deliberate = now - w.touchedAt < ACTIVE_SECONDS * sr
   // Player dynamics: reaching higher opens the orchestra up; holding swells it.
   const targetDyn = Math.max(0, Math.min(1, 0.5 + 0.3 * w.cy + (w.held ? 0.18 : 0)))
@@ -237,6 +261,18 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
           w.state[i] = 2
           emit(w, ACTION_CHOSEN, w.kind[i])
           w.stats.chosen++
+          for (let k = 0; k < SPARKS_PER_CHOICE; k++) {
+            const j = w.spHead
+            w.spHead = (w.spHead + 1) % SPARK_N
+            const a = (k / SPARKS_PER_CHOICE + 0.3 * rngNext(w.rng)) * Math.PI * 2
+            const v = 0.5 + 0.6 * rngNext(w.rng)
+            w.spX[j] = w.x[i]
+            w.spY[j] = w.y[i]
+            w.spVX[j] = Math.cos(a) * v
+            w.spVY[j] = Math.sin(a) * v
+            w.spBorn[j] = now
+            w.spKind[j] = w.kind[i]
+          }
         }
       }
     }
@@ -255,6 +291,11 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
           w.state[i] = 2
           emit(w, ACTION_HARMONY, w.arrive[i], w.pitch[i])
           w.stats.harmonies++
+          // The ring starts on the note itself, not when it is decided.
+          w.rpX[w.rpHead] = w.x[i]
+          w.rpY[w.rpHead] = w.y[i]
+          w.rpStart[w.rpHead] = w.arrive[i]
+          w.rpHead = (w.rpHead + 1) % RIPPLE_N
         }
       } else if (lead <= 0) w.decided[i] = 1
     }
@@ -302,11 +343,37 @@ export function writeInstances(w, now, out, maxInstances, palette, time) {
         d = 0
       }
       if (alpha <= 0.002) continue
-      const hl = i === w.gTarget && !w.gResolved ? 1 : 0
+      const hl = i === w.gTarget && !w.gResolved ? 1 : (w.emphasis >> k) & 1 ? 0.6 : 0
       n = putInstance(out, n, maxInstances, w.x[i], w.y[i], d, size, k, palette[k * 3], palette[k * 3 + 1], palette[k * 3 + 2], alpha, hl, time)
     }
   }
+  // Ripples of touched notes, on their own note frames.
+  for (let j = 0; j < RIPPLE_N; j++) {
+    const age = (now - w.rpStart[j]) / sr
+    if (age < 0 || age > RIPPLE_SECONDS) continue
+    const f = age / RIPPLE_SECONDS
+    n = putInstance(out, n, maxInstances, w.rpX[j], w.rpY[j], 0, 0.06 + 0.22 * f, KIND_RIPPLE, palette[12], palette[13], palette[14], 1 - f, 0, time)
+  }
+  // Sparks of a chosen being, flying out and fading.
+  for (let j = 0; j < SPARK_N; j++) {
+    const age = (now - w.spBorn[j]) / sr
+    if (age < 0 || age > SPARK_SECONDS) continue
+    const f = age / SPARK_SECONDS
+    const travel = age * (1 - 0.5 * f)
+    const k = w.spKind[j]
+    n = putInstance(out, n, maxInstances, w.spX[j] + w.spVX[j] * travel, w.spY[j] + w.spVY[j] * travel, 0, 0.035 * (1 - 0.5 * f), KIND_SPARK, palette[k * 3], palette[k * 3 + 1], palette[k * 3 + 2], 1 - f * f, 0, time)
+  }
+  // The conductor's trail, oldest first.
+  for (let j = 0; j < TRAIL_N; j++) {
+    const idx = (w.trailHead + j) % TRAIL_N
+    const age = (now - w.trailT[idx]) / sr
+    if (!(age >= 0) || age > TRAIL_N * TRAIL_STEP * 1.5) continue
+    const f = Math.min(1, age / (TRAIL_N * TRAIL_STEP * 1.5))
+    const moved = Math.abs(w.trailX[idx] - w.cx) + Math.abs(w.trailY[idx] - w.cy)
+    if (moved < 0.01) continue
+    n = putInstance(out, n, maxInstances, w.trailX[idx], w.trailY[idx], 0, 0.06 * (1 - 0.6 * f), KIND_TRAIL, palette[15], palette[16], palette[17], 0.5 * (1 - f), 0, time)
+  }
   const glow = 0.85 + 0.15 * Math.sin(time * 5)
-  return putInstance(out, n, maxInstances, w.cx, w.cy, 0, 0.11 + 0.04 * w.dynamics, KIND_CONDUCTOR, palette[15], palette[16], palette[17], glow, w.held ? 1 : 0, time)
+  return putInstance(out, n, maxInstances, w.cx, w.cy, 0, 0.11 + 0.04 * w.dynamics, KIND_CONDUCTOR, palette[15], palette[16], palette[17], glow, w.held ? 1 : (w.emphasis >> KIND_CONDUCTOR) & 1 ? 0.6 : 0, time)
 }
 
