@@ -28,6 +28,10 @@ function checkout(name, branch) {
     mkdirSync(dir, { recursive: true })
     git(dir, 'init', '-q')
     git(dir, 'remote', 'add', 'origin', REMOTE)
+    // A neutral identity: the site repo is public, so no personal address.
+    git(dir, 'config', 'user.name', 'qualia-publish')
+    git(dir, 'config', 'user.email', 'qualia-publish@users.noreply.github.com')
+    git(dir, 'config', 'core.autocrlf', 'false')
   } else git(dir, 'remote', 'set-url', 'origin', REMOTE)
   let exists = true
   try { git(dir, 'fetch', '-q', '--depth', '1', 'origin', branch) } catch { exists = false }
