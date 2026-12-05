@@ -602,4 +602,6 @@ Details: [design card](docs/design-cards/gliding-play.md).
   - The game updates from the site, so the APK only needs reinstalling when the wrapper changes.
 - **Not done:** Digital Asset Links. Without `https://fulgrim92.github.io/.well-known/assetlinks.json` (a second public repo, `Fulgrim92.github.io`), the app shows Chrome's URL bar. Fallback: Chrome's "Add to Home screen".
 
-**Unverified:** the APK on the Poco (install, WebGPU, audio, full screen); the first CI runs at the time of writing.
+**Measured:** CI publish green; the site is live and serves the sample pack (desktop browser: menu, "Up to date", 16 samples 200, no new console errors); APK workflow green after two fixes (the setup-android step dropped, versionCode parsed), `qualia.apk` 456,169 bytes on the `android` release.
+
+**Unverified:** the APK on the Poco (install, WebGPU, audio, full screen).
