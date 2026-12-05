@@ -643,13 +643,17 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f, @location(1) co
   } else if (k == 8) {
     // The conductor's trail.
     a = exp(-r * r * 8.0) * 0.6;
+  } else if (k == 10) {
+    // A waiting orchestra section: a soft core in a double ring that breathes
+    // in as its cue nears (misc.y = how near).
+    a = 0.7 * exp(-r * r * 10.0) + exp(-abs(r - 0.8) * 16.0) * (0.5 + 0.5 * v.misc.y) + 0.5 * exp(-abs(r - 1.15) * 20.0) * v.misc.y;
   } else {
     // A star the player made: a point with a faint cross; while flying, a comet.
     let cross = exp(-abs(uv.x) * 30.0) * exp(-abs(uv.y) * 3.0) + exp(-abs(uv.y) * 30.0) * exp(-abs(uv.x) * 3.0);
     a = exp(-r * r * 30.0) * 1.3 + 0.25 * exp(-r * 4.0) + 0.35 * cross * (1.0 - v.misc.y) + v.misc.y * 0.6 * exp(-r * r * 3.0);
   }
   // Highlight: the being the conductor is reaching for (or a held conductor).
-  if (k != 9) { a += v.misc.y * 0.8 * exp(-abs(r - 1.15 - 0.05 * sin(t * 8.0)) * 14.0); }
+  if (k != 9 && k != 10) { a += v.misc.y * 0.8 * exp(-abs(r - 1.15 - 0.05 * sin(t * 8.0)) * 14.0); }
   a *= sstep(1.6, 1.25, r);
   return vec4f(v.col.rgb * a * v.col.a, 0.0);
 }

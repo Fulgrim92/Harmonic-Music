@@ -484,3 +484,25 @@ Details: [review packet](docs/reviews/2026-12-05-flow-and-tunnel.md), [design ca
 - Live dragging in the browser.
 - Poco frame time.
 
+## 2026-12-05 — Conducting play: a challenge that fits you, cues, call and response, and the pull to keep playing
+
+Details: [review packet](docs/reviews/2026-12-05-conducting-play.md), [design card](docs/design-cards/conducting-play.md).
+
+**Decisions**
+
+- **Adaptive density** follows the mood once per phrase: more and wider melody lights, then a second stream (counter-melody or arpeggios), for a flowing player; only the strong notes for a struggling one. It is never shown as difficulty.
+- **Cues use a new player-owned presence control** in the DSP core (`CONTROL_PRESENCE`), separate from the score's expression. One section waits per phrase; a missed cue means a soft self-entry on bar 3, so the music never waits and never goes empty.
+- **Call and response** takes the phrase's last full bar at most every third phrase, only while the player is playing, and never depends on skill. The violins echo the answer over the next phrase.
+- **Engagement through mastery, anticipation and surprise:** near misses, milestone flourishes chosen by the seeded PRNG, and a session-best chime with a golden trail. No timers, penalties, streak loss outside play, or come-back pressure.
+- **Section corners stay out of reach of the beings,** so a cue never makes a choice by accident.
+
+**Measured:**
+- 221 tests, including the offline presence render and the minified worklet still bit-identical.
+- Minified build 233,887 bytes (91.4%).
+- Browser: live drag, the waiting section and a self-entry seen, no errors.
+
+**Unverified:**
+- Listening (cue fullness, the response as an answer, the echo, the flourishes).
+- Playtest (reachability, discoverability: the tutorial does not teach cues or responses yet).
+- Poco frame time.
+

@@ -1,5 +1,5 @@
 import { PATCH_PARAMS } from './patches.js'
-import { EVENT_STRIDE, ROLES, ARTICULATIONS, CONTROL_EXPRESSION, CONTROL_SPACE, CONTROL_PLAYER, ZONE_STRIDE } from '../shared/ids.js'
+import { EVENT_STRIDE, ROLES, ARTICULATIONS, CONTROL_EXPRESSION, CONTROL_SPACE, CONTROL_PLAYER, CONTROL_PRESENCE, ZONE_STRIDE } from '../shared/ids.js'
 
 // Pure DSP core, shared by the AudioWorklet and Node offline rendering.
 // Everything is allocated in createEngine; render paths only index typed arrays.
@@ -91,6 +91,9 @@ export function createEngine(sampleRate) {
     roleGain: new Float64Array(ROLES.length).fill(1), roleTarget: new Float64Array(ROLES.length).fill(1),
     exprFrom: new Float64Array(ROLES.length).fill(0.6), exprTo: new Float64Array(ROLES.length).fill(0.6),
     exprT0: new Float64Array(ROLES.length), exprT1: new Float64Array(ROLES.length), exprNow: new Float64Array(ROLES.length).fill(0.6),
+    // Player-owned presence per role (cues, responses): multiplies expression and level; 1 = as scored.
+    presFrom: new Float64Array(ROLES.length).fill(1), presTo: new Float64Array(ROLES.length).fill(1),
+    presT0: new Float64Array(ROLES.length), presT1: new Float64Array(ROLES.length), presNow: new Float64Array(ROLES.length).fill(1),
     chL: new Float32Array(CHORUS_MAX), chR: new Float32Array(CHORUS_MAX), chPos: 0, chPhase: 0,
     preBuf: new Float32Array(PRE_MAX), prePos: 0,
     fdnBuf: new Float32Array(FDN_N * FDN_MAX), fdnLen, fdnPos: new Int32Array(FDN_N), fdnG: new Float64Array(FDN_N), fdnLp: new Float64Array(FDN_N), fdnTmp: new Float64Array(FDN_N),
@@ -167,6 +170,11 @@ export function resetEngine(e) {
   e.exprNow.fill(0.6)
   e.exprT0.fill(0)
   e.exprT1.fill(0)
+  e.presFrom.fill(1)
+  e.presTo.fill(1)
+  e.presNow.fill(1)
+  e.presT0.fill(0)
+  e.presT1.fill(0)
   e.space = e.spaceTarget = 0.4
   e.player = e.playerTarget = 0.5
   updateSpace(e, true)
@@ -326,6 +334,14 @@ function exprAt(eng, role, frame) {
   return eng.exprFrom[role] + ((eng.exprTo[role] - eng.exprFrom[role]) * (frame - t0)) / (t1 - t0)
 }
 
+function presAt(eng, role, frame) {
+  const t1 = eng.presT1[role]
+  if (frame >= t1) return eng.presTo[role]
+  const t0 = eng.presT0[role]
+  if (frame <= t0) return eng.presFrom[role]
+  return eng.presFrom[role] + ((eng.presTo[role] - eng.presFrom[role]) * (frame - t0)) / (t1 - t0)
+}
+
 function applyControl(eng, slot) {
   const kind = eng.evPatch[slot]
   if (kind === CONTROL_EXPRESSION) {
@@ -336,6 +352,14 @@ function applyControl(eng, slot) {
     eng.exprTo[r] = Math.max(0, Math.min(1, eng.evPitch[slot]))
     eng.exprT0[r] = t0
     eng.exprT1[r] = t0 + Math.max(1, eng.evDur[slot])
+  } else if (kind === CONTROL_PRESENCE) {
+    const r = eng.evRole[slot]
+    if (r >= ROLES.length) return
+    const t0 = eng.evStart[slot]
+    eng.presFrom[r] = presAt(eng, r, t0)
+    eng.presTo[r] = Math.max(0, Math.min(1.3, eng.evPitch[slot]))
+    eng.presT0[r] = t0
+    eng.presT1[r] = t0 + Math.max(1, eng.evDur[slot])
   } else if (kind === CONTROL_SPACE) {
     eng.spaceTarget = Math.max(0, Math.min(1, eng.evPitch[slot]))
   } else if (kind === CONTROL_PLAYER) {
@@ -608,7 +632,9 @@ function renderChunk(eng, blockFrame, outL, outR, off, n) {
   for (let r = 0; r < ROLES.length; r++) {
     const g = eng.roleGain[r] + (eng.roleTarget[r] - eng.roleGain[r]) * 0.25
     eng.roleGain[r] = Math.abs(g - eng.roleTarget[r]) < 1e-4 ? eng.roleTarget[r] : g
-    eng.exprNow[r] = exprAt(eng, r, mid)
+    const pres = presAt(eng, r, mid)
+    eng.presNow[r] = pres
+    eng.exprNow[r] = Math.min(1.2, exprAt(eng, r, mid) * pres)
   }
   eng.space += (eng.spaceTarget - eng.space) * Math.min(1, n / (1.5 * sr))
   // Live player dynamics: fast enough to feel immediate, smooth enough not to zipper.
@@ -643,7 +669,7 @@ function renderChunk(eng, blockFrame, outL, outR, off, n) {
     active++
     const kind = eng.vKind[v]
     const role = eng.vRole[v]
-    const rg = eng.roleGain[role]
+    const rg = eng.roleGain[role] * (0.25 + 0.75 * Math.min(1, eng.presNow[role]))
     const gl = eng.vGainL[v] * rg * playerGain
     const gr = eng.vGainR[v] * rg * playerGain
     const sendAmt = eng.vSend[v]

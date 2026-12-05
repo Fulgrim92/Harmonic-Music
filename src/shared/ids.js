@@ -24,6 +24,7 @@ export const PATCH_FELT_BASS = 3
 export const CONTROL_EXPRESSION = 250 // ramp a role's expression to `pitch` field (0..1) over `duration`
 export const CONTROL_SPACE = 251 // set the hall size to `pitch` field (0..1)
 export const CONTROL_PLAYER = 252 // live player dynamics, `pitch` field 0..1 (0.5 = neutral)
+export const CONTROL_PRESENCE = 253 // ramp a role's player-owned presence to `pitch` field (0..1.3, 1 = as scored) over `duration`
 
 // Compiled event layout, used everywhere after compilation:
 // [start, duration, midiPitch | value, velocity, patchId | control, roleId, articulationId]

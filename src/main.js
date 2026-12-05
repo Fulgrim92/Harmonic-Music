@@ -1,8 +1,8 @@
 import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelIntent, requestTravel, cancelTravel, setMood, INTENTS } from './music/director.js'
-import { harmonyVoices, paceFor, PERFECT_ACC } from './game/flow.js'
+import { harmonyVoices, paceFor, PERFECT_ACC, responsePitch, echoPitch, flourishNotes, FLOURISH_PATCH_NAMES } from './game/flow.js'
 import { createScheduler, scheduleUntil, soundingAt, soundingInto } from './music/scheduler.js'
 import { chordAt } from './music/score.js'
-import { KIND_GATE, createWorld, updateWorld, writeInstances, unproject, ACTION_STRIDE, ACTION_INTENT, ACTION_CANCEL, ACTION_TRAVEL, ACTION_CANCEL_TRAVEL, ACTION_HARMONY, ACTION_PREVIEW, ACTION_CHOSEN, KIND_INTENT, KIND_FOUNDATION, KIND_TEXTURE, KIND_ORNAMENT } from './game/world.js'
+import { KIND_GATE, createWorld, updateWorld, writeInstances, unproject, ACTION_STRIDE, ACTION_INTENT, ACTION_CANCEL, ACTION_TRAVEL, ACTION_CANCEL_TRAVEL, ACTION_HARMONY, ACTION_PREVIEW, ACTION_CHOSEN, ACTION_SECTION, ACTION_CUE, ACTION_RESPONSE, ACTION_ECHO, ACTION_MILESTONE, KIND_INTENT, KIND_FOUNDATION, KIND_TEXTURE, KIND_ORNAMENT } from './game/world.js'
 import { createRenderer, drawFrame, MAX_SPRITES, SPRITE_FLOATS, MAX_SCENERY, SKY_FLOATS, GRADE_FLOATS, MAX_STARS } from './gpu/renderer.js'
 import { createScenery, updateScenery, writeScenery, SCN_FLOATS, REALMS } from './game/scenery.js'
 import { createGfx, updateGfx, gfxRung, pinGfx } from './game/quality.js'
@@ -14,7 +14,7 @@ import { createTutorial, updateTutorial } from './game/tutorial.js'
 import { createCues, updateCues } from './game/cues.js'
 import { FAMILIES, FAMILY_ORDER } from './music/families.js'
 import { nearestPcPitch } from './music/theory.js'
-import { EVENT_STRIDE, ROLES, PATCHES, ARTICULATIONS, CONTROL_PLAYER } from './shared/ids.js'
+import { EVENT_STRIDE, ROLES, PATCHES, ARTICULATIONS, CONTROL_PLAYER, CONTROL_PRESENCE } from './shared/ids.js'
 import { exportSmf, createLiveMidi, liveMidiEvent } from './music/midi.js'
 import { loadSamplePack } from './audio/sample-loader.js'
 
@@ -47,6 +47,10 @@ const ACCENT = { foundation: [PATCHES.indexOf('timpani'), 47, 88, 0.8], texture:
 const ART_MARCATO = ARTICULATIONS.indexOf('marcato')
 const ART_LEGATO = ARTICULATIONS.indexOf('legato')
 const voiceBuf = new Float32Array(6) // harmony voices of a catch: [pitch, velocity] x 3
+const flourishBuf = new Float32Array(24) // milestone flourish: [offset s, pitch, velocity] x up to 8
+const FLOURISH_PATCHES = FLOURISH_PATCH_NAMES.map((n) => PATCHES.indexOf(n))
+// Cue accents: the register each waiting section speaks in.
+const CUE_CENTRE = { counter: 72, arp: 67, inner: 60, perc: 45 }
 const MAX_KEPT_PLANS = 2000
 
 const $ = (id) => document.getElementById(id)
@@ -256,6 +260,27 @@ function scheduleNote(frame, pitch, patch, vel, seconds, art) {
   a.node.port.postMessage({ type: 'events', events: accentBatch, count: 1 })
 }
 
+// A control event (presence) for one role, straight into the worklet.
+function sendPresence(frame, seconds, value, role) {
+  const a = audio
+  accentBatch[0] = Math.max(frame, a.ctx.currentTime * a.sr + 64)
+  accentBatch[1] = seconds * a.sr
+  accentBatch[2] = value
+  accentBatch[3] = 0
+  accentBatch[4] = CONTROL_PRESENCE
+  accentBatch[5] = role
+  accentBatch[6] = 0
+  a.node.port.postMessage({ type: 'events', events: accentBatch, count: 1 })
+}
+
+// The patch a role plays in the phrase sounding at `frame`, or -1.
+function rolePatchAt(frame, role) {
+  if (!soundingInto(audio.sched, frame, sndAt)) return -1
+  const tracks = sndAt.phrase.plan.tracks
+  for (let k = 0; k < tracks.length; k++) if (tracks[k].role === ROLES[role]) return PATCHES.indexOf(tracks[k].patch)
+  return -1
+}
+
 function soundingChordPcs(frame) {
   if (!soundingInto(audio.sched, frame, sndAt)) return null
   return chordAt(sndAt.phrase, sndAt.tick).pcs
@@ -298,6 +323,45 @@ function handleWorldActions(heardSeconds) {
         }
         pushOnset(frame / audio.sr, 0.35 + 0.35 * acc)
         if (acc >= PERFECT_ACC && navigator.vibrate) navigator.vibrate(6)
+      }
+    } else if (type === ACTION_SECTION) {
+      // A section waits (hushed), returns, or the lead makes room for the player.
+      sendPresence(acts[o + 1], 0.25, acts[o + 3], acts[o + 2])
+    } else if (type === ACTION_CUE) {
+      const frame = acts[o + 1]
+      const role = acts[o + 2]
+      const acc = acts[o + 3]
+      if (acc >= 0) {
+        // Cued on the bar line: the section enters full, with an accent of the chord.
+        sendPresence(frame, 0.06, 1.15, role)
+        const pcs = soundingChordPcs(frame)
+        const patch = rolePatchAt(frame, role)
+        if (pcs && patch >= 0) scheduleNote(frame, nearestPcPitch(CUE_CENTRE[ROLES[role]] || 64, pcs), patch, Math.round(72 + 20 * acc), 0.6, ART_MARCATO)
+        pushOnset(frame / audio.sr, 0.6 + 0.3 * acc)
+        if (navigator.vibrate) navigator.vibrate(12)
+      } else sendPresence(frame, 0.6, 0.7, role)
+    } else if (type === ACTION_RESPONSE) {
+      // The player's answer: height picks a chord tone, on the flute.
+      const frame = acts[o + 1]
+      const pcs = soundingChordPcs(frame)
+      if (pcs) scheduleNote(frame, responsePitch(acts[o + 2], pcs), PATCHES.indexOf('flute'), 74, (acts[o + 3] / audio.sr) * 1.6, ART_LEGATO)
+    } else if (type === ACTION_ECHO) {
+      // The orchestra answers: the same shape an octave lower, on the new harmony.
+      const frame = acts[o + 1]
+      const pcs = soundingChordPcs(frame)
+      if (pcs) scheduleNote(frame, echoPitch(acts[o + 2], pcs), PATCHES.indexOf('violins'), 52, 0.45, ART_LEGATO)
+    } else if (type === ACTION_MILESTONE) {
+      const frame = acts[o + 1]
+      const kind = acts[o + 3]
+      const pcs = soundingChordPcs(frame)
+      if (pcs && kind === 3) {
+        // A new best streak: one high chime.
+        scheduleNote(frame, nearestPcPitch(91, pcs), PATCHES.indexOf('celesta'), 70, 1.2, ART_MARCATO)
+      } else if (pcs) {
+        const n = flourishNotes(kind, pcs, flourishBuf)
+        for (let k = 0; k < n; k++) scheduleNote(frame + flourishBuf[k * 3] * audio.sr, flourishBuf[k * 3 + 1], FLOURISH_PATCHES[kind], flourishBuf[k * 3 + 2], 0.8, ART_LEGATO)
+        if (kind === 2) scheduleNote(frame, 60, PATCHES.indexOf('cymbal'), 45, 1.5, ART_LEGATO)
+        pushOnset(frame / audio.sr, 0.8)
       }
     } else if (type === ACTION_PREVIEW) {
       const frame = acts[o + 1]
@@ -781,9 +845,12 @@ function frame(t) {
     skyData[23] = rung.detail
     skyData[26] = off & 3 // sky feature bits: colour field, place
     let grade = null
-    if ((off & OFF_GRADE) === 0 && (cues.flash > 0.003 || cues.vignette > 0.01 || cues.dim < 0.995)) {
+    // A milestone flashes the picture briefly, on its frame.
+    const msAge = running && world !== null ? heardS - world.milestoneAt / audio.sr : 9
+    const msFlash = msAge >= 0 && msAge < 0.6 ? 0.35 * (1 - msAge / 0.6) : 0
+    if ((off & OFF_GRADE) === 0 && (cues.flash > 0.003 || msFlash > 0 || cues.vignette > 0.01 || cues.dim < 0.995)) {
       gradeData[0] = skyData[2]
-      gradeData[1] = cues.flash
+      gradeData[1] = Math.min(1, cues.flash + msFlash)
       gradeData[2] = cues.vignette
       gradeData[3] = cues.dim
       for (let c = 0; c < 3; c++) gradeData[4 + c] = 0.35 + 0.65 * skyData[8 + c] / Math.max(1e-3, glowMax * cues.light)
@@ -839,7 +906,9 @@ function renderDiag() {
   lines.push(`awakening       ${AWAKE_STAGES[awakeStage(awakening.value)]} ${awakening.value.toFixed(2)} (target ${awakening.target.toFixed(2)})${awakening.pinned ? ', fixed by ?awake' : ''}; rush ${awakening.rush.toFixed(2)}; stars ${starfield !== null ? starfield.count : 0}; abstraction ${synesthesia.abstract.toFixed(2)}${ABSTRACT_FIXED >= 0 ? ' (fixed)' : ''}`)
   if (world !== null) {
     const f = world.flowStats
-    lines.push(`flow            combo ${world.combo} (best ${world.bestCombo}), pace +${Math.round(100 * paceFor(world.flow))}%, mood ${world.mood.toFixed(2)}; caught ${f.caught} (perfect ${f.perfect}, from above ${f.above}, below ${f.below}), missed ${f.missed}`)
+    lines.push(`flow            combo ${world.combo} (best ${world.bestCombo}${world.record ? ', beating it' : ''}), pace +${Math.round(100 * paceFor(world.flow))}%, mood ${world.mood.toFixed(2)}, challenge ${world.challenge.toFixed(2)}; caught ${f.caught} (perfect ${f.perfect}, from above ${f.above}, below ${f.below}), missed ${f.missed}`)
+    const ps = world.playStats
+    lines.push(`conducting      cued ${ps.cued}, self-entries ${ps.selfEntries}; responses ${ps.responses} (${ps.responseNotes} notes); milestones ${ps.milestones}; near misses ${ps.nearMisses}`)
   }
   lines.push(`graphics        ${gfxRung(gfx).name} (rung ${gfx.rung} of 0..5, ${gfx.auto ? 'automatic' : 'held'}): ${gfx.reason}; ${gfx.downs} down, ${gfx.ups} up${gfx.auto ? `; last window ${Math.round(gfx.lastShare * 100)}% slow` : ''}`)
   if (OFF_FIXED !== 0) lines.push(`features off    ${OFF_NAMES.filter((_, i) => OFF_FIXED & (1 << i)).join(', ')}`)
