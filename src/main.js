@@ -14,7 +14,7 @@ import { createTutorial, updateTutorial } from './game/tutorial.js'
 import { createCues, updateCues } from './game/cues.js'
 import { FAMILIES, FAMILY_ORDER } from './music/families.js'
 import { nearestPcPitch } from './music/theory.js'
-import { EVENT_STRIDE, ROLES, PATCHES, ARTICULATIONS, CONTROL_PLAYER, CONTROL_PRESENCE } from './shared/ids.js'
+import { EVENT_STRIDE, ROLES, PATCHES, ARTICULATIONS, CONTROL_PLAYER, CONTROL_PRESENCE, PAUSE_FADE_TAU, PAUSE_FADE_MS } from './shared/ids.js'
 import { exportSmf, createLiveMidi, liveMidiEvent } from './music/midi.js'
 import { loadSamplePack } from './audio/sample-loader.js'
 
@@ -412,7 +412,10 @@ async function startAudio() {
     URL.revokeObjectURL(url)
   }
   const node = new AudioWorkletNode(ctx, 'qualia', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] })
-  node.connect(ctx.destination)
+  // A gain stage after the worklet, so pausing fades out instead of cutting.
+  const out = ctx.createGain()
+  node.connect(out)
+  out.connect(ctx.destination)
   node.port.onmessage = (e) => {
     if (e.data.type === 'stats') audioStats = e.data.stats
   }
@@ -427,7 +430,7 @@ async function startAudio() {
     return c
   }
   const sched = createScheduler(source, sr, Math.round((ctx.currentTime + START_DELAY_SECONDS) * sr))
-  audio = { ctx, node, sched, director, sr, plans, batch: new Float64Array(BATCH_CAP * EVENT_STRIDE), paused: false, muted: new Uint8Array(ROLES.length), midiOut: null, live: null }
+  audio = { ctx, node, sched, director, sr, plans, batch: new Float64Array(BATCH_CAP * EVENT_STRIDE), out, paused: false, muted: new Uint8Array(ROLES.length), midiOut: null, live: null }
   if (PARAMS.get('quality') === '0') setEconomy(true)
   // Recorded orchestra (VSCO 2 CE pack): plays synthesized until each instrument arrives.
   if (PARAMS.get('samples') === '0') setRecorded(false)
@@ -978,18 +981,46 @@ ui.canvas.addEventListener('pointerup', release)
 ui.canvas.addEventListener('pointercancel', release)
 ui.travel.addEventListener('click', onTravel)
 
-ui.pause.addEventListener('click', async () => {
+// Pause and resume: the output fades over about 30 ms before the context is
+// suspended, and fades back in after it resumes, so neither cuts a waveform.
+// The transport is frozen while suspended, so the music continues on its
+// committed timeline. A newer request cancels an older one still fading.
+let pauseSeq = 0
+
+async function suspendFaded() {
+  const seq = ++pauseSeq
+  const g = audio.out.gain
+  const now = audio.ctx.currentTime
+  g.cancelScheduledValues(now)
+  g.setValueAtTime(g.value, now)
+  g.setTargetAtTime(0, now, PAUSE_FADE_TAU)
+  await new Promise((resolve) => setTimeout(resolve, PAUSE_FADE_MS))
+  if (seq === pauseSeq) await audio.ctx.suspend()
+}
+
+async function resumeFaded() {
+  const seq = ++pauseSeq
+  await audio.ctx.resume()
+  if (seq !== pauseSeq) return
+  const g = audio.out.gain
+  const now = audio.ctx.currentTime
+  g.cancelScheduledValues(now)
+  g.setValueAtTime(g.value, now)
+  g.setTargetAtTime(1, now, PAUSE_FADE_TAU)
+}
+
+ui.pause.addEventListener('click', () => {
   if (audio === null) return
   audio.paused = !audio.paused
-  if (audio.paused) await audio.ctx.suspend()
-  else await audio.ctx.resume()
   ui.pause.textContent = audio.paused ? 'Resume' : 'Pause'
+  if (audio.paused) suspendFaded()
+  else resumeFaded()
 })
 
 document.addEventListener('visibilitychange', () => {
   if (audio === null || audio.paused) return
-  if (document.hidden) audio.ctx.suspend()
-  else audio.ctx.resume()
+  if (document.hidden) suspendFaded()
+  else resumeFaded()
 })
 
 document.addEventListener('keydown', (e) => {

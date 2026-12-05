@@ -538,3 +538,11 @@ Details: [gate packet](docs/reviews/2026-12-05-milestone-C-gate.md), [Poco check
 **Decision:** README status now says milestone C is under review (it still said A).
 
 **Unverified:** everything that needs ears, eyes or a phone. The listening renders the gate made sit in the session scratchpad and may be cleared; `npm run listen` regenerates the official pack.
+
+## 2026-12-05 — Safe pause and resume (gate C3)
+
+Details: [review packet](docs/reviews/2026-12-05-pause-resume.md).
+
+- **Decision:** pausing fades the output over 50 ms (10 ms time constant) through a main-thread gain stage, then suspends; resuming fades back in. A request sequence number stops rapid toggles from racing. The DSP core is unchanged.
+- **Measured:** 227 tests, including the new pause/resume test (sample-identical after 60 s and 5 s pauses with intent bursts; no late or dropped events); desktop browser toggling consistent, no errors; 237,075 bytes (92.6%).
+- **Unverified:** clicks by ear on the phone and desktop; app switching and calls on the Poco.

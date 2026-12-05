@@ -34,3 +34,9 @@ export const EVENT_STRIDE = 7
 // [root, lo, hi, velLo, velHi, start, length, loopStart, loopEnd, gain, articulation]
 // start/length/loop in frames; loop relative to start; -1 = one-shot.
 export const ZONE_STRIDE = 11
+
+// Pause and resume (main thread): the output gain falls with this time constant
+// (seconds) for PAUSE_FADE_MS before the context is suspended, and rises the
+// same way after it resumes. Tested in tests/pause.test.mjs.
+export const PAUSE_FADE_TAU = 0.01
+export const PAUSE_FADE_MS = 50
