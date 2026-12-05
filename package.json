@@ -17,6 +17,7 @@
     "causality": "node scripts/causality.mjs",
     "listen": "node scripts/listen-pack.mjs",
     "showcase": "node scripts/idiom-showcase.mjs",
-    "samples": "node scripts/build-samples.mjs"
+    "samples": "node scripts/build-samples.mjs",
+    "deploy": "node scripts/deploy.mjs"
   }
 }

@@ -11,3 +11,7 @@ out/
 
 # Third-party sample source (VSCO 2 CE, CC0); the built pack lives in dist/
 .samples/
+
+# Deploy checkouts of the public site repo, and the APK signing key (never committed)
+.deploy/
+.keys/

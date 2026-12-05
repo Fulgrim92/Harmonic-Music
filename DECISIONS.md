@@ -566,3 +566,40 @@ Details: [review packet](docs/reviews/2026-12-05-discovery-recipes.md), [design 
 - 246,315 bytes (96.2%).
 
 **Unverified:** listening (canon, mirror, suspensions), visuals (braid, opening), the playtest (are clues enough), Poco.
+
+## 2026-12-05 — Gliding play (first pass)
+
+Details: [design card](docs/design-cards/gliding-play.md).
+
+**Decisions**
+
+- **Director's request:** the pressing did not fit the gliding, and the flow was monotonous and hectic. The answer adapts principles from rhythm, on-rails music and gliding games.
+- **Melody as one path to ride:** a soft magnet, and generous capture that grows with flow.
+- **Legato harmony:** a string and choir voice tied note to note replaces the plucks.
+- **Phrase role sets what is asked:** connective and transition phrases have no path, contrast only its first half, and nothing within 1.5 bars of a choice.
+- **The whole orchestra is drawn from the score:** bass rings, a chord sky and arpeggio drops.
+- **Calmer feedback:** approach rings, near misses, sparks and the braid were removed; the pace boost is at most 25% (was 60%).
+
+**Measured:**
+- 240 tests pass.
+- Desktop browser smoke check: plays, path beads visible, no console errors.
+- 251,138 bytes minified with the menu below (98.1% of budget).
+
+**Unverified / pending:** music-proof tests for the path follower and the performance sprites; tuning of sizes and placement; listening, visual and playtest gates (director).
+
+## 2026-12-05 — Main menu and phone delivery
+
+**Director:** "id like to test on the phone … a apk i can pull from git updates from … a main menu too for the play/update buttons". The hosting option chosen was "Public game site".
+
+**Decisions**
+
+- **Main menu:** title, Play, Check for updates, Replay tutorial, and the build label. The build injects `BUILD_INFO` (commit and date) and writes `dist/version.json`. Update compares the two and reloads with `?v=<commit>` to get past caches.
+- **Public site repo:** `Fulgrim92/qualia-play`. `gh-pages` holds the page, `version.json`, the manifest (linked only in the published copy; the build stays one self-contained file), procedural icons and the sample pack; `main` holds the Android wrapper. The source stays private.
+- **Publishing:** `npm run deploy` (`scripts/deploy.mjs`) publishes. CI in this repo runs it on every push to main (`.github/workflows/publish.yml`), using a write deploy key in secret `SITE_DEPLOY_KEY`. The sample pack is uploaded only from the director's machine; CI keeps it.
+- **Android:** a Trusted Web Activity (androidbrowserhelper `LauncherActivity`) opens the site in Chrome's engine, for WebGPU and AudioWorklet support; it runs portrait and immersive.
+  - It is built and signed in the public repo by its `apk` workflow and attached to the `android` release.
+  - The signing key is in git-ignored `.keys/`; its password is a repo secret, never committed.
+  - The game updates from the site, so the APK only needs reinstalling when the wrapper changes.
+- **Not done:** Digital Asset Links. Without `https://fulgrim92.github.io/.well-known/assetlinks.json` (a second public repo, `Fulgrim92.github.io`), the app shows Chrome's URL bar. Fallback: Chrome's "Add to Home screen".
+
+**Unverified:** the APK on the Poco (install, WebGPU, audio, full screen); the first CI runs at the time of writing.

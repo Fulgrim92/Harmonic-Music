@@ -1,0 +1,42 @@
+// QUALIA for Android: a Trusted Web Activity. It opens the published game in
+// the phone's Chrome engine (where WebGPU and AudioWorklet work), full screen
+// and in portrait. Game updates come from the site; this wrapper only needs
+// rebuilding when it changes. Built by the APK workflow (android/workflows/apk.yml).
+plugins {
+  id 'com.android.application'
+}
+
+android {
+  namespace 'io.github.fulgrim92.qualia'
+  compileSdk 34
+  defaultConfig {
+    applicationId 'io.github.fulgrim92.qualia'
+    minSdk 23
+    targetSdk 34
+    versionCode (System.getenv('VERSION_CODE') ?: '1') as int
+    versionName System.getenv('VERSION_NAME') ?: 'dev'
+  }
+  signingConfigs {
+    release {
+      storeFile file(System.getenv('KEYSTORE_FILE') ?: 'missing.p12')
+      storePassword System.getenv('KEYSTORE_PASSWORD')
+      keyAlias 'qualia'
+      keyPassword System.getenv('KEYSTORE_PASSWORD')
+      storeType 'pkcs12'
+    }
+  }
+  buildTypes {
+    release {
+      minifyEnabled false
+      signingConfig signingConfigs.release
+    }
+  }
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_17
+    targetCompatibility JavaVersion.VERSION_17
+  }
+}
+
+dependencies {
+  implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.5.0'
+}

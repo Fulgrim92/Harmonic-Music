@@ -1,0 +1,31 @@
+# On every push to main: run the tests, build the page and publish it to the
+# public site repo (scripts/deploy.mjs). The sample pack is published from the
+# director's machine (npm run deploy) and kept by these CI publishes.
+# Secret SITE_DEPLOY_KEY: a write deploy key of Fulgrim92/qualia-play.
+name: publish
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+concurrency: { group: publish, cancel-in-progress: false }
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '24' }
+      - run: npm test
+      - name: Publish the site and the Android wrapper
+        env:
+          SITE_DEPLOY_KEY: ${{ secrets.SITE_DEPLOY_KEY }}
+          QUALIA_SITE_REMOTE: git@github.com:Fulgrim92/qualia-play.git
+          GIT_AUTHOR_NAME: qualia-publish
+          GIT_AUTHOR_EMAIL: actions@users.noreply.github.com
+          GIT_COMMITTER_NAME: qualia-publish
+          GIT_COMMITTER_EMAIL: actions@users.noreply.github.com
+        run: |
+          install -m 600 /dev/null "$RUNNER_TEMP/site_key"
+          printf '%s\n' "$SITE_DEPLOY_KEY" > "$RUNNER_TEMP/site_key"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/site_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          node scripts/deploy.mjs

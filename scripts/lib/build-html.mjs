@@ -1,3 +1,4 @@
+import { execSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { gzipSync, brotliCompressSync, constants } from 'node:zlib'
@@ -13,7 +14,19 @@ function escapeForScript(js) {
 // Returns the complete self-contained HTML document as a string. Minified by
 // default; QUALIA_MINIFY=0 in the environment (or { minify: false }) keeps the
 // readable bundle for debugging.
-export function buildHtml({ minify = process.env.QUALIA_MINIFY !== '0' } = {}) {
+// Which source the page was built from: the short commit, '+' if tracked
+// files had changes, and the build date. Shown in the main menu and compared
+// with the published version.json by its Update button.
+export function buildInfo() {
+  let commit = 'dev'
+  try {
+    commit = execSync('git rev-parse --short HEAD', { cwd: ROOT }).toString().trim()
+    if (execSync('git status --porcelain --untracked-files=no', { cwd: ROOT }).toString().trim()) commit += '+'
+  } catch {}
+  return { commit, date: new Date().toISOString().slice(0, 16).replace('T', ' ') }
+}
+
+export function buildHtml({ minify = process.env.QUALIA_MINIFY !== '0', info = buildInfo() } = {}) {
   const template = readFileSync(resolve(ROOT, 'src/index.html'), 'utf8')
   const rawCss = readFileSync(resolve(ROOT, 'src/style.css'), 'utf8')
   const rawWorklet = bundle(resolve(ROOT, 'src/audio/worklet.js'), { root: ROOT })
@@ -21,7 +34,7 @@ export function buildHtml({ minify = process.env.QUALIA_MINIFY !== '0' } = {}) {
   const css = minify ? minifyCss(rawCss) : rawCss
   const worklet = minify ? minifyJs(rawWorklet) : rawWorklet
   const main = minify ? minifyJs(rawMain) : rawMain
-  const script = `const WORKLET_SOURCE = ${JSON.stringify(worklet)};\n${main}`
+  const script = `const WORKLET_SOURCE = ${JSON.stringify(worklet)};\nconst BUILD_INFO = ${JSON.stringify(info)};\n${main}`
   if (!template.includes('/*STYLE*/') || !template.includes('/*SCRIPT*/')) {
     throw new Error('src/index.html must contain /*STYLE*/ and /*SCRIPT*/ placeholders')
   }
