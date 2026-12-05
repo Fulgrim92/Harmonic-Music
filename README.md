@@ -6,7 +6,7 @@ A mobile-first game in which you compose a world: every choice is a musical deci
 - Process: [WORKFLOW.md](WORKFLOW.md)
 - Progress and decisions: [DECISIONS.md](DECISIONS.md)
 
-Status: **Milestone A (music-first proof)** built with a synthesized orchestra, MIDI output and composer-technique idioms; the listening gate is pending. The scene is still the Milestone 0 placeholder.
+Status: **Milestone C (playable loop)** under review; the listening, visual and playtest gates of milestones A to C are pending with the director. Next phone session: [docs/playtest/2026-12-05-poco-checklist.md](docs/playtest/2026-12-05-poco-checklist.md).
 
 ## Requirements
 

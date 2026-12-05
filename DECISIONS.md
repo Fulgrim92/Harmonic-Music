@@ -524,3 +524,17 @@ Details: [review packet](docs/reviews/2026-12-05-conducting-lessons.md), [design
 - Browser (desktop): the lesson sequence for an absent player, no errors.
 
 **Unverified:** the playtest (readable and actionable in time on a phone); the rung section light on screen; Poco frame time.
+
+## 2026-12-05 — Milestone C gate check and the Poco checklist
+
+Details: [gate packet](docs/reviews/2026-12-05-milestone-C-gate.md), [Poco checklist](docs/playtest/2026-12-05-poco-checklist.md).
+
+**Gate result (desktop evidence only):** milestone C is **not ready to pass**. Of 8 criteria, 0 pass, 3 fail, 5 need the director.
+- **Fail C2:** no persistent unlocks and no save, reload and replay round-trip.
+- **Fail C3:** no pause/resume test committed. A scratch simulation was clean, but suspend has no gain fade.
+- **Fail C6:** no discovery recipes (design §9) exist.
+- **Need the director:** C1 causality, C4 commitment, C5 idle and continuation, C7 cathedral and the five-minute slice, C8 playtest. All their objective checks passed (225 tests, causality 24/24, 30-min soaks clean, slice 0 invalid scores).
+
+**Decision:** README status now says milestone C is under review (it still said A).
+
+**Unverified:** everything that needs ears, eyes or a phone. The listening renders the gate made sit in the session scratchpad and may be cleared; `npm run listen` regenerates the official pack.
