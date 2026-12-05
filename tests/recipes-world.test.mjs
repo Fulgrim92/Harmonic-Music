@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createDirector, nextCompiled } from '../src/music/director.js'
 import { createScheduler, scheduleUntil, soundingInto } from '../src/music/scheduler.js'
 import { EVENT_STRIDE } from '../src/shared/ids.js'
-import { createWorld, updateWorld, writeInstances, KIND_MOTE, KIND_TRAIL, RECIPE_COUNTERPOINT, RECIPE_MIRROR, RECIPE_OPENING } from '../src/game/world.js'
+import { createWorld, updateWorld, writeInstances, KIND_MOTE, RECIPE_COUNTERPOINT, RECIPE_MIRROR, RECIPE_OPENING } from '../src/game/world.js'
 
 // The world side of the discovery recipes (docs/design-cards/discovery-recipes.md).
 const SR = 48000
@@ -55,21 +55,15 @@ test('mirror: the melody lights come from the mirrored side', () => {
   assert.ok(mirror.some((e) => e[2] === RECIPE_MIRROR))
 })
 
-test('counterpoint: the braid shows only while a counterpoint phrase sounds', () => {
-  let braidFrames = 0
-  let braidOutside = 0
-  run(40, 'counterpoint', (w, inst, n, heard) => {
-    let trails = 0
-    for (let k = 0; k < n; k++) if (inst[k * 12 + 8] === KIND_TRAIL) trails++
-    const on = w.recipe === RECIPE_COUNTERPOINT && heard >= w.recipeStart && heard < w.recipeEnd
-    if (trails >= 20) { if (on) braidFrames++; else braidOutside++ }
+test('counterpoint: the counter-melody becomes a second path', () => {
+  let counterInRecipe = 0
+  run(40, 'counterpoint', (w) => {
+    for (let i = 0; i < w.kind.length; i++) if (w.state[i] === 1 && w.kind[i] === KIND_MOTE && w.alt[i] && w.recipe === RECIPE_COUNTERPOINT) counterInRecipe++
   })
-  assert.ok(braidFrames > 60, `braid frames ${braidFrames}`)
-  assert.equal(braidOutside, 0)
-  // Without the recipe only the player's own short trail is drawn.
-  let most = 0
-  run(20, null, (w, inst, n) => { let c = 0; for (let k = 0; k < n; k++) if (inst[k * 12 + 8] === KIND_TRAIL) c++; most = Math.max(most, c) })
-  assert.ok(most < 20, `no braid without the recipe (${most} trail sprites)`)
+  assert.ok(counterInRecipe > 0, 'counter path notes appear in counterpoint phrases at low challenge')
+  let counterPlain = 0
+  run(40, null, (w) => { for (let i = 0; i < w.kind.length; i++) if (w.state[i] === 1 && w.kind[i] === KIND_MOTE && w.alt[i]) counterPlain++ })
+  assert.equal(counterPlain, 0, 'an idle listener at low challenge gets no counter path otherwise')
 })
 
 test('opening: the tunnel opens over the last bar of the phrase, smoothly', () => {

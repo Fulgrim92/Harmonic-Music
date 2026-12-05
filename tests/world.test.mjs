@@ -192,9 +192,10 @@ test('accuracy and side: a centred catch from above, an off-centre one from belo
   const centred = simulate(25, follower(0, 0.03)).log.filter((e) => e.type === ACTION_HARMONY)
   assert.ok(centred.length >= 5)
   for (const h of centred) assert.ok(h.c > 0.75 && h.c < 2, `centred from above: ${h.c}`)
-  const edge = simulate(25, follower(0, -0.17)).log.filter((e) => e.type === ACTION_HARMONY)
+  // Off-centre from below (the gentle magnet pulls the light part of the way in).
+  const edge = simulate(25, follower(0, -0.22)).log.filter((e) => e.type === ACTION_HARMONY)
   assert.ok(edge.length >= 3)
-  for (const h of edge) assert.ok(h.c >= 2 && h.c - 2 < 0.4, `off-centre from below: ${h.c}`)
+  for (const h of edge) assert.ok(h.c >= 2 && h.c - 2 < 0.6, `off-centre from below: ${h.c}`)
 })
 
 test('combo counts catches in a row, a miss resets it, and the mood follows the rate of success', () => {
@@ -214,40 +215,37 @@ test('combo counts catches in a row, a miss resets it, and the mood follows the 
   assert.equal(quiet.w.mood, 0)
 })
 
-test('approach rings close onto each melody light on its note; ribbons join close notes', () => {
-  const SRf = SR
-  const w = createWorld({ seed: 1, sampleRate: SRf })
-  // Two motes 0.3 s apart and one 1 s later, placed by hand.
-  const spawn = (x, y, at) => {
+test('the path: beads flow between linked notes, a held note is a bright stretch, no approach rings', () => {
+  const w = createWorld({ seed: 1, sampleRate: SR })
+  // Two notes 1 s apart, the first held for 0.5 s, placed by hand and linked.
+  const spawn = (x, y, at, dur) => {
     for (let i = 0; i < w.kind.length; i++) {
       if (w.state[i] !== 0) continue
-      w.kind[i] = KIND_MOTE; w.state[i] = 1; w.x[i] = x; w.y[i] = y; w.pitch[i] = 72
-      w.spawn[i] = at - 3 * SRf; w.arrive[i] = at; w.span[i] = 3 * SRf; w.link[i] = -1
+      w.kind[i] = KIND_MOTE; w.state[i] = 1; w.x[i] = x; w.y[i] = y; w.pitch[i] = 72; w.alt[i] = 0
+      w.spawn[i] = at - 3 * SR; w.arrive[i] = at; w.span[i] = 3 * SR; w.link[i] = -1; w.dur[i] = dur
       return i
     }
   }
-  const a = spawn(0, 0, 4 * SRf)
-  const b = spawn(0.2, 0.1, 4.3 * SRf)
-  spawn(-0.2, 0.3, 5.3 * SRf)
+  const a = spawn(0, 0, 4 * SR, 0.5 * SR)
+  const b = spawn(0.3, 0.2, 5 * SR, 0.2 * SR)
   w.link[a] = b
-  const out = new Float32Array(128 * 12)
+  const out = new Float32Array(192 * 12)
   const palette = new Float32Array(18).fill(1)
-  const ringsAt = (now) => {
-    const n = writeInstances(w, now, out, 128, palette, 0)
-    const rings = []
-    for (let k = 0; k < n; k++) if (out[k * 12 + 8] === 7) rings.push(out[k * 12 + 3])
-    const beads = []
-    for (let k = 0; k < n; k++) if (out[k * 12 + 8] === 8 && out[k * 12 + 2] > 0) beads.push(k)
-    return { rings, beads }
+  const n = writeInstances(w, 3 * SR, out, 192, palette, 0)
+  const beads = []
+  let rings = 0
+  for (let k = 0; k < n; k++) {
+    if (out[k * 12 + 8] === 8) beads.push({ x: out[k * 12], d: out[k * 12 + 2], size: out[k * 12 + 3], a: out[k * 12 + 7] })
+    if (out[k * 12 + 8] === 7) rings++
   }
-  assert.equal(ringsAt(3 * SRf).rings.length, 0, 'no ring a second before')
-  // Both close notes show rings (0.05 s and 0.35 s ahead); the far one does not.
-  const near = ringsAt(3.95 * SRf)
-  assert.equal(near.rings.length, 2)
-  assert.ok(Math.min(...near.rings) < 0.07, `the first ring has closed onto its light (${near.rings})`)
-  const mid = ringsAt(3.6 * SRf)
-  assert.ok(Math.min(...mid.rings) > 0.12, 'the ring is wider earlier')
-  assert.equal(mid.beads.length, 2, 'two beads link the close notes')
-  // The far note is not linked.
-  assert.equal(w.link[b], -1)
+  assert.equal(rings, 0, 'no approach rings')
+  assert.ok(beads.length >= 7, `beads ${beads.length}`)
+  // Beads lie between the two notes, in depth and across.
+  for (const bd of beads) assert.ok(bd.x >= -1e-6 && bd.x <= 0.3 + 1e-6 && bd.d > 1 / 3 - 1e-6 && bd.d < 2 / 3 + 1e-6)
+  // The held part (the first 0.5 s after the first note) is brighter and wider.
+  const held = beads.filter((bd) => bd.d < 1 / 3 + 0.5 / 3)
+  const rest = beads.filter((bd) => bd.d > 1 / 3 + 0.5 / 3 + 0.01)
+  assert.ok(held.length && rest.length)
+  assert.ok(Math.min(...held.map((bd) => bd.a)) > Math.max(...rest.map((bd) => bd.a)))
+  assert.ok(held[0].size > rest[0].size)
 })

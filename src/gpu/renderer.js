@@ -14,7 +14,7 @@ import { HORIZON_CLIP_Y } from '../game/world.js'
 import { SCN_FLOATS } from '../game/scenery.js'
 import { bakeNoise, toHalfArray, NOISE_SIZE } from './noisetex.js'
 
-export const MAX_SPRITES = 128
+export const MAX_SPRITES = 192
 export const SPRITE_FLOATS = 12
 export const MAX_SCENERY = 96
 export const SKY_FLOATS = 40

@@ -1,6 +1,6 @@
 import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelIntent, requestTravel, cancelTravel, setMood, setAnswer, setSwell, saveJourney, INTENTS } from './music/director.js'
 import { RECIPES, RECIPE_IDS, parseAtlas, atlasJson } from './music/recipes.js'
-import { harmonyVoices, paceFor, PERFECT_ACC, responsePitch, echoPitch, flourishNotes, FLOURISH_PATCH_NAMES } from './game/flow.js'
+import { harmonyVoices, paceFor, responsePitch, echoPitch, flourishNotes, FLOURISH_PATCH_NAMES } from './game/flow.js'
 import { createScheduler, scheduleUntil, soundingAt, soundingInto } from './music/scheduler.js'
 import { chordAt } from './music/score.js'
 import { KIND_GATE, createWorld, updateWorld, writeInstances, unproject, ACTION_STRIDE, ACTION_INTENT, ACTION_CANCEL, ACTION_TRAVEL, ACTION_CANCEL_TRAVEL, ACTION_HARMONY, ACTION_PREVIEW, ACTION_CHOSEN, ACTION_SECTION, ACTION_CUE, ACTION_RESPONSE, ACTION_ECHO, ACTION_MILESTONE, KIND_INTENT, KIND_FOUNDATION, KIND_TEXTURE, KIND_ORNAMENT } from './game/world.js'
@@ -13,6 +13,7 @@ import { createStarfield, updateStarfield, writeStars } from './game/starfield.j
 import { createSynesthesia, updateSynesthesia } from './game/synesthesia.js'
 import { createTutorial, updateTutorial, announce } from './game/tutorial.js'
 import { createCues, updateCues } from './game/cues.js'
+import { createPerformance, updatePerformance, writePerformance } from './game/performance.js'
 import { FAMILIES, FAMILY_ORDER } from './music/families.js'
 import { nearestPcPitch } from './music/theory.js'
 import { EVENT_STRIDE, ROLES, PATCHES, ARTICULATIONS, CONTROL_PLAYER, CONTROL_PRESENCE, PAUSE_FADE_TAU, PAUSE_FADE_MS } from './shared/ids.js'
@@ -47,6 +48,8 @@ const INTENT_LABEL = { foundation: 'Foundation', texture: 'Texture', ornament: '
 const ACCENT = { foundation: [PATCHES.indexOf('timpani'), 47, 88, 0.8], texture: [PATCHES.indexOf('harp'), 67, 82, 0.8], ornament: [PATCHES.indexOf('celesta'), 84, 80, 0.6] }
 const ART_MARCATO = ARTICULATIONS.indexOf('marcato')
 const ART_LEGATO = ARTICULATIONS.indexOf('legato')
+// The gliding harmony: violins, then violas and the choir as the streak grows.
+const GLIDE_PATCHES = [PATCHES.indexOf('violins'), PATCHES.indexOf('violas'), PATCHES.indexOf('choir_ooh')]
 const voiceBuf = new Float32Array(6) // harmony voices of a catch: [pitch, velocity] x 3
 const flourishBuf = new Float32Array(24) // milestone flourish: [offset s, pitch, velocity] x up to 8
 const FLOURISH_PATCHES = FLOURISH_PATCH_NAMES.map((n) => PATCHES.indexOf(n))
@@ -56,7 +59,7 @@ const MAX_KEPT_PLANS = 2000
 
 const $ = (id) => document.getElementById(id)
 const ui = {
-  canvas: $('view'), overlay: $('overlay'), start: $('start'), note: $('note'),
+  canvas: $('view'), overlay: $('overlay'), start: $('start'), note: $('note'), update: $('update'), relearn: $('relearn'), version: $('version'),
   pause: $('pause'), atlas: $('atlas'), auditionToggle: $('audition-toggle'), diagToggle: $('diag-toggle'),
   conductor: $('conductor'), travel: $('travel'), now: $('now'),
   audition: $('audition'), auditionInfo: $('audition-info'), mutes: $('mutes'), families: $('families'),
@@ -248,6 +251,8 @@ const worldPhrase = { compiled: null, start: 0, fpt: 0 }
 const input = { x: 0, y: -0.35, active: false, held: false }
 const tmp2 = new Float64Array(2)
 let world = null
+// The visible orchestra: the notes actually playing, as lights (src/game/performance.js).
+const orchestraLights = createPerformance()
 // Awakening: the place starts muted and misty and wakes as the player makes
 // music; ?awake=0..1 and ?rush=0..1 pin it for review. Stars: the harmonies played.
 const awakening = createAwakening({
@@ -367,14 +372,12 @@ function handleWorldActions(heardSeconds) {
       const acc = below ? acts[o + 3] - 2 : acts[o + 3]
       const pcs = soundingChordPcs(frame)
       if (pcs) {
+        // Gliding play (docs/design-cards/gliding-play.md): riding the path sings
+        // a sustained legato line, tied to the next path note, not a pluck per catch.
         const n = harmonyVoices(melody, pcs, world.combo, acc, below, voiceBuf)
-        const art = acc >= PERFECT_ACC ? ART_MARCATO : ART_LEGATO
-        for (let v = 0; v < n; v++) {
-          const p = voiceBuf[v * 2]
-          scheduleNote(frame, p, PATCHES.indexOf(!below && p >= 72 ? 'celesta' : 'harp'), voiceBuf[v * 2 + 1], 0.7, art)
-        }
-        pushOnset(frame / audio.sr, 0.35 + 0.35 * acc)
-        if (acc >= PERFECT_ACC && navigator.vibrate) navigator.vibrate(6)
+        const hold = acts[o + 4] + 0.06
+        for (let v = 0; v < n; v++) scheduleNote(frame, voiceBuf[v * 2], GLIDE_PATCHES[v], Math.round(voiceBuf[v * 2 + 1] * 0.85), hold, ART_LEGATO)
+        pushOnset(frame / audio.sr, 0.2 + 0.2 * acc)
       }
     } else if (type === ACTION_SECTION) {
       // A section waits (hushed), returns, or the lead makes room for the player.
@@ -798,6 +801,7 @@ function frame(t) {
     const d = a.director
     const offerGate = !d.baseline && d.phrasesInFamily >= 6 && !d.travelTarget
     updateWorld(world, heard, ahead, ok ? worldPhrase : null, offerGate, input)
+    if (ok) updatePerformance(orchestraLights, worldPhrase, ahead, a.sr)
     if (!d.baseline) {
       handleWorldActions(heard / a.sr)
       // The rate of success sets the mood the composer plans the next phrase with.
@@ -833,6 +837,7 @@ function frame(t) {
       a.node.port.postMessage({ type: 'events', events: accentBatch, count: 1 })
     }
     count = writeInstances(world, heard, instances, MAX_SPRITES, palette, t / 1000)
+    count = writePerformance(orchestraLights, heard, a.sr, instances, count, MAX_SPRITES, palette, t / 1000)
   }
   if (gpu !== null && !sceneHidden) {
     resizeCanvas()
@@ -916,7 +921,7 @@ function frame(t) {
     let grade = null
     // A milestone flashes the picture briefly, on its frame.
     const msAge = running && world !== null ? heardS - world.milestoneAt / audio.sr : 9
-    const msFlash = msAge >= 0 && msAge < 0.6 ? 0.35 * (1 - msAge / 0.6) : 0
+    const msFlash = msAge >= 0 && msAge < 0.9 ? 0.12 * (1 - msAge / 0.9) : 0
     if ((off & OFF_GRADE) === 0 && (cues.flash > 0.003 || msFlash > 0 || cues.vignette > 0.01 || cues.dim < 0.995)) {
       gradeData[0] = skyData[2]
       gradeData[1] = Math.min(1, cues.flash + msFlash)
@@ -977,7 +982,7 @@ function renderDiag() {
     const f = world.flowStats
     lines.push(`flow            combo ${world.combo} (best ${world.bestCombo}${world.record ? ', beating it' : ''}), pace +${Math.round(100 * paceFor(world.flow))}%, mood ${world.mood.toFixed(2)}, challenge ${world.challenge.toFixed(2)}; caught ${f.caught} (perfect ${f.perfect}, from above ${f.above}, below ${f.below}), missed ${f.missed}`)
     const ps = world.playStats
-    lines.push(`conducting      cued ${ps.cued}, self-entries ${ps.selfEntries}; responses ${ps.responses} (${ps.responseNotes} notes); milestones ${ps.milestones}; near misses ${ps.nearMisses}`)
+    lines.push(`conducting      cued ${ps.cued}, self-entries ${ps.selfEntries}; responses ${ps.responses} (${ps.responseNotes} notes); milestones ${ps.milestones}; riding ${world.riding.toFixed(2)}${world.pathOn ? '' : ' (no path: resting)'}`)
   }
   if (audio !== null && !audio.director.baseline) {
     const dd = audio.director
@@ -999,6 +1004,46 @@ function showNote(text) {
   ui.start.hidden = true
   ui.note.textContent = text
 }
+
+// ---------- Main menu: version, updates, tutorial ----------
+
+// BUILD_INFO is injected by the build ({ commit, date }); the published site
+// carries the same in version.json, so Update can tell whether a newer build exists.
+const BUILD = typeof BUILD_INFO !== 'undefined' ? BUILD_INFO : { commit: 'dev', date: '' }
+ui.version.textContent = `build ${BUILD.commit}${BUILD.date ? ' · ' + BUILD.date : ''}`
+let updateTo = null
+
+ui.update.addEventListener('click', async () => {
+  if (updateTo !== null) {
+    // Load the new build past every cache: a fresh query string for the page.
+    const q = new URLSearchParams(location.search)
+    q.set('v', updateTo)
+    location.replace(`${location.pathname}?${q}`)
+    return
+  }
+  ui.update.disabled = true
+  ui.update.textContent = 'Checking…'
+  try {
+    const r = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' })
+    if (!r.ok) throw new Error(String(r.status))
+    const v = await r.json()
+    if (v.commit && v.commit !== BUILD.commit) {
+      updateTo = v.commit
+      ui.update.textContent = `Update to ${v.commit}`
+    } else ui.update.textContent = 'Up to date'
+  } catch {
+    ui.update.textContent = 'No update info here'
+  }
+  ui.update.disabled = false
+})
+
+ui.relearn.addEventListener('click', () => {
+  try {
+    localStorage.removeItem(TUTORIAL_KEY)
+    localStorage.removeItem(LESSONS_KEY)
+  } catch {}
+  ui.relearn.textContent = 'Tutorial on next play'
+})
 
 // ---------- Boot ----------
 

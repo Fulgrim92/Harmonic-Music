@@ -182,22 +182,23 @@ test('response and echo pitches are chord tones in range; flourishes are chord t
   }
 })
 
-test('milestones, a new best streak and near misses', () => {
+test('milestones, a new best streak, and nothing caught from far off the path', () => {
   const { log, w } = simulate(90, follow, { mood: 0.2 })
   const ms = log.filter((e) => e.type === ACTION_MILESTONE)
   assert.ok(w.bestCombo >= 8, `best ${w.bestCombo}`)
   assert.ok(ms.some((m) => m.b === 8 && m.c >= 0 && m.c <= 2), 'a flourish at 8')
   for (const m of ms) assert.ok(m.a > m.ahead)
-  // Near misses: just outside the catch radius.
-  const near = simulate(30, (t, ww) => {
+  // Far off the path (beyond the magnet's reach): nothing is caught.
+  const far = simulate(30, (t, ww) => {
     const b = nextMote(ww)
-    return b < 0 ? { x: 0, y: 0, active: true, held: false } : { x: ww.x[b] + 0.3, y: ww.y[b], active: true, held: false }
+    return b < 0 ? { x: 0, y: 0, active: true, held: false } : { x: ww.x[b] + (ww.x[b] > 0 ? -0.65 : 0.65), y: ww.y[b], active: true, held: false }
   })
-  assert.ok(near.w.playStats.nearMisses >= 3)
-  assert.equal(near.w.flowStats.caught, 0)
+  assert.ok(far.w.flowStats.missed >= 3)
+  // Only notes that happen to pass the light's far position (other path segments) may count.
+  assert.ok(far.w.flowStats.caught * 4 <= far.w.flowStats.missed, `caught ${far.w.flowStats.caught}, missed ${far.w.flowStats.missed}`)
   // The waiting section is drawn, and nothing is non-finite.
-  const out = new Float32Array(128 * 12)
-  const n = writeInstances(w, w.lastFrame, out, 128, new Float32Array(18).fill(0.8), 1)
+  const out = new Float32Array(192 * 12)
+  const n = writeInstances(w, w.lastFrame, out, 192, new Float32Array(18).fill(0.8), 1)
   for (let i = 0; i < n * 12; i++) assert.ok(Number.isFinite(out[i]))
   void CUE_ROLES
 })

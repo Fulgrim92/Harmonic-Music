@@ -1,7 +1,7 @@
 import { createRng, rngNext } from '../music/rng.js'
 import { PATCHES, ROLES, EVENT_STRIDE } from '../shared/ids.js'
 import { TICKS_PER_BAR } from '../music/transport.js'
-import { easeFlow, moodAfterCatch, moodAfterMiss, moodIdle, PERFECT_ACC, stepChallenge, moteGap, moteSpread, COUNTER_CHALLENGE } from './flow.js'
+import { easeFlow, moodAfterCatch, moodAfterMiss, moodIdle, stepChallenge, moteGap, moteSpread, COUNTER_CHALLENGE } from './flow.js'
 
 // The playable world (design card docs/design-cards/conducting-the-world.md).
 // Pure and deterministic: driven only by audio frames, the compiled score and
@@ -28,7 +28,7 @@ export const ACTION_INTENT = 1 // [type, kind]
 export const ACTION_CANCEL = 2 // [type, kind]
 export const ACTION_TRAVEL = 3 // [type]
 export const ACTION_CANCEL_TRAVEL = 4 // [type]
-export const ACTION_HARMONY = 5 // [type, frame, melodyPitch, accuracy + 2 if met from below]
+export const ACTION_HARMONY = 5 // [type, frame, melodyPitch, accuracy + 2 if met from below, seconds to hold]
 export const ACTION_PREVIEW = 6 // [type, frame, kind, velocity]
 export const ACTION_CHOSEN = 7 // [type, kind] (the being reached the player)
 // Conducting play (docs/design-cards/conducting-play.md)
@@ -37,12 +37,11 @@ export const ACTION_CUE = 9 // [type, frame, role, accuracy or -1 for the soft s
 export const ACTION_RESPONSE = 10 // [type, frame, height, frames]: a note the player plays
 export const ACTION_ECHO = 11 // [type, frame, height]: the orchestra answers
 export const ACTION_MILESTONE = 12 // [type, frame, streak, flourish (0..2, or 3 for a new best)]
-export const ACTION_STRIDE = 4
+export const ACTION_STRIDE = 5
 export const RECIPE_COUNTERPOINT = 0
 export const RECIPE_MIRROR = 1
 export const RECIPE_OPENING = 2
 const RECIPE_KEYS = ['counterpoint', 'mirror', 'opening']
-const BRAID_BEADS = 12
 const ACTION_CAP = 64
 
 const MAX_E = 96
@@ -51,7 +50,17 @@ const LOCK_SECONDS = 0.5 // choices lock this long before the phrase boundary
 const MOTE_SECONDS = 3.0 // a mote is visible this long before its note
 const MOTE_MIN_GAP = 0.2
 const PICK_RADIUS = 0.36
-const MOTE_RADIUS = 0.24
+// Gliding play (docs/design-cards/gliding-play.md): the melody is a path. A
+// note counts if the light came within the ride radius of it at any moment in
+// its last RIDE_WINDOW seconds; near the path the light is drawn onto it.
+const RIDE_RADIUS = 0.26
+const RIDE_FLOW = 0.1 // extra radius at full flow
+const RIDE_WINDOW = 0.35
+const MAGNET = 2.2
+const PATH_GAP = 2.5 // seconds: notes closer than this are one path
+const PATH_BEADS = 44
+const MEANDER_SECONDS = 7
+const PATH_REST_BARS = 1.5 // the path ends this long before the beings arrive
 const ACTIVE_SECONDS = 2.5 // input counts as deliberate this long after the last touch
 const BURST_SECONDS = 0.7
 const LANES = [-0.64, 0, 0.64]
@@ -64,12 +73,6 @@ const SPARKS_PER_CHOICE = 12
 const SPARK_SECONDS = 0.9
 const RIPPLE_N = 8
 const RIPPLE_SECONDS = 0.6
-// Flow (docs/design-cards/flow-and-tunnel.md): approach rings close on each
-// melody light in its last APPROACH_SECONDS; notes closer than LINK_SECONDS
-// are joined by a ribbon; a centred catch bursts into PERFECT_SPARKS sparks.
-const APPROACH_SECONDS = 0.9
-const LINK_SECONDS = 0.45
-const PERFECT_SPARKS = 6
 // Sections waiting for a cue, by role, at the corners of the player plane.
 export const CUE_ROLES = ['counter', 'arp', 'pad', 'perc']
 // Kept further than PICK_RADIUS from every being lane, so a cue never chooses a being.
@@ -80,7 +83,6 @@ const RESP_EVERY = 3 // phrases between responses, at least
 const RESP_CAP = 16
 const RESP_MOVE = 0.05 // a new response note needs this much movement
 const MILESTONES = [8, 16, 32, 64]
-const NEAR_MISS = 1.6 // radii
 
 export const HORIZON_CLIP_Y = -0.16
 
@@ -111,6 +113,7 @@ export function createWorld({ seed = 1, sampleRate = 48000 } = {}) {
     rng: createRng(seed ^ 0x51ed),
     kind: new Uint8Array(MAX_E), state: new Uint8Array(MAX_E), decided: new Uint8Array(MAX_E),
     x: new Float32Array(MAX_E), y: new Float32Array(MAX_E), pitch: new Float32Array(MAX_E),
+    dur: new Float64Array(MAX_E), best: new Float32Array(MAX_E),
     spawn: new Float64Array(MAX_E), arrive: new Float64Array(MAX_E), span: new Float64Array(MAX_E),
     inGroup: new Uint8Array(MAX_E),
     // The current choice group.
@@ -133,7 +136,10 @@ export function createWorld({ seed = 1, sampleRate = 48000 } = {}) {
     rpX: new Float32Array(RIPPLE_N), rpY: new Float32Array(RIPPLE_N), rpStart: new Float64Array(RIPPLE_N).fill(-Infinity), rpHead: 0,
     // Flow: ribbon links between melody notes, the streak, its eased pace, and
     // the mood (rate of success, -1 .. 1) that the composer reads.
-    link: new Int16Array(MAX_E).fill(-1), lastMote: -1, lastMoteArrive: -Infinity,
+    // The path: each note links to the next of its stream (0 melody, 1 counter);
+    // the path point at the player's depth, and whether the light rides it.
+    link: new Int16Array(MAX_E).fill(-1), lastMote: new Int16Array(2).fill(-1),
+    pathOn: false, pathX: 0, pathY: 0, riding: 0,
     combo: 0, bestCombo: 0, flow: 0, mood: 0, lastAcc: 0,
     flowStats: { perfect: 0, caught: 0, missed: 0, above: 0, below: 0 },
     // Conducting play: challenge, the waiting section and its two cue bar
@@ -143,18 +149,19 @@ export function createWorld({ seed = 1, sampleRate = 48000 } = {}) {
     respStart: -1, respEnd: -1, respGrid: 0, respNext: 0, respCount: 0, respLastY: 9, lastRespPhrase: -99,
     respOff: new Float64Array(RESP_CAP), respY: new Float32Array(RESP_CAP),
     echoBase: -1, echoCount: 0, echoNext: 0,
-    record: false, milestoneAt: -Infinity, rpGrey: new Uint8Array(RIPPLE_N),
-    playStats: { cued: 0, selfEntries: 0, responses: 0, responseNotes: 0, milestones: 0, nearMisses: 0 },
+    record: false, milestoneAt: -Infinity,
+    playStats: { cued: 0, selfEntries: 0, responses: 0, responseNotes: 0, milestones: 0 },
   }
 }
 
-function emit(w, type, a = 0, b = 0, c = 0) {
+function emit(w, type, a = 0, b = 0, c = 0, e = 0) {
   if (w.actionCount >= ACTION_CAP) return
   const o = w.actionCount++ * ACTION_STRIDE
   w.actions[o] = type
   w.actions[o + 1] = a
   w.actions[o + 2] = b
   w.actions[o + 3] = c
+  w.actions[o + 4] = e
 }
 
 function freeSlot(w) {
@@ -175,7 +182,29 @@ function spawnEntity(w, kind, x, y, spawn, arrive, pitch) {
   w.arrive[i] = arrive
   w.span[i] = Math.max(1, arrive - spawn)
   w.inGroup[i] = 0
+  w.link[i] = -1
+  w.alt[i] = 0
+  w.best[i] = 9
+  w.dur[i] = 0
   return i
+}
+
+// A path note: x meanders slowly with time (never zig-zags note to note);
+// stream 1 (the counter path) runs on the other side; links to the previous
+// note of its stream when close enough to be one path.
+function spawnPathNote(w, stream, F, p, y, durF, spread, phase) {
+  const sr = w.sr
+  const side = (stream ? -0.8 : 1) * (w.recipe === RECIPE_MIRROR ? -1 : 1)
+  const x = side * spread * Math.sin((2 * Math.PI * F) / (MEANDER_SECONDS * sr) + phase)
+  const i = spawnEntity(w, KIND_MOTE, x, y, F - MOTE_SECONDS * sr, F, p)
+  if (i < 0) return
+  w.alt[i] = stream
+  w.dur[i] = durF
+  const prev = w.lastMote[stream]
+  if (prev >= 0 && w.state[prev] !== 0 && w.kind[prev] === KIND_MOTE && w.alt[prev] === stream && F > w.arrive[prev] && F - w.arrive[prev] < PATH_GAP * sr) w.link[prev] = i
+  w.lastMote[stream] = i
+  w.stats.motes++
+  w.moteCount++
 }
 
 // One simulation step. `now` is the audible frame (what the player hears and
@@ -248,37 +277,29 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
       if (!hasCounter) counterRole = ROLES.indexOf('arp')
       const altGap = Math.max(0.45, gap * 2.5)
       const respFrom = startResponse(w, S, boundary, barFrames, bars, deliberate)
+      // Breathing form: connective and transition phrases rest (no path); a
+      // contrast carries a path only in its first half; the path always ends
+      // before the beings arrive, so choosing never competes with gliding.
+      const slotBase = c.info ? String(c.info.slot).replace('~', '') : ''
+      const pathEnd = slotBase === 'C' || slotBase === 'T' ? S : Math.min(respFrom, boundary - PATH_REST_BARS * barFrames, slotBase === 'B' ? S + (boundary - S) / 2 : Infinity)
+      const counterOn = w.challenge >= COUNTER_CHALLENGE || w.recipe === RECIPE_COUNTERPOINT
+      const phase = c.startBar * 0.7
       for (let e = 0; e < c.eventCount; e++) {
         const o = e * EVENT_STRIDE
         const role = c.events[o + 5]
         const F = S + c.events[o] * fpt
-        if (role === counterRole && c.events[o + 4] < PATCHES.length && w.challenge >= COUNTER_CHALLENGE) {
-          // At high flow the counter-melody joins as a second stream of lights.
-          if (F - w.lastCounterFrame < altGap * sr || Math.abs(F - w.lastMoteFrame) < 0.2 * sr || F >= respFrom) continue
+        if (F >= pathEnd) break
+        const p = c.events[o + 2]
+        if (role === counterRole && c.events[o + 4] < PATCHES.length && counterOn) {
+          if (F - w.lastCounterFrame < altGap * sr || Math.abs(F - w.lastMoteFrame) < 0.2 * sr) continue
           w.lastCounterFrame = F
-          const p = c.events[o + 2]
-          const ci = spawnEntity(w, KIND_MOTE, (w.recipe === RECIPE_MIRROR ? spread : -spread) * Math.sin(w.moteCount * 0.55 + c.startBar * 0.3 + 1.3), Math.max(-0.8, Math.min(0.85, (p - 66) / 18)), F - MOTE_SECONDS * sr, F, p)
-          if (ci >= 0) { w.link[ci] = -1; w.alt[ci] = 1; w.stats.motes++; w.moteCount++ }
+          spawnPathNote(w, 1, F, p, Math.max(-0.8, Math.min(0.85, (p - 66) / 18)), c.events[o + 1] * fpt, spread, phase)
           continue
         }
         if (role !== leadRole || c.events[o + 4] !== leadPatch) continue
-        if (F - w.lastMoteFrame < gap * sr || F >= respFrom) continue
+        if (F - w.lastMoteFrame < gap * sr) continue
         w.lastMoteFrame = F
-        const p = c.events[o + 2]
-        // Mirror: the melody comes from the mirrored side.
-        const x = (w.recipe === RECIPE_MIRROR ? -spread : spread) * Math.sin(w.moteCount * 0.55 + c.startBar * 0.3)
-        const y = Math.max(-0.8, Math.min(0.85, (p - 73) / 18))
-        const mi = spawnEntity(w, KIND_MOTE, x, y, F - MOTE_SECONDS * sr, F, p)
-        if (mi >= 0) {
-          w.alt[mi] = 0
-          w.link[mi] = -1
-          const prev = w.lastMote
-          if (prev >= 0 && w.state[prev] === 1 && w.kind[prev] === KIND_MOTE && F - w.lastMoteArrive < LINK_SECONDS * sr) w.link[prev] = mi
-          w.lastMote = mi
-          w.lastMoteArrive = F
-        }
-        w.moteCount++
-        w.stats.motes++
+        spawnPathNote(w, 0, F, p, Math.max(-0.8, Math.min(0.85, (p - 73) / 18)), c.events[o + 1] * fpt, spread, phase)
       }
       startSection(w, c, S, barFrames, bars, fpt)
     }
@@ -371,80 +392,104 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
 
   decideConducting(w, now, ahead, deliberate)
 
-  // Motes: decide just ahead of the audio clock so the harmony lands on the beat.
+  // The path point at the player's depth: between the melody note just passed
+  // and the next one, eased; ahead of a path's first note, that note.
+  w.pathOn = false
+  let pathPrev = -1
+  let pathNext = -1
+  for (let i = 0; i < MAX_E; i++) {
+    if (w.state[i] === 0 || w.kind[i] !== KIND_MOTE || w.alt[i]) continue
+    if (w.arrive[i] <= now) { if (w.link[i] >= 0 && w.arrive[w.link[i]] > now && (pathPrev < 0 || w.arrive[i] > w.arrive[pathPrev])) pathPrev = i } else if (pathNext < 0 || w.arrive[i] < w.arrive[pathNext]) pathNext = i
+  }
+  if (pathPrev >= 0) {
+    const j = w.link[pathPrev]
+    const u = (now - w.arrive[pathPrev]) / (w.arrive[j] - w.arrive[pathPrev])
+    const e = u * u * (3 - 2 * u)
+    w.pathX = w.x[pathPrev] + (w.x[j] - w.x[pathPrev]) * e
+    w.pathY = w.y[pathPrev] + (w.y[j] - w.y[pathPrev]) * e
+    w.pathOn = true
+  } else if (pathNext >= 0 && w.arrive[pathNext] - now < RIDE_WINDOW * sr) {
+    w.pathX = w.x[pathNext]
+    w.pathY = w.y[pathNext]
+    w.pathOn = true
+  }
+  const radius = RIDE_RADIUS + RIDE_FLOW * w.flow
+  let ride = 0
+  if (w.pathOn && deliberate) {
+    const dx = w.pathX - w.cx
+    const dy = w.pathY - w.cy
+    const dist = Math.sqrt(dx * dx + dy * dy)
+    // The magnet: near the path the light is drawn gently onto it.
+    if (dist < radius * 1.5) {
+      const k = 1 - Math.exp(-dt * MAGNET)
+      w.cx += dx * k
+      w.cy += dy * k
+    }
+    ride = dist < radius ? 1 : 0
+  }
+  w.riding += (ride - w.riding) * (1 - Math.exp(-dt * 6))
+
+  // Path notes: the closest the light came in the note's last RIDE_WINDOW
+  // seconds decides it, just ahead of the audio clock so the harmony lands on the note.
   for (let i = 0; i < MAX_E; i++) {
     if (w.state[i] === 0) continue
     if (w.kind[i] === KIND_MOTE && w.state[i] === 1 && !w.decided[i]) {
+      const dx = w.cx - w.x[i]
+      const dy = w.cy - w.y[i]
+      if (w.arrive[i] - now < RIDE_WINDOW * sr && deliberate) w.best[i] = Math.min(w.best[i], Math.sqrt(dx * dx + dy * dy))
       const lead = w.arrive[i] - ahead
       if (lead > 0 && lead <= 0.15 * sr) {
         w.decided[i] = 1
-        const dx = w.cx - w.x[i]
-        const dy = w.cy - w.y[i]
-        if (deliberate && dx * dx + dy * dy < MOTE_RADIUS * MOTE_RADIUS) {
-          w.state[i] = 2
-          // How centred (accuracy) and from which side: two decisions the player hears.
-          const acc = Math.max(0, 1 - Math.sqrt(dx * dx + dy * dy) / MOTE_RADIUS)
-          const below = w.cy < w.y[i] - 0.02
-          emit(w, ACTION_HARMONY, w.arrive[i], w.pitch[i], acc + (below ? 2 : 0))
-          w.stats.harmonies++
-          w.combo++
-          if (w.combo > w.bestCombo) {
-            // Passing the session's best streak (from 8 up): a chime and a golden trail.
-            if (w.combo >= MILESTONES[0] && !w.record && w.bestCombo >= MILESTONES[0] - 1) {
-              w.record = true
-              emit(w, ACTION_MILESTONE, w.arrive[i], w.combo, 3)
-            }
-            w.bestCombo = w.combo
-          }
-          if (MILESTONES.includes(w.combo)) {
-            w.milestoneAt = w.arrive[i]
-            w.playStats.milestones++
-            emit(w, ACTION_MILESTONE, w.arrive[i] + 0.05 * sr, w.combo, Math.floor(rngNext(w.rng) * 3))
-          }
-          w.mood = moodAfterCatch(w.mood, acc)
-          w.lastAcc = acc
-          w.flowStats.caught++
-          if (below) w.flowStats.below++
-          else w.flowStats.above++
-          // The ring starts on the note itself, not when it is decided; a centred
-          // catch rings twice and bursts into sparks.
-          addRipple(w, w.x[i], w.y[i], w.arrive[i])
-          if (acc >= PERFECT_ACC) {
-            w.flowStats.perfect++
-            addRipple(w, w.x[i], w.y[i], w.arrive[i] + 0.09 * sr)
-            for (let k = 0; k < PERFECT_SPARKS; k++) {
-              const j = w.spHead
-              w.spHead = (w.spHead + 1) % SPARK_N
-              const a = (k / PERFECT_SPARKS + 0.2 * rngNext(w.rng)) * Math.PI * 2
-              const v = 0.35 + 0.3 * rngNext(w.rng)
-              w.spX[j] = w.x[i]
-              w.spY[j] = w.y[i]
-              w.spVX[j] = Math.cos(a) * v
-              w.spVY[j] = Math.sin(a) * v
-              w.spBorn[j] = w.arrive[i]
-              w.spKind[j] = KIND_MOTE
-            }
-          }
-        } else {
-          // Almost: a near miss leaves a faint grey ring where the light was.
-          if (deliberate && dx * dx + dy * dy < (NEAR_MISS * MOTE_RADIUS) ** 2) {
-            addRipple(w, w.x[i], w.y[i], w.arrive[i])
-            w.rpGrey[(w.rpHead + RIPPLE_N - 1) % RIPPLE_N] = 1
-            w.playStats.nearMisses++
-          }
-          missMote(w, deliberate)
-        }
+        if (deliberate) w.best[i] = Math.min(w.best[i], Math.sqrt(dx * dx + dy * dy))
+        if (w.best[i] < radius) catchNote(w, i, radius)
+        else missMote(w, deliberate)
       } else if (lead <= 0) {
         w.decided[i] = 1
         missMote(w, deliberate)
       }
     }
-    if (now > w.arrive[i] + BURST_SECONDS * sr) w.state[i] = 0
+    // A path note stays until the path has moved past it, so the path point is known.
+    if (now > w.arrive[i] + BURST_SECONDS * sr && (w.kind[i] !== KIND_MOTE || w.link[i] < 0 || w.state[w.link[i]] === 0 || w.arrive[w.link[i]] <= now)) w.state[i] = 0
   }
 }
 
+// A caught path note: a sustained harmony (melody stream only), the streak,
+// the mood, and one soft ripple on the note.
+function catchNote(w, i, radius) {
+  w.state[i] = 2
+  const acc = Math.max(0, 1 - w.best[i] / radius)
+  const below = w.cy < w.y[i] - 0.02
+  if (!w.alt[i]) {
+    // Held until the next path note (tied legato), or for the note's own length.
+    const j = w.link[i]
+    const hold = j >= 0 ? w.arrive[j] - w.arrive[i] : Math.max(w.dur[i], 0.3 * w.sr)
+    emit(w, ACTION_HARMONY, w.arrive[i], w.pitch[i], acc + (below ? 2 : 0), Math.min(PATH_GAP, hold / w.sr))
+    w.stats.harmonies++
+  }
+  w.combo++
+  if (w.combo > w.bestCombo) {
+    // Passing the session's best streak (from 8 up): a chime and a golden trail.
+    if (w.combo >= MILESTONES[0] && !w.record && w.bestCombo >= MILESTONES[0] - 1) {
+      w.record = true
+      emit(w, ACTION_MILESTONE, w.arrive[i], w.combo, 3)
+    }
+    w.bestCombo = w.combo
+  }
+  if (MILESTONES.includes(w.combo)) {
+    w.milestoneAt = w.arrive[i]
+    w.playStats.milestones++
+    emit(w, ACTION_MILESTONE, w.arrive[i] + 0.05 * w.sr, w.combo, Math.floor(rngNext(w.rng) * 3))
+  }
+  w.mood = moodAfterCatch(w.mood, acc)
+  w.lastAcc = acc
+  w.flowStats.caught++
+  if (acc >= 0.6) w.flowStats.perfect++
+  if (below) w.flowStats.below++
+  else w.flowStats.above++
+  addRipple(w, w.x[i], w.y[i], w.arrive[i])
+}
+
 function addRipple(w, x, y, start) {
-  w.rpGrey[w.rpHead] = 0
   w.rpX[w.rpHead] = x
   w.rpY[w.rpHead] = y
   w.rpStart[w.rpHead] = start
@@ -591,7 +636,7 @@ function missMote(w, deliberate) {
 // Fills `out` with sprite instances (12 floats each, see the WGSL layout in
 // main.js) and returns the count. Colours come from `palette` (Float32Array 18:
 // rgb per kind 0..5).
-function putInstance(out, n, max, x, y, d, size, kind, r, g, b, a, highlight, time) {
+export function putInstance(out, n, max, x, y, d, size, kind, r, g, b, a, highlight, time) {
   if (n >= max) return n
   const o = n * 12
   out[o] = x
@@ -612,6 +657,29 @@ function putInstance(out, n, max, x, y, d, size, kind, r, g, b, a, highlight, ti
 export function writeInstances(w, now, out, maxInstances, palette, time) {
   const sr = w.sr
   let n = 0
+  // The paths: beads at a steady time step between linked notes, flowing toward
+  // the player; brighter along a note's own length (a held note is a bright
+  // stretch); the melody path dims while the light is off it.
+  const step = 0.11 * sr
+  let beads = 0
+  for (let i = 0; i < MAX_E && beads < PATH_BEADS; i++) {
+    const j = w.link[i]
+    if (w.state[i] === 0 || w.kind[i] !== KIND_MOTE || j < 0 || w.state[j] === 0) continue
+    const ai = w.arrive[i]
+    const aj = w.arrive[j]
+    const pk = w.alt[i] ? KIND_ORNAMENT : KIND_MOTE
+    const dim = w.alt[i] ? 0.6 : 0.55 + 0.45 * w.riding
+    for (let t = Math.ceil(Math.max(ai, now + 1) / step) * step; t < aj && beads < PATH_BEADS; t += step) {
+      const d = (t - now) / (MOTE_SECONDS * sr)
+      if (d >= 1) break
+      const u = (t - ai) / (aj - ai)
+      const e = u * u * (3 - 2 * u)
+      const held = t < ai + w.dur[i]
+      const a = (held ? 0.75 : 0.3) * dim * Math.min(1, (1 - d) / 0.2)
+      n = putInstance(out, n, maxInstances, w.x[i] + (w.x[j] - w.x[i]) * e, w.y[i] + (w.y[j] - w.y[i]) * e, d, held ? 0.032 : 0.022, KIND_TRAIL, palette[pk * 3], palette[pk * 3 + 1], palette[pk * 3 + 2], a, 0, time)
+      beads++
+    }
+  }
   // Far to near, so nearer sprites draw last.
   for (let pass = 0; pass < 2; pass++) {
     for (let i = 0; i < MAX_E; i++) {
@@ -643,23 +711,6 @@ export function writeInstances(w, now, out, maxInstances, palette, time) {
       const b = palette[pk * 3 + 2]
       const lum = 0.3 * r + 0.59 * g + 0.11 * b
       n = putInstance(out, n, maxInstances, w.x[i], y, d, size, k, r + (lum * 0.6 - r) * grey, g + (lum * 0.6 - g) * grey, b + (lum * 0.6 - b) * grey, alpha, hl, time)
-      if (k !== KIND_MOTE || st !== 1) continue
-      // Approach ring: closes onto the light exactly on its note.
-      const lead = (w.arrive[i] - now) / sr
-      if (lead > 0 && lead < APPROACH_SECONDS) {
-        const f = lead / APPROACH_SECONDS
-        n = putInstance(out, n, maxInstances, w.x[i], y, d, 0.05 + 0.22 * f, KIND_RIPPLE, r, g, b, 0.9 * (1 - f) * Math.min(1, alpha), 0, time)
-      }
-      // Ribbon to the next close note: two beads along the path between them.
-      const j = w.link[i]
-      if (j >= 0 && w.state[j] === 1 && w.kind[j] === KIND_MOTE && w.arrive[j] > w.arrive[i] && d < 0.6) {
-        for (let s = 1; s <= 2; s++) {
-          const fr = s / 3
-          const db = (w.arrive[i] + (w.arrive[j] - w.arrive[i]) * fr - now) / w.span[i]
-          if (db <= 0) continue
-          n = putInstance(out, n, maxInstances, w.x[i] + (w.x[j] - w.x[i]) * fr, y + (w.y[j] - y) * fr, db, 0.02, KIND_TRAIL, r, g, b, 0.4 * alpha, 0, time)
-        }
-      }
     }
   }
   // Ripples of touched notes, on their own note frames.
@@ -667,8 +718,7 @@ export function writeInstances(w, now, out, maxInstances, palette, time) {
     const age = (now - w.rpStart[j]) / sr
     if (age < 0 || age > RIPPLE_SECONDS) continue
     const f = age / RIPPLE_SECONDS
-    const gr = w.rpGrey[j] ? 0.45 : 1
-    n = putInstance(out, n, maxInstances, w.rpX[j], w.rpY[j], 0, 0.06 + 0.22 * f, KIND_RIPPLE, palette[12] * gr + 0.2 * (1 - gr), palette[13] * gr + 0.2 * (1 - gr), palette[14] * gr + 0.2 * (1 - gr), (1 - f) * (w.rpGrey[j] ? 0.5 : 1), 0, time)
+    n = putInstance(out, n, maxInstances, w.rpX[j], w.rpY[j], 0, 0.06 + 0.18 * f, KIND_RIPPLE, palette[12], palette[13], palette[14], 0.7 * (1 - f), 0, time)
   }
   // Sparks of a chosen being, flying out and fading.
   for (let j = 0; j < SPARK_N; j++) {
@@ -693,23 +743,6 @@ export function writeInstances(w, now, out, maxInstances, palette, time) {
     const tg = w.record ? 0.78 : palette[16]
     const tb = w.record ? 0.3 : palette[17]
     n = putInstance(out, n, maxInstances, w.trailX[idx], w.trailY[idx], 0, 0.06 * (1 - 0.6 * f) * (1 + 0.7 * w.flow), KIND_TRAIL, tr, tg, tb, (0.5 + 0.4 * w.flow) * (1 - f), 0, time)
-  }
-  // Counterpoint: two strands of light weave down the tunnel, crossing as the voices cross.
-  if (w.recipe === RECIPE_COUNTERPOINT && now >= w.recipeStart && now < w.recipeEnd) {
-    const fade = Math.min(1, (now - w.recipeStart) / sr, (w.recipeEnd - now) / sr)
-    const travel = (time * 0.35) % 1
-    for (let k = 0; k < BRAID_BEADS; k++) {
-      // Depth spread toward the player (the perspective crowds far depths at the horizon).
-      const u = (k / BRAID_BEADS + 1 - travel) % 1
-      const d = 0.02 + 0.6 * u * u
-      const th = Math.PI * 2 * 1.3 * u + time * 0.9
-      const a = 0.85 * fade * (1 - 0.6 * d)
-      for (let st = 0; st < 2; st++) {
-        const sg = st === 0 ? 1 : -1
-        const pk = st === 0 ? KIND_MOTE : KIND_ORNAMENT
-        n = putInstance(out, n, maxInstances, sg * 0.5 * Math.sin(th), 0.1 + sg * 0.18 * Math.cos(th), d, 0.075 * (1 - 0.4 * d), KIND_TRAIL, palette[pk * 3], palette[pk * 3 + 1], palette[pk * 3 + 2], a, 0, time)
-      }
-    }
   }
   // The waiting section breathes, faster and brighter as its cue nears.
   if (w.secIdx >= 0 && w.secDone < 2 && now >= w.secStart) {

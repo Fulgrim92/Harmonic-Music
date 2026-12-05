@@ -31,3 +31,7 @@ body { touch-action: none; user-select: none; -webkit-user-select: none; }
 #atlas h2 { margin: 0 0 8px; font-size: 14px; font-weight: 600; letter-spacing: 0.08em; opacity: 0.8; }
 #atlas p { margin: 6px 0; }
 #atlas p.clue { opacity: 0.6; font-style: italic; }
+#title { margin: 0 0 18px; font-size: 28px; font-weight: 300; letter-spacing: 0.5em; padding-left: 0.5em; color: #e8ebff; }
+#menu { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+#menu button { font-size: 13px; padding: 9px 16px; border-radius: 999px; border: 1px solid #ffffff2c; background: #ffffff0c; color: #e8ebffd0; }
+#version { margin: 8px 0 0; font: 11px/1.4 ui-monospace, monospace; opacity: 0.45; }

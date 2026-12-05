@@ -7,7 +7,7 @@ import { nearestPcPitch } from '../music/theory.js'
 export const COMBO_VOICE2 = 4
 export const COMBO_VOICE3 = 8
 export const COMBO_FULL = 16
-export const PACE_MAX = 0.6
+export const PACE_MAX = 0.25 // gliding play: calmer (was 0.6)
 export const PERFECT_ACC = 0.6
 const VOICE_LO = 36
 const VOICE_HI = 96
