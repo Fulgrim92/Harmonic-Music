@@ -604,4 +604,8 @@ Details: [design card](docs/design-cards/gliding-play.md).
 
 **Measured:** CI publish green; the site is live and serves the sample pack (desktop browser: menu, "Up to date", 16 samples 200, no new console errors); APK workflow green after two fixes (the setup-android step dropped, versionCode parsed), `qualia.apk` 456,169 bytes on the `android` release.
 
-**Unverified:** the APK on the Poco (install, WebGPU, audio, full screen).
+- **Digital Asset Links (director: "Yes, create it"):** the public repo `Fulgrim92/Fulgrim92.github.io` serves `/.well-known/assetlinks.json`, which ties package `io.github.fulgrim92.qualia` to the signing certificate's SHA-256, plus a redirect from the root to the game.
+  - Measured: served with 200 and `application/json`; Google's statements API lists it; the released APK's certificate has the same SHA-256.
+  - If the signing key ever changes, this file must change too.
+
+**Unverified:** the APK on the Poco (install, WebGPU, audio, and that full-screen verification succeeds so no URL bar shows).
