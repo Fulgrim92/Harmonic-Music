@@ -9,12 +9,14 @@ import { compilePhrase } from './score.js'
 import { createRng, rngNext } from './rng.js'
 import { resolveChord, diatonicQuality, degreePc, degreeToMidi, mod } from './theory.js'
 import { TICKS_PER_BAR } from './transport.js'
+import { RECIPES, RECIPE_IDS, triggeredRecipe, repertoireRecipe } from './recipes.js'
 
 // The local musical director (design doc §4.2): form, motif memory, player
 // intents, arrangement and realm transitions. Deterministic for a seed and a
 // sequence of committed intents, which the replay log records.
 
 export const INTENTS = ['foundation', 'texture', 'ornament']
+const RECIPE_GAP = 3
 const INTENT_TRANSFORM = { foundation: 'harmonicRhythm', texture: 'reharmonize', ornament: 'diminution' }
 
 // Composer idioms per realm (weights) and the idioms each intent favours. See
@@ -62,9 +64,12 @@ function clamp(x, lo, hi) {
 
 // idioms: null = chosen by style; an array forces those idioms where applicable (showcase, tests).
 // ensemble: 'orchestra' (default) or 'brass' (brass band).
-export function createDirector({ seed = 1, family = 'lumen', autoTravel = true, movementPhrases = 10, idioms = null, ensemble = 'orchestra' } = {}) {
+// atlas: ids of recipes discovered in earlier journeys (src/music/recipes.js).
+export function createDirector({ seed = 1, family = 'lumen', autoTravel = true, movementPhrases = 10, idioms = null, ensemble = 'orchestra', atlas = [], recipe = null } = {}) {
   if (!FAMILIES[family]) throw new Error(`Unknown family ${family}`)
+  const startAtlas = atlas.filter((id) => RECIPE_IDS.includes(id))
   return {
+    options: { seed, family, autoTravel, movementPhrases, idioms, ensemble, recipe: RECIPE_IDS.includes(recipe) ? recipe : null }, startAtlas, unlocked: startAtlas.slice(), recipeAt: {}, inputs: [], answer: false, swell: false,
     seed, autoTravel, movementPhrases, forcedIdioms: idioms, recentIdioms: [], ensemble, lastColourPhrase: -99, emotion: null, prevEmotion: null, lastLift: -99, lastTriumph: -99, mood: 0,
     familyId: family, phrasesInFamily: 0, visits: { [family]: 1 }, visitedOrder: [family], revisit: false,
     queue: EXPOSITION.slice(), lastSlot: null,
@@ -87,6 +92,18 @@ export function setIntent(d, intent) {
 // the next phrase is planned.
 export function setMood(d, mood) {
   d.mood = clamp(Number(mood) || 0, -1, 1)
+}
+
+// The player answered (3+ notes) in the current quiet bar; read, then cleared,
+// when the next phrase is planned.
+export function setAnswer(d) {
+  d.answer = true
+}
+
+// The player holds the swell (reaching high or holding down); read when the
+// next phrase is planned.
+export function setSwell(d, on) {
+  d.swell = !!on
 }
 
 export function cancelIntent(d) {
@@ -270,6 +287,19 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
     slot = d.queue[0]
   }
   const slotBase = slot.replace('~', '')
+  // A discovery recipe: the one the player's acts complete, else (development
+  // phrases) one from the repertoire, drawn from its own seeded stream.
+  let recipe = null
+  let discovered = false
+  if (!fallbackSlot && !sparse) {
+    recipe = triggeredRecipe(slotBase, intent, d.levels, d.answer, d.swell)
+    if (recipe) discovered = !d.unlocked.includes(recipe)
+    else recipe = repertoireRecipe(slotBase, d.unlocked, rngNext(createRng(phraseSeed(d.seed, idx) ^ 0x5eed)))
+    // Review aid (?recipe=): that recipe on every phrase that can take one.
+    if (!recipe && d.options.recipe && slotBase !== 'T' && slotBase !== 'C') recipe = d.options.recipe
+    // Restraint: the same recipe never within RECIPE_GAP phrases of its last use.
+    else if (recipe && idx - (d.recipeAt[recipe] ?? -99) < RECIPE_GAP) { recipe = null; discovered = false }
+  }
   let fam = FAMILIES[d.familyId]
   let sk
   let quote = null
@@ -290,6 +320,7 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
         if (earlier.length && rngNext(rng) < 0.6) quote = FAMILIES[earlier[earlier.length - 1]].motifs.a
       }
       if (intent) forced.push(INTENT_TRANSFORM[intent])
+      if (recipe && RECIPES[recipe].transform) forced.push(RECIPES[recipe].transform)
       if (slot === 'R~' && d.revisit) forced.push('reharmonize')
       const variations = slot.endsWith('~') || slotBase === 'Dev' ? chooseVariations(d, slotBase, rng, forced) : []
       const color = d.levels.texture > 0
@@ -297,7 +328,11 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
       repairLead(sk)
     }
   }
-  const idioms = fallbackSlot || sparse ? [] : chooseIdioms(d, fam, slot, slotBase, rng, intent)
+  let idioms = fallbackSlot || sparse ? [] : chooseIdioms(d, fam, slot, slotBase, rng, intent)
+  if (recipe && RECIPES[recipe].idiom) {
+    const name = RECIPES[recipe].idiom
+    idioms = idioms.filter((n) => IDIOMS[n].category !== IDIOMS[name].category).concat(name)
+  }
   for (const name of idioms) if (SKELETON_IDIOMS.includes(name)) applyTransform(sk, name, rng)
   // Film-music emotion: this phrase's emotion, the one expected next, and the
   // technique that bridges them (planned one phrase ahead so a riser can precede an arrival).
@@ -337,12 +372,20 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
   // An emotion can call for its own colour (melancholy solo, triumphant low brass).
   if (!colour && !fallbackSlot && !sparse && d.ensemble !== 'brass' && EMOTIONS[emotion].colour && idx - d.lastColourPhrase >= 3) colour = EMOTIONS[emotion].colour
   const plan = orchestrate(functional, { familyId: fam.id, slotBase, arr, ensemble: d.ensemble, colour, technique })
-  return { slot, slotBase, fam, sk, plan, prev, arr, idioms: applied, colour, emotion, technique }
+  // A recipe counts only where its technique actually changed the phrase.
+  if (recipe) {
+    const r = RECIPES[recipe]
+    const took = r.idiom ? applied.includes(r.idiom) : sk.transforms.includes(r.transform)
+    if (!took) { recipe = null; discovered = false }
+  }
+  return { slot, slotBase, fam, sk, plan, prev, arr, idioms: applied, colour, emotion, technique, recipe, discovered }
 }
 
 // Plans, validates and compiles the next phrase. Commits any pending intent.
 export function nextCompiled(d) {
   const idx = d.phraseIndex
+  // Every input the plan depends on, for saving and replaying the journey.
+  d.inputs.push({ pending: d.pending, travel: d.travelTarget, mood: d.mood, answer: d.answer, swell: d.swell })
   let intent = null
   if (d.pending) {
     intent = d.pending
@@ -408,7 +451,12 @@ export function nextCompiled(d) {
     colour: built.colour || null,
     emotion: built.emotion || null,
     technique: built.technique || null,
+    recipe: built.recipe || null,
+    discovered: !!built.discovered,
   }
+  if (built.discovered) d.unlocked.push(built.recipe)
+  if (built.recipe) d.recipeAt[built.recipe] = idx
+  d.answer = false
   d.prevEmotion = d.emotion
   if (built.technique === 'lift') d.lastLift = idx
   if (built.emotion === 'triumph') d.lastTriumph = idx
@@ -458,6 +506,57 @@ export function nextBaselineCompiled(d) {
   d.revision++
   d.phraseIndex++
   return compiled
+}
+
+// Save and replay (design doc §9 "Save the art"): the seed, options, the atlas
+// at the start and every phrase's inputs reproduce the same symbolic score.
+export const JOURNEY_VERSION = 1
+export const JOURNEY_MAX_PHRASES = 400
+export function saveJourney(d) {
+  const { seed, family, autoTravel, movementPhrases, idioms, ensemble, recipe } = d.options
+  return {
+    v: JOURNEY_VERSION, seed, family, autoTravel, movementPhrases, idioms, ensemble, recipe,
+    atlas: d.startAtlas.slice(),
+    inputs: d.inputs.slice(-JOURNEY_MAX_PHRASES).map((x) => ({ ...x })),
+    // Kept whole only while it fits; a trimmed journey cannot replay from the start.
+    complete: d.inputs.length <= JOURNEY_MAX_PHRASES,
+  }
+}
+
+// Checks a saved journey (for example parsed from storage or an import) and
+// returns an error string, or null when it can be replayed.
+export function journeyError(j) {
+  if (!j || typeof j !== 'object' || j.v !== JOURNEY_VERSION) return 'version'
+  if (!Number.isInteger(j.seed) || !FAMILIES[j.family]) return 'seed or family'
+  if (typeof j.autoTravel !== 'boolean' || !Number.isInteger(j.movementPhrases) || j.movementPhrases < 1 || !['orchestra', 'brass'].includes(j.ensemble)) return 'options'
+  if (j.recipe !== null && !RECIPE_IDS.includes(j.recipe)) return 'recipe'
+  if (j.idioms !== null && (!Array.isArray(j.idioms) || j.idioms.some((n) => !IDIOMS[n]))) return 'idioms'
+  if (!Array.isArray(j.inputs) || j.inputs.length > JOURNEY_MAX_PHRASES || !j.complete) return 'inputs'
+  if (!Array.isArray(j.atlas) || j.atlas.some((id) => !RECIPE_IDS.includes(id))) return 'atlas'
+  for (const x of j.inputs) {
+    if (!x || (x.pending !== null && !INTENTS.includes(x.pending))) return 'intent'
+    if (x.travel !== null && !FAMILIES[x.travel]) return 'travel'
+    if (typeof x.mood !== 'number' || !(Math.abs(x.mood) <= 1)) return 'mood'
+    if (typeof x.answer !== 'boolean' || typeof x.swell !== 'boolean') return 'flags'
+  }
+  return null
+}
+
+// Rebuilds the journey phrase by phrase; returns the compiled phrases.
+export function replayJourney(j) {
+  const err = journeyError(j)
+  if (err) throw new Error(`Journey cannot be replayed: ${err}`)
+  const d = createDirector({ seed: j.seed, family: j.family, autoTravel: j.autoTravel, movementPhrases: j.movementPhrases, idioms: j.idioms, ensemble: j.ensemble, atlas: j.atlas, recipe: j.recipe })
+  const out = []
+  for (const x of j.inputs) {
+    d.pending = x.pending
+    d.travelTarget = x.travel
+    d.mood = x.mood
+    d.answer = x.answer
+    d.swell = x.swell
+    out.push(nextCompiled(d))
+  }
+  return out
 }
 
 export function nextFrom(d) {

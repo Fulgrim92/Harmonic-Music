@@ -132,6 +132,12 @@ export function updateTutorial(tut, t, w) {
   else setText(tut, tut.finished ? null : TUTORIAL_LINES[tut.step])
 }
 
+// A one-off line from outside the tutorial (a discovery), shown like a caption.
+export function announce(tut, t, text, seconds = CAPTION_SECONDS + 1) {
+  tut.caption = text
+  tut.captionUntil = t + seconds
+}
+
 function giveFeedback(tut, t, text, seconds) {
   tut.feedback = text
   tut.feedbackUntil = text === null ? -Infinity : t + seconds

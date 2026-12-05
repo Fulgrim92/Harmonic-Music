@@ -82,6 +82,7 @@ URL options:
 - `&abstract=0..1` pins how abstract the picture is (the colours always follow the sounding chord; normally abstraction follows the awakening).
 - `&gfx=0|1|2` pins the graphics level (low, medium, high). Without it the game starts high, steps down a rung at a time if frames are slow, and steps back up once they recover; diagnostics show the rung and why.
 - `&off=field,place,scenery,stars,beings,grade` turns features off (any combination), to see what each costs.
+- `&atlas=0` starts with an empty atlas of discovery recipes and saves nothing; `&recipe=counterpoint|mirror|opening` forces that recipe on every phrase that can take one (review aids). The atlas shows on the pause screen.
 - `&bench=1` runs a 42 s feature benchmark and prints a table in the diagnostics (frame p50/p95 and, where the browser offers GPU timestamps, GPU ms per pass).
 
 ## Testing on the phone (Poco X3 NFC)

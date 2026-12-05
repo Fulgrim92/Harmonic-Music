@@ -38,6 +38,11 @@ export const ACTION_RESPONSE = 10 // [type, frame, height, frames]: a note the p
 export const ACTION_ECHO = 11 // [type, frame, height]: the orchestra answers
 export const ACTION_MILESTONE = 12 // [type, frame, streak, flourish (0..2, or 3 for a new best)]
 export const ACTION_STRIDE = 4
+export const RECIPE_COUNTERPOINT = 0
+export const RECIPE_MIRROR = 1
+export const RECIPE_OPENING = 2
+const RECIPE_KEYS = ['counterpoint', 'mirror', 'opening']
+const BRAID_BEADS = 12
 const ACTION_CAP = 64
 
 const MAX_E = 96
@@ -111,6 +116,9 @@ export function createWorld({ seed = 1, sampleRate = 48000 } = {}) {
     // The current choice group.
     gBoundary: -1, gArrive: 0, gTarget: -1, gResolved: true, gPreviewFrame: -1, groups: 0,
     lastPhraseStart: -1, lastMoteFrame: -Infinity, moteCount: 0,
+    // Discovery recipe of the sounding phrase (docs/design-cards/discovery-recipes.md):
+    // RECIPE_* or -1, its frames, and the opening's 0..1 (read by the sky).
+    recipe: -1, recipeStart: 0, recipeEnd: 0, recipeBar: 0, open: 0,
     // Conductor (smoothed) and input bookkeeping.
     cx: 0, cy: -0.35, touchedAt: -Infinity, held: false, lastFrame: -1,
     dynamics: 0.5,
@@ -199,6 +207,11 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
     w.trailHead = (w.trailHead + 1) % TRAIL_N
   }
   const deliberate = now - w.touchedAt < ACTIVE_SECONDS * sr
+  // Opening: over the reprise's last bar the tunnel opens onto the place and closes.
+  if (w.recipe === RECIPE_OPENING && w.recipeBar > 0) {
+    const x = (now - (w.recipeEnd - w.recipeBar)) / w.recipeBar
+    w.open = x > 0 && x < 1 ? Math.sin(Math.PI * x) : 0
+  } else w.open = 0
   w.flow = easeFlow(w.flow, w.combo, dt)
   if (!deliberate) w.mood = moodIdle(w.mood, dt)
   // Player dynamics: reaching higher opens the orchestra up; holding swells it.
@@ -216,6 +229,10 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
     if (S !== w.lastPhraseStart) {
       w.lastPhraseStart = S
       w.phrases++
+      w.recipe = c.info ? RECIPE_KEYS.indexOf(c.info.recipe) : -1
+      w.recipeStart = S
+      w.recipeEnd = boundary
+      w.recipeBar = barFrames
       // A challenge that fits: once per phrase, density follows the mood.
       w.challenge = stepChallenge(w.challenge, w.mood)
       const gap = Math.max(MOTE_MIN_GAP, moteGap(w.challenge))
@@ -240,7 +257,7 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
           if (F - w.lastCounterFrame < altGap * sr || Math.abs(F - w.lastMoteFrame) < 0.2 * sr || F >= respFrom) continue
           w.lastCounterFrame = F
           const p = c.events[o + 2]
-          const ci = spawnEntity(w, KIND_MOTE, -spread * Math.sin(w.moteCount * 0.55 + c.startBar * 0.3 + 1.3), Math.max(-0.8, Math.min(0.85, (p - 66) / 18)), F - MOTE_SECONDS * sr, F, p)
+          const ci = spawnEntity(w, KIND_MOTE, (w.recipe === RECIPE_MIRROR ? spread : -spread) * Math.sin(w.moteCount * 0.55 + c.startBar * 0.3 + 1.3), Math.max(-0.8, Math.min(0.85, (p - 66) / 18)), F - MOTE_SECONDS * sr, F, p)
           if (ci >= 0) { w.link[ci] = -1; w.alt[ci] = 1; w.stats.motes++; w.moteCount++ }
           continue
         }
@@ -248,7 +265,8 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
         if (F - w.lastMoteFrame < gap * sr || F >= respFrom) continue
         w.lastMoteFrame = F
         const p = c.events[o + 2]
-        const x = spread * Math.sin(w.moteCount * 0.55 + c.startBar * 0.3)
+        // Mirror: the melody comes from the mirrored side.
+        const x = (w.recipe === RECIPE_MIRROR ? -spread : spread) * Math.sin(w.moteCount * 0.55 + c.startBar * 0.3)
         const y = Math.max(-0.8, Math.min(0.85, (p - 73) / 18))
         const mi = spawnEntity(w, KIND_MOTE, x, y, F - MOTE_SECONDS * sr, F, p)
         if (mi >= 0) {
@@ -553,7 +571,7 @@ function decideConducting(w, now, ahead, deliberate) {
   if (w.echoBase >= 0 && w.echoNext < w.echoCount) {
     const F = w.echoBase + w.respOff[w.echoNext]
     if (F - ahead <= DECIDE_SECONDS * sr) {
-      emit(w, ACTION_ECHO, F, w.respY[w.echoNext])
+      emit(w, ACTION_ECHO, F, w.recipe === RECIPE_MIRROR ? -w.respY[w.echoNext] : w.respY[w.echoNext])
       w.echoNext++
       if (w.echoNext === w.echoCount) w.echoBase = -1
     }
@@ -675,6 +693,23 @@ export function writeInstances(w, now, out, maxInstances, palette, time) {
     const tg = w.record ? 0.78 : palette[16]
     const tb = w.record ? 0.3 : palette[17]
     n = putInstance(out, n, maxInstances, w.trailX[idx], w.trailY[idx], 0, 0.06 * (1 - 0.6 * f) * (1 + 0.7 * w.flow), KIND_TRAIL, tr, tg, tb, (0.5 + 0.4 * w.flow) * (1 - f), 0, time)
+  }
+  // Counterpoint: two strands of light weave down the tunnel, crossing as the voices cross.
+  if (w.recipe === RECIPE_COUNTERPOINT && now >= w.recipeStart && now < w.recipeEnd) {
+    const fade = Math.min(1, (now - w.recipeStart) / sr, (w.recipeEnd - now) / sr)
+    const travel = (time * 0.35) % 1
+    for (let k = 0; k < BRAID_BEADS; k++) {
+      // Depth spread toward the player (the perspective crowds far depths at the horizon).
+      const u = (k / BRAID_BEADS + 1 - travel) % 1
+      const d = 0.02 + 0.6 * u * u
+      const th = Math.PI * 2 * 1.3 * u + time * 0.9
+      const a = 0.85 * fade * (1 - 0.6 * d)
+      for (let st = 0; st < 2; st++) {
+        const sg = st === 0 ? 1 : -1
+        const pk = st === 0 ? KIND_MOTE : KIND_ORNAMENT
+        n = putInstance(out, n, maxInstances, sg * 0.5 * Math.sin(th), 0.1 + sg * 0.18 * Math.cos(th), d, 0.075 * (1 - 0.4 * d), KIND_TRAIL, palette[pk * 3], palette[pk * 3 + 1], palette[pk * 3 + 2], a, 0, time)
+      }
+    }
   }
   // The waiting section breathes, faster and brighter as its cue nears.
   if (w.secIdx >= 0 && w.secDone < 2 && now >= w.secStart) {

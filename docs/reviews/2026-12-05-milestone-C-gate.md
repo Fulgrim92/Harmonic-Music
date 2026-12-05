@@ -1,5 +1,7 @@
 # QUALIA Milestone C: Review Packet
 
+> **Update, later the same day:** the three failing criteria have since been built: C3 in [pause-resume](2026-12-05-pause-resume.md), C2 and C6 in [discovery-recipes](2026-12-05-discovery-recipes.md). The verdicts below are the gate run as it was; rerun the gate for new verdicts.
+
 ## Status
 
 Milestone C is **not ready to pass**. Of 8 criteria, **0 pass, 3 fail, 0 unverified and 5 need the director**.

@@ -1,4 +1,5 @@
-import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelIntent, requestTravel, cancelTravel, setMood, INTENTS } from './music/director.js'
+import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelIntent, requestTravel, cancelTravel, setMood, setAnswer, setSwell, saveJourney, INTENTS } from './music/director.js'
+import { RECIPES, RECIPE_IDS, parseAtlas, atlasJson } from './music/recipes.js'
 import { harmonyVoices, paceFor, PERFECT_ACC, responsePitch, echoPitch, flourishNotes, FLOURISH_PATCH_NAMES } from './game/flow.js'
 import { createScheduler, scheduleUntil, soundingAt, soundingInto } from './music/scheduler.js'
 import { chordAt } from './music/score.js'
@@ -10,7 +11,7 @@ import { createBench, updateBench, benchOff, benchLines, parseOff, OFF_NAMES, OF
 import { createAwakening, updateAwakening, awakeStage, AWAKE_STAGES } from './game/awakening.js'
 import { createStarfield, updateStarfield, writeStars } from './game/starfield.js'
 import { createSynesthesia, updateSynesthesia } from './game/synesthesia.js'
-import { createTutorial, updateTutorial } from './game/tutorial.js'
+import { createTutorial, updateTutorial, announce } from './game/tutorial.js'
 import { createCues, updateCues } from './game/cues.js'
 import { FAMILIES, FAMILY_ORDER } from './music/families.js'
 import { nearestPcPitch } from './music/theory.js'
@@ -56,7 +57,7 @@ const MAX_KEPT_PLANS = 2000
 const $ = (id) => document.getElementById(id)
 const ui = {
   canvas: $('view'), overlay: $('overlay'), start: $('start'), note: $('note'),
-  pause: $('pause'), auditionToggle: $('audition-toggle'), diagToggle: $('diag-toggle'),
+  pause: $('pause'), atlas: $('atlas'), auditionToggle: $('audition-toggle'), diagToggle: $('diag-toggle'),
   conductor: $('conductor'), travel: $('travel'), now: $('now'),
   audition: $('audition'), auditionInfo: $('audition-info'), mutes: $('mutes'), families: $('families'),
   midiDownload: $('midi-download'), midiLive: $('midi-live'), midiPort: $('midi-port'), synthOn: $('synth-on'), economy: $('economy'), recorded: $('recorded'), ensemble: $('ensemble'),
@@ -137,6 +138,53 @@ const TUTORIAL_KEY = 'qualia.tutorialDone'
 let tutorial = null
 let hintId = -1
 let hintTimer = 0
+
+// Discovery recipes: the atlas of what was discovered persists; the last
+// journey is saved for replay (docs/design-cards/discovery-recipes.md).
+// ?atlas=0 starts with an empty atlas and saves nothing; ?recipe=<id> forces a
+// recipe on every phrase that can take one (review aids).
+const ATLAS_KEY = 'qualia.atlas'
+const JOURNEY_KEY = 'qualia.journey'
+const ATLAS_OFF = PARAMS.get('atlas') === '0'
+const RECIPE_FORCE = RECIPE_IDS.includes(PARAMS.get('recipe')) ? PARAMS.get('recipe') : null
+let announcedPhrase = -1
+
+function loadAtlas() {
+  if (ATLAS_OFF) return []
+  try { return parseAtlas(localStorage.getItem(ATLAS_KEY)) } catch { return [] }
+}
+
+function rememberDiscovery(id) {
+  if (ATLAS_OFF || RECIPE_FORCE) return
+  const found = loadAtlas()
+  if (!found.includes(id)) found.push(id)
+  try { localStorage.setItem(ATLAS_KEY, atlasJson(found)) } catch {}
+}
+
+function saveLastJourney() {
+  if (audio === null || audio.director.baseline || ATLAS_OFF || RECIPE_FORCE) return
+  try { localStorage.setItem(JOURNEY_KEY, JSON.stringify(saveJourney(audio.director))) } catch {}
+}
+
+// The atlas on the pause screen: discovered recipes by name, the rest as clues.
+function showAtlas(on) {
+  ui.atlas.classList.toggle('hidden', !on)
+  if (!on) return
+  const found = audio !== null && !audio.director.baseline ? audio.director.unlocked : loadAtlas()
+  ui.atlas.replaceChildren()
+  const h = document.createElement('h2')
+  h.textContent = 'Atlas'
+  ui.atlas.append(h)
+  for (const id of RECIPE_IDS) {
+    const p = document.createElement('p')
+    const known = found.includes(id)
+    const b = document.createElement('b')
+    b.textContent = known ? RECIPES[id].name : '?'
+    p.append(b, ' ', known ? RECIPES[id].how : RECIPES[id].clue)
+    if (!known) p.className = 'clue'
+    ui.atlas.append(p)
+  }
+}
 
 // The conducting lessons (cue, answer) have their own key, so players who
 // finished the first-minute tutorial before they existed still get them once.
@@ -421,7 +469,7 @@ async function startAudio() {
   }
   await ctx.resume()
   const sr = ctx.sampleRate
-  const director = BASELINE ? createBaselineDirector({ seed: SEED, family: START_FAMILY, ensemble: ENSEMBLE }) : createDirector({ seed: SEED, family: START_FAMILY, ensemble: ENSEMBLE })
+  const director = BASELINE ? createBaselineDirector({ seed: SEED, family: START_FAMILY, ensemble: ENSEMBLE }) : createDirector({ seed: SEED, family: START_FAMILY, ensemble: ENSEMBLE, atlas: loadAtlas(), recipe: RECIPE_FORCE })
   const plans = []
   const source = () => {
     const c = nextFrom(director)
@@ -754,6 +802,9 @@ function frame(t) {
       handleWorldActions(heard / a.sr)
       // The rate of success sets the mood the composer plans the next phrase with.
       setMood(d, world.mood)
+      // Recipe inputs: an answer of 3+ notes in the quiet bar, and a held swell.
+      if (world.respStart >= 0 && world.respCount >= 3) setAnswer(d)
+      setSwell(d, world.held || world.dynamics > 0.78)
     }
     if (starfield !== null) updateStarfield(starfield, world)
     if (tutorial !== null) {
@@ -806,6 +857,12 @@ function frame(t) {
       ci = cueInfo
     }
     updateCues(cues, heardS, ci, progress, bars)
+    // A discovery is named when its phrase is heard, and remembered for good.
+    if (info !== null && info.discovered && info.index !== announcedPhrase) {
+      announcedPhrase = info.index
+      rememberDiscovery(info.recipe)
+      if (tutorial !== null) announce(tutorial, heardS, RECIPES[info.recipe].line)
+    }
     if (running || audio === null) sceneryMs += Math.min(100, Math.max(0, frameDt))
     updateAwakening(awakening, Math.min(0.1, frameDt / 1000), info, progress, world)
     updateSynesthesia(synesthesia, Math.min(0.1, frameDt / 1000), info !== null ? sndAt.phrase : null, sndAt.tick, awakening.value, ABSTRACT_FIXED)
@@ -850,7 +907,8 @@ function frame(t) {
     }
     skyData[35] = world !== null ? world.flow : 0 // the streak: tunnel pulse (kiai)
     skyData[39] = world !== null ? world.cx : 0 // the tunnel leans as the player steers
-    skyData[31] = synesthesia.abstract
+    // Opening (recipe): the tunnel opens onto the place for the reprise's last bar.
+    skyData[31] = synesthesia.abstract * (1 - 0.85 * (world !== null ? world.open : 0))
     updateLandmarks(info, Math.min(0.1, frameDt / 1000))
     for (let c = 0; c < 3; c++) skyData[20 + c] = landmarks[c]
     skyData[23] = rung.detail
@@ -920,6 +978,11 @@ function renderDiag() {
     lines.push(`flow            combo ${world.combo} (best ${world.bestCombo}${world.record ? ', beating it' : ''}), pace +${Math.round(100 * paceFor(world.flow))}%, mood ${world.mood.toFixed(2)}, challenge ${world.challenge.toFixed(2)}; caught ${f.caught} (perfect ${f.perfect}, from above ${f.above}, below ${f.below}), missed ${f.missed}`)
     const ps = world.playStats
     lines.push(`conducting      cued ${ps.cued}, self-entries ${ps.selfEntries}; responses ${ps.responses} (${ps.responseNotes} notes); milestones ${ps.milestones}; near misses ${ps.nearMisses}`)
+  }
+  if (audio !== null && !audio.director.baseline) {
+    const dd = audio.director
+    const recent = dd.log.slice(-4).map((x) => `${x.slot}${x.intent ? ':' + x.intent : ''}`).join(' ')
+    lines.push(`recipes         atlas ${dd.unlocked.join(', ') || 'empty'}${ATLAS_OFF ? ' (?atlas=0)' : ''}${RECIPE_FORCE ? `, forced ${RECIPE_FORCE}` : ''}; levels f${dd.levels.foundation} t${dd.levels.texture} o${dd.levels.ornament}; pending ${dd.pending || '-'}; answer ${dd.answer ? 'yes' : 'no'}, swell ${dd.swell ? 'yes' : 'no'}; planned ${recent}; journey ${dd.inputs.length} phrases`)
   }
   lines.push(`graphics        ${gfxRung(gfx).name} (rung ${gfx.rung} of 0..5, ${gfx.auto ? 'automatic' : 'held'}): ${gfx.reason}; ${gfx.downs} down, ${gfx.ups} up${gfx.auto ? `; last window ${Math.round(gfx.lastShare * 100)}% slow` : ''}`)
   if (OFF_FIXED !== 0) lines.push(`features off    ${OFF_NAMES.filter((_, i) => OFF_FIXED & (1 << i)).join(', ')}`)
@@ -1013,14 +1076,15 @@ ui.pause.addEventListener('click', () => {
   if (audio === null) return
   audio.paused = !audio.paused
   ui.pause.textContent = audio.paused ? 'Resume' : 'Pause'
-  if (audio.paused) suspendFaded()
-  else resumeFaded()
+  showAtlas(audio.paused)
+  if (audio.paused) { saveLastJourney(); suspendFaded() } else resumeFaded()
 })
+
+window.addEventListener('pagehide', saveLastJourney)
 
 document.addEventListener('visibilitychange', () => {
   if (audio === null || audio.paused) return
-  if (document.hidden) suspendFaded()
-  else resumeFaded()
+  if (document.hidden) { saveLastJourney(); suspendFaded() } else resumeFaded()
 })
 
 document.addEventListener('keydown', (e) => {

@@ -546,3 +546,23 @@ Details: [review packet](docs/reviews/2026-12-05-pause-resume.md).
 - **Decision:** pausing fades the output over 50 ms (10 ms time constant) through a main-thread gain stage, then suspends; resuming fades back in. A request sequence number stops rapid toggles from racing. The DSP core is unchanged.
 - **Measured:** 227 tests, including the new pause/resume test (sample-identical after 60 s and 5 s pauses with intent bursts; no late or dropped events); desktop browser toggling consistent, no errors; 237,075 bytes (92.6%).
 - **Unverified:** clicks by ear on the phone and desktop; app switching and calls on the Poco.
+
+## 2026-12-05 — Discovery recipes, the atlas and a saved journey (gates C2 and C6)
+
+Details: [review packet](docs/reviews/2026-12-05-discovery-recipes.md), [design card](docs/design-cards/discovery-recipes.md).
+
+**Decisions**
+
+- **Three recipes from design §9, made of the player's own acts:** Counterpoint (crystal + star → canon; a woven braid), Mirror (an answer while the star sounds → inversion; mirrored lights and echo), Opening (low orb + held swell into a reprise → suspensions; the tunnel opens for one bar).
+- **Always works, discovered once:** the combination is never random. The first time is named and saved to a versioned atlas; the pause screen shows names and clues.
+- **Reuse:** discovered recipes join the composer's repertoire in development phrases, from a separate seeded stream, so an empty atlas changes nothing.
+- **Restraint:** one per phrase, never in transitions or connectives, the same recipe at most once in 3 phrases (measured: it had been 36% of phrases for an alternating player).
+- **Save and replay:** the director logs every planning input per phrase; a saved journey replays to identical events. The last journey is kept in `localStorage`; no replay or export UI yet.
+
+**Measured:**
+- 240 tests; 3,600 phrases unchanged against the previous director when no recipe fires.
+- Replay identical over three 70-phrase journeys.
+- Desktop browser: a live discovery, atlas saved, pause atlas shown, no errors.
+- 246,315 bytes (96.2%).
+
+**Unverified:** listening (canon, mirror, suspensions), visuals (braid, opening), the playtest (are clues enough), Poco.
