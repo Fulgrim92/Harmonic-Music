@@ -3,18 +3,18 @@ import assert from 'node:assert/strict'
 import { createDirector, nextCompiled } from '../src/music/director.js'
 import { createScheduler, scheduleUntil, soundingInto } from '../src/music/scheduler.js'
 import { EVENT_STRIDE } from '../src/shared/ids.js'
-import { createWorld, updateWorld, ACTION_STRIDE, ACTION_INTENT, ACTION_CANCEL, KIND_INTENT, KIND_MOTE } from '../src/game/world.js'
-import { createTutorial, updateTutorial, TUTORIAL_LINES, CHOICE_CAPTIONS, GATE_CAPTION } from '../src/game/tutorial.js'
+import { createWorld, updateWorld, ACTION_STRIDE, ACTION_INTENT, ACTION_CANCEL, KIND_INTENT, KIND_MOTE, KIND_SECTION, KIND_CONDUCTOR, SECTION_POS } from '../src/game/world.js'
+import { createTutorial, updateTutorial, TUTORIAL_LINES, CHOICE_CAPTIONS, GATE_CAPTION, CUE_LINE, CUE_PRAISE, CUE_MISSED, RESP_LINE, ECHO_LINE } from '../src/game/tutorial.js'
 
 const SR = 48000
 const FRAME = SR / 60
 
 // Director, scheduler, world and tutorial frame by frame. steer(t, w, tut) gives the input.
-function play(seconds, steer, { active = true, gateEvery = 0 } = {}) {
+function play(seconds, steer, { active = true, lessons = false, gateEvery = 0, watch = null } = {}) {
   const d = createDirector({ seed: 1 })
   const s = createScheduler(() => nextCompiled(d), SR, 0)
   const w = createWorld({ seed: 1, sampleRate: SR })
-  const tut = createTutorial({ active })
+  const tut = createTutorial({ active, lessons })
   const batch = new Float64Array(256 * EVENT_STRIDE)
   const snd = { phrase: null, start: 0, fpt: 0, tick: 0 }
   const wp = { compiled: null, start: 0, fpt: 0 }
@@ -37,6 +37,7 @@ function play(seconds, steer, { active = true, gateEvery = 0 } = {}) {
     const before = tut.textId
     updateTutorial(tut, heard / SR, w)
     if (tut.textId !== before) texts.push({ t: heard / SR, text: tut.text })
+    if (watch !== null) watch(heard, w, tut)
     if (steps[steps.length - 1] !== tut.step) steps.push(tut.step)
   }
   return { w, tut, texts, steps }
@@ -103,4 +104,86 @@ test('a finished tutorial shows nothing but first-time captions', () => {
   assert.ok(texts.every((x) => x.text === null || CHOICE_CAPTIONS.includes(x.text)))
   assert.ok(texts.some((x) => CHOICE_CAPTIONS.includes(x.text)))
   assert.equal(w.emphasis, 0)
+})
+
+// ---------- Conducting lessons (docs/design-cards/conducting-lessons.md) ----------
+
+// Plays along: sways gently (so the player counts as playing), goes to a waiting
+// section when cue is set, and moves up and down through the quiet bar when
+// answer is set.
+function conductor({ cue = true, answer = true } = {}) {
+  return (t, w) => {
+    const now = t * SR
+    if (answer && w.respStart >= 0 && now >= w.respStart - 0.2 * SR) return { x: 0, y: 0.8 * Math.sin(t * 7), active: true, held: false }
+    if (cue && w.secIdx >= 0 && w.secDone < 2 && now >= w.secStart) {
+      const p = SECTION_POS[w.secIdx]
+      return { x: p[0] + 0.01 * Math.sin(t * 9), y: p[1], active: true, held: false }
+    }
+    return { x: 0.3 * Math.sin(t), y: -0.3, active: true, held: false }
+  }
+}
+
+test('lessons: the cue line rings the waiting section, and a cue teaches it', () => {
+  let rungWhileWaiting = 0
+  let cueLineWithoutSection = 0
+  let lead = -1
+  const { tut, texts } = play(150, conductor(), {
+    active: false, lessons: true,
+    watch: (heard, w, tt) => {
+      if (lead < 0 && tt.lesson === 1) lead = (w.secW0 - heard) / SR
+      if (tt.text === CUE_LINE && tt.lesson === 1) {
+        if (w.emphasis === 1 << KIND_SECTION) rungWhileWaiting++
+        if (w.secIdx < 0) cueLineWithoutSection++
+      }
+    },
+  })
+  assert.ok(texts.some((x) => x.text === CUE_LINE), 'cue line shown')
+  assert.ok(texts.some((x) => x.text === CUE_PRAISE), 'praised')
+  assert.ok(rungWhileWaiting > 0)
+  assert.equal(cueLineWithoutSection, 0)
+  assert.ok(tut.cueTaught)
+  assert.equal(tut.cueTries, 0, 'taught on the first try')
+  assert.ok(lead > 2, `the line comes in time to act on (${lead.toFixed(2)} s before bar 2)`)
+})
+
+test('lessons: the answer line comes before the quiet bar, the echo line after it', () => {
+  let lineBeforeBar = 0
+  let lineInBarOrBefore = true
+  const { tut, texts } = play(240, conductor(), {
+    active: false, lessons: true,
+    watch: (heard, w, tt) => {
+      if (tt.text === RESP_LINE && tt.lesson === 2) {
+        if (w.respStart - heard > 2 * SR) lineBeforeBar++
+        if (w.respStart < 0) lineInBarOrBefore = false
+        assert.equal(w.emphasis, 1 << KIND_CONDUCTOR)
+      }
+    },
+  })
+  assert.ok(lineBeforeBar > 0, 'shown at least 2 s ahead of the quiet bar')
+  assert.ok(lineInBarOrBefore)
+  const ri = texts.findIndex((x) => x.text === RESP_LINE)
+  const ei = texts.findIndex((x) => x.text === ECHO_LINE)
+  assert.ok(ri >= 0 && ei > ri, 'echo line after the answer line')
+  assert.ok(tut.respTaught)
+  assert.ok(tut.lessonsDone, 'both lessons taught')
+  assert.equal(tut.text, null)
+})
+
+test('lessons: an absent player is told it came in on its own, and asked at most three times', () => {
+  const { tut, texts } = play(300, conductor({ cue: false, answer: false }), { active: false, lessons: true })
+  assert.ok(texts.some((x) => x.text === CUE_MISSED))
+  assert.equal(texts.filter((x) => x.text === CUE_LINE).length, 3)
+  assert.ok(tut.cueTaught, 'stops asking')
+  assert.ok(!texts.some((x) => x.text === CUE_PRAISE))
+  assert.ok(texts.filter((x) => x.text === RESP_LINE).length <= 2)
+  assert.ok(!texts.some((x) => x.text === ECHO_LINE), 'no echo line without an answer')
+})
+
+test('lessons wait for the first-minute tutorial, and are silent when off', () => {
+  // The idle player never finishes step 0, so no lesson may start.
+  const a = play(150, idle, { active: true, lessons: true })
+  assert.ok(!a.texts.some((x) => [CUE_LINE, RESP_LINE].includes(x.text)))
+  assert.equal(a.tut.lesson, 0)
+  const b = play(150, conductor(), { active: false, lessons: false })
+  assert.ok(!b.texts.some((x) => [CUE_LINE, CUE_PRAISE, CUE_MISSED, RESP_LINE, ECHO_LINE].includes(x.text)))
 })

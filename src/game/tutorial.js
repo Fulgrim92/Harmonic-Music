@@ -1,4 +1,4 @@
-import { ACTION_CHOSEN, ACTION_STRIDE, KIND_GATE } from './world.js'
+import { ACTION_CHOSEN, ACTION_STRIDE, KIND_GATE, KIND_SECTION, KIND_CONDUCTOR } from './world.js'
 
 // The tutorial is the first minute of play (design card
 // docs/design-cards/tutorial-and-effects.md). Pure: reads the world, never
@@ -28,12 +28,31 @@ export const CHOICE_CAPTIONS = [
 export const GATE_CAPTION = 'A ring: steer through it to journey to the next realm.'
 const CAPTION_SECONDS = 4.5
 
-export function createTutorial({ active = true } = {}) {
+// Conducting lessons (docs/design-cards/conducting-lessons.md): the first time a
+// section waits and the first quiet bar, after the first-minute tutorial.
+export const CUE_LINE = 'A section waits in the glowing corner. Be there as its light quickens, and it comes in.'
+export const CUE_PRAISE = 'It came in on your cue.'
+export const CUE_MISSED = 'It came in on its own. Next time, meet it as its light quickens.'
+export const RESP_LINE = 'The melody pauses for you next. Move up and down: you play.'
+export const ECHO_LINE = 'Listen: the violins answer with your shape.'
+const CUE_TRIES = 3
+const RESP_TRIES = 2
+const RESP_NOTES = 3
+const FEEDBACK_SECONDS = 3.5
+const LESSON_NONE = 0
+const LESSON_CUE = 1
+const LESSON_RESP = 2
+
+export function createTutorial({ active = true, lessons = false } = {}) {
   return {
     active, step: active ? 0 : TUTORIAL_LINES.length, finished: !active,
     stepStart: -1, path: 0, lastX: 0, lastY: 0, baseHarmonies: 0, swellSince: -1,
     seenChoices: 0, gateExplained: false, caption: null, captionUntil: -Infinity,
     text: null, textId: 0, lastT: -1,
+    // Lessons: which one is running, what it watches, and how it went.
+    lessons, lessonsDone: !lessons, lesson: LESSON_NONE, lessonMark: 0,
+    cueTaught: false, cueTries: 0, respTaught: false, respTries: 0,
+    feedback: null, feedbackUntil: -Infinity,
   }
 }
 
@@ -105,6 +124,63 @@ export function updateTutorial(tut, t, w) {
   tut.lastY = w.cy
 
   w.emphasis = tut.finished ? 0 : STEP_EMPHASIS[tut.step]
-  if (t < tut.captionUntil) setText(tut, tut.caption)
+  if (!tut.lessonsDone && tut.finished) updateLessons(tut, t, w)
+  if (tut.lesson === LESSON_CUE) { w.emphasis = 1 << KIND_SECTION; setText(tut, CUE_LINE) }
+  else if (tut.lesson === LESSON_RESP) { w.emphasis = 1 << KIND_CONDUCTOR; setText(tut, RESP_LINE) }
+  else if (t < tut.captionUntil) setText(tut, tut.caption)
+  else if (t < tut.feedbackUntil) setText(tut, tut.feedback)
   else setText(tut, tut.finished ? null : TUTORIAL_LINES[tut.step])
+}
+
+function giveFeedback(tut, t, text, seconds) {
+  tut.feedback = text
+  tut.feedbackUntil = text === null ? -Infinity : t + seconds
+}
+
+// The two conducting lessons. Pure: reads the world's committed cue and
+// response state (frames), never changes it.
+function updateLessons(tut, t, w) {
+  const now = t * w.sr
+  if (tut.lesson === LESSON_CUE) {
+    // Resolved when the cue was taken or the section came in by itself (or a
+    // new phrase replaced it before we saw either).
+    const same = w.secStart === tut.lessonMark && w.secIdx >= 0
+    if (!same || w.secDone >= 2) {
+      tut.lesson = LESSON_NONE
+      if (same && w.secCued) {
+        tut.cueTaught = true
+        giveFeedback(tut, t, CUE_PRAISE, FEEDBACK_SECONDS)
+      } else {
+        tut.cueTries++
+        if (tut.cueTries >= CUE_TRIES) tut.cueTaught = true
+        giveFeedback(tut, t, tut.cueTaught ? null : CUE_MISSED, FEEDBACK_SECONDS)
+      }
+    }
+  } else if (tut.lesson === LESSON_RESP) {
+    if (w.respStart !== tut.lessonMark) {
+      tut.lesson = LESSON_NONE
+      if (w.respCount >= RESP_NOTES) {
+        tut.respTaught = true
+        giveFeedback(tut, t, ECHO_LINE, FEEDBACK_SECONDS + 1)
+      } else {
+        tut.respTries++
+        if (tut.respTries >= RESP_TRIES) tut.respTaught = true
+        giveFeedback(tut, t, null, 0)
+      }
+    }
+  }
+  if (tut.lesson === LESSON_NONE) {
+    // The music will not wait: a lesson starts on its moment and its line wins
+    // over a caption or a feedback line (which shows again only if time is left).
+    if (!tut.respTaught && w.respStart >= 0 && now >= w.respStart - 8 * w.respGrid && now < w.respStart) {
+      tut.lesson = LESSON_RESP
+      tut.lessonMark = w.respStart
+      giveFeedback(tut, t, null, 0)
+    } else if (!tut.cueTaught && w.secIdx >= 0 && w.secDone < 2 && w.secStart !== tut.lessonMark) {
+      tut.lesson = LESSON_CUE
+      tut.lessonMark = w.secStart
+      giveFeedback(tut, t, null, 0)
+    }
+  }
+  if (tut.cueTaught && tut.respTaught && tut.lesson === LESSON_NONE) tut.lessonsDone = true
 }

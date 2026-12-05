@@ -77,7 +77,7 @@ URL options:
 - `&grow=1` shows each realm fully grown (review aid; `&grow=0` shows it bare).
 - `&scenery=0` turns the realm scenery off (for A/B frame timing on the phone).
 - `&cue=riser|hit|drop|lift|pedal|amen` shows that film technique's visuals on every phrase (review aid; the music is unchanged).
-- `&tutorial=1` replays the in-world tutorial (it runs once, then is remembered); `&tutorial=0` skips it.
+- `&tutorial=1` replays the in-world tutorial and the two conducting lessons (cueing a section, answering in the quiet bar); each runs once, then is remembered. `&tutorial=0` skips them.
 - `&awake=0..1` pins how awake the world is (0.12 is the misty start, 1 fully radiant); `&rush=0..1` pins the journey rush (review aids).
 - `&abstract=0..1` pins how abstract the picture is (the colours always follow the sounding chord; normally abstraction follows the awakening).
 - `&gfx=0|1|2` pins the graphics level (low, medium, high). Without it the game starts high, steps down a rung at a time if frames are slow, and steps back up once they recover; diagnostics show the rung and why.

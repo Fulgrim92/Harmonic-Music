@@ -138,10 +138,14 @@ let tutorial = null
 let hintId = -1
 let hintTimer = 0
 
-function tutorialWanted() {
+// The conducting lessons (cue, answer) have their own key, so players who
+// finished the first-minute tutorial before they existed still get them once.
+const LESSONS_KEY = 'qualia.conductingTaught'
+
+function tutorialWanted(key = TUTORIAL_KEY) {
   if (PARAMS.get('tutorial') === '1') return true
   if (PARAMS.get('tutorial') === '0') return false
-  try { return localStorage.getItem(TUTORIAL_KEY) !== '1' } catch { return true }
+  try { return localStorage.getItem(key) !== '1' } catch { return true }
 }
 
 // Crossfades the hint line when the tutorial's text changes.
@@ -756,6 +760,10 @@ function frame(t) {
         tutorial.active = false
         try { localStorage.setItem(TUTORIAL_KEY, '1') } catch {}
       }
+      if (tutorial.lessonsDone && tutorial.lessons) {
+        tutorial.lessons = false
+        try { localStorage.setItem(LESSONS_KEY, '1') } catch {}
+      }
     }
     // Live dynamics from the conductor's height and hold.
     if (Math.abs(world.dynamics - lastDynSent) > 0.02 && t - lastDynAt > 60) {
@@ -941,7 +949,7 @@ ui.start.addEventListener('click', async () => {
       ui.conductor.classList.remove('hidden')
       renderConductor()
     }
-    tutorial = createTutorial({ active: !audio.director.baseline && tutorialWanted() })
+    tutorial = createTutorial({ active: !audio.director.baseline && tutorialWanted(), lessons: !audio.director.baseline && tutorialWanted(LESSONS_KEY) })
   } catch (err) {
     caps.audioError = String(err && err.message ? err.message : err)
     showNote(`Audio could not start: ${caps.audioError}`)

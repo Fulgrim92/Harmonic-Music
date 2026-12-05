@@ -682,7 +682,9 @@ export function writeInstances(w, now, out, maxInstances, palette, time) {
     const near = Math.max(0, Math.min(1, 1 - (W - now) / (W - w.secStart + 1)))
     const pos = SECTION_POS[w.secIdx]
     const breath = 0.5 + 0.5 * Math.sin(time * (2 + 5 * near))
-    n = putInstance(out, n, maxInstances, pos[0], pos[1], 0, 0.1 + 0.05 * breath, KIND_SECTION, palette[6], palette[7], palette[8], 0.35 + 0.55 * near * breath + 0.1, near, time)
+    // Rung by the cue lesson: larger and brighter, so the corner is found.
+    const rung = (w.emphasis >> KIND_SECTION) & 1
+    n = putInstance(out, n, maxInstances, pos[0], pos[1], 0, (0.1 + 0.05 * breath) * (1 + 0.4 * rung), KIND_SECTION, palette[6], palette[7], palette[8], Math.min(1, 0.35 + 0.55 * near * breath + 0.1 + 0.3 * rung), near, time)
   }
   // The response bar: a halo around the player's light while it is theirs.
   const respOn = w.respStart >= 0 && now >= w.respStart - 0.15 * sr

@@ -506,3 +506,21 @@ Details: [review packet](docs/reviews/2026-12-05-conducting-play.md), [design ca
 - Playtest (reachability, discoverability: the tutorial does not teach cues or responses yet).
 - Poco frame time.
 
+
+## 2026-12-05 — Conducting lessons: teaching the cue and the answer in the world
+
+Details: [review packet](docs/reviews/2026-12-05-conducting-lessons.md), [design card](docs/design-cards/conducting-lessons.md).
+
+**Decisions**
+
+- **Taught at the music's moment, not as tutorial steps:** a waiting section and a quiet bar come when the score decides, so each lesson is one line the first time its moment comes, after the first-minute tutorial.
+- **The lesson line wins** over captions and feedback lines, because the offline timing run showed the cue line otherwise arrived after bar 2.
+- **Restraint:** the cue is asked at most 3 times, the answer at most 2, then never again.
+- **Own `localStorage` key** (`qualia.conductingTaught`), so players who finished the old tutorial still learn both once.
+
+**Measured:**
+- 225 tests; lines arrive 3.1 to 3.4 s ahead of their moment offline.
+- Minified build 236,380 bytes (92.3%).
+- Browser (desktop): the lesson sequence for an absent player, no errors.
+
+**Unverified:** the playtest (readable and actionable in time on a phone); the rung section light on screen; Poco frame time.
