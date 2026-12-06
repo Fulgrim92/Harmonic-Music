@@ -6,6 +6,7 @@ import { orchestrate, tierFor } from './orchestrator.js'
 import { EMOTIONS, targetEmotion, techniqueFor, applyEmotionToSkeleton, shapeTension, applyPedal, moodEmotion } from './emotion.js'
 import { validatePhrase, contourOf } from './validator.js'
 import { compilePhrase } from './score.js'
+import { PULSES, pulseArrangement, pulseFunctional, pulseFinish } from './pulse.js'
 import { createRng, rngNext } from './rng.js'
 import { resolveChord, diatonicQuality, degreePc, degreeToMidi, mod } from './theory.js'
 import { TICKS_PER_BAR } from './transport.js'
@@ -65,11 +66,12 @@ function clamp(x, lo, hi) {
 // idioms: null = chosen by style; an array forces those idioms where applicable (showcase, tests).
 // ensemble: 'orchestra' (default) or 'brass' (brass band).
 // atlas: ids of recipes discovered in earlier journeys (src/music/recipes.js).
-export function createDirector({ seed = 1, family = 'lumen', autoTravel = true, movementPhrases = 10, idioms = null, ensemble = 'orchestra', atlas = [], recipe = null } = {}) {
+export function createDirector({ seed = 1, family = 'lumen', autoTravel = true, movementPhrases = 10, idioms = null, ensemble = 'orchestra', atlas = [], recipe = null, pulse = 'straight' } = {}) {
   if (!FAMILIES[family]) throw new Error(`Unknown family ${family}`)
+  if (!PULSES.includes(pulse)) pulse = 'straight'
   const startAtlas = atlas.filter((id) => RECIPE_IDS.includes(id))
   return {
-    options: { seed, family, autoTravel, movementPhrases, idioms, ensemble, recipe: RECIPE_IDS.includes(recipe) ? recipe : null }, startAtlas, unlocked: startAtlas.slice(), recipeAt: {}, inputs: [], answer: false, swell: false,
+    options: { seed, family, autoTravel, movementPhrases, idioms, ensemble, recipe: RECIPE_IDS.includes(recipe) ? recipe : null, pulse }, pulse, startAtlas, unlocked: startAtlas.slice(), recipeAt: {}, inputs: [], answer: false, swell: false,
     seed, autoTravel, movementPhrases, forcedIdioms: idioms, recentIdioms: [], ensemble, lastColourPhrase: -99, emotion: null, prevEmotion: null, lastLift: -99, lastTriumph: -99, mood: 0,
     familyId: family, phrasesInFamily: 0, visits: { [family]: 1 }, visitedOrder: [family], revisit: false,
     queue: EXPOSITION.slice(), lastSlot: null,
@@ -104,6 +106,12 @@ export function setAnswer(d) {
 // next phrase is planned.
 export function setSwell(d, on) {
   d.swell = !!on
+}
+
+// The Pulse card (src/music/pulse.js) for the phrases planned from now on.
+export function setPulse(d, pulse) {
+  if (!PULSES.includes(pulse)) throw new Error(`Unknown pulse ${pulse}`)
+  d.pulse = pulse
 }
 
 export function cancelIntent(d) {
@@ -356,36 +364,53 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
   const tension = shapeTension((SLOT_TENSION[slotBase] || SLOT_TENSION.C).map((t) => clamp(t + 0.08 * d.levels.foundation, 0, 1)), emotion, technique)
   let arr = arrangementFor(d, fam, slotBase, idx)
   if (sparse) arr = { bass: Math.min(arr.bass, 1), pad: 1, arp: 0, counter: 0 }
+  const pulse = d.pulse
   const prev = structuredClone(d.prev)
-  const functional = realize(sk, fam, arr, {
-    rng, prev, startBar: d.startBar, revision: d.revision,
+  const rctx = (r, p) => ({
+    rng: r, prev: p, startBar: d.startBar, revision: d.revision,
     formRole: SLOT_ROLE[slotBase], motifId: `${fam.id}-${sk.motif || 'a'}`,
     tension, quote, transition,
     meta: { family: fam.id, slot, transforms: sk.transforms.slice(0, 8), intent: intent || 'none', key: `${sk.tonicMidi}-${sk.mode}`, emotion, technique: technique || 'none' },
   })
+  let functional
+  if (pulse === 'straight') functional = realize(sk, fam, arr, rctx(rng, prev))
+  else {
+    // A pulse changes the arrangement, which would shift every later random
+    // draw. So the main stream is advanced exactly as the straight phrase would
+    // advance it (that realization is discarded), and the pulse's phrase is
+    // realized from a copy of the stream: the same melody timing, and the same
+    // choices for the rest of the journey whatever the pulse.
+    const own = createRng(rng[0])
+    realize(sk, fam, arr, rctx(rng, structuredClone(d.prev)))
+    arr = pulseArrangement(pulse, arr)
+    functional = realize(sk, fam, arr, rctx(own, prev))
+  }
   const applied = idioms.filter((n) => SKELETON_IDIOMS.includes(n) && sk.transforms.includes(n))
   const ictx = { spans: chordSpans(sk), tonicMidi: sk.tonicMidi, mode: sk.mode, end: sk.bars * TICKS_PER_BAR }
   for (const name of idioms) if (!SKELETON_IDIOMS.includes(name) && applyPlanIdiom(functional, name, ictx)) applied.push(name)
   if (applied.length) functional.meta.transforms = sk.transforms.filter((t) => !applied.includes(t)).concat(applied).slice(-8)
   if (technique === 'pedal') applyPedal(functional)
+  if (pulse !== 'straight') pulseFunctional(functional, pulse)
   let colour = fallbackSlot || sparse ? null : chooseColour(d, fam, slot, slotBase, tension, idx, rng, intent)
   // An emotion can call for its own colour (melancholy solo, triumphant low brass).
   if (!colour && !fallbackSlot && !sparse && d.ensemble !== 'brass' && EMOTIONS[emotion].colour && idx - d.lastColourPhrase >= 3) colour = EMOTIONS[emotion].colour
   const plan = orchestrate(functional, { familyId: fam.id, slotBase, arr, ensemble: d.ensemble, colour, technique })
+  // The pulse draws from its own stream, so 'straight' leaves every other draw as it was.
+  if (pulse !== 'straight') pulseFinish(plan, pulse, { rng: createRng(phraseSeed(d.seed, idx) ^ 0x9015e), slotBase, technique, tension })
   // A recipe counts only where its technique actually changed the phrase.
   if (recipe) {
     const r = RECIPES[recipe]
     const took = r.idiom ? applied.includes(r.idiom) : sk.transforms.includes(r.transform)
     if (!took) { recipe = null; discovered = false }
   }
-  return { slot, slotBase, fam, sk, plan, prev, arr, idioms: applied, colour, emotion, technique, recipe, discovered }
+  return { slot, slotBase, fam, sk, plan, prev, arr, idioms: applied, colour, emotion, technique, recipe, discovered, pulse }
 }
 
 // Plans, validates and compiles the next phrase. Commits any pending intent.
 export function nextCompiled(d) {
   const idx = d.phraseIndex
   // Every input the plan depends on, for saving and replaying the journey.
-  d.inputs.push({ pending: d.pending, travel: d.travelTarget, mood: d.mood, answer: d.answer, swell: d.swell })
+  d.inputs.push({ pending: d.pending, travel: d.travelTarget, mood: d.mood, answer: d.answer, swell: d.swell, pulse: d.pulse })
   let intent = null
   if (d.pending) {
     intent = d.pending
@@ -452,6 +477,7 @@ export function nextCompiled(d) {
     emotion: built.emotion || null,
     technique: built.technique || null,
     recipe: built.recipe || null,
+    pulse: built.pulse,
     discovered: !!built.discovered,
   }
   if (built.discovered) d.unlocked.push(built.recipe)
@@ -513,9 +539,9 @@ export function nextBaselineCompiled(d) {
 export const JOURNEY_VERSION = 1
 export const JOURNEY_MAX_PHRASES = 400
 export function saveJourney(d) {
-  const { seed, family, autoTravel, movementPhrases, idioms, ensemble, recipe } = d.options
+  const { seed, family, autoTravel, movementPhrases, idioms, ensemble, recipe, pulse } = d.options
   return {
-    v: JOURNEY_VERSION, seed, family, autoTravel, movementPhrases, idioms, ensemble, recipe,
+    v: JOURNEY_VERSION, seed, family, autoTravel, movementPhrases, idioms, ensemble, recipe, pulse,
     atlas: d.startAtlas.slice(),
     inputs: d.inputs.slice(-JOURNEY_MAX_PHRASES).map((x) => ({ ...x })),
     // Kept whole only while it fits; a trimmed journey cannot replay from the start.
@@ -538,6 +564,8 @@ export function journeyError(j) {
     if (x.travel !== null && !FAMILIES[x.travel]) return 'travel'
     if (typeof x.mood !== 'number' || !(Math.abs(x.mood) <= 1)) return 'mood'
     if (typeof x.answer !== 'boolean' || typeof x.swell !== 'boolean') return 'flags'
+    // Journeys saved before pulses existed have none: they replay as 'straight'.
+    if (x.pulse !== undefined && !PULSES.includes(x.pulse)) return 'pulse'
   }
   return null
 }
@@ -546,7 +574,7 @@ export function journeyError(j) {
 export function replayJourney(j) {
   const err = journeyError(j)
   if (err) throw new Error(`Journey cannot be replayed: ${err}`)
-  const d = createDirector({ seed: j.seed, family: j.family, autoTravel: j.autoTravel, movementPhrases: j.movementPhrases, idioms: j.idioms, ensemble: j.ensemble, atlas: j.atlas, recipe: j.recipe })
+  const d = createDirector({ seed: j.seed, family: j.family, autoTravel: j.autoTravel, movementPhrases: j.movementPhrases, idioms: j.idioms, ensemble: j.ensemble, atlas: j.atlas, recipe: j.recipe, pulse: j.pulse })
   const out = []
   for (const x of j.inputs) {
     d.pending = x.pending
@@ -554,6 +582,7 @@ export function replayJourney(j) {
     d.mood = x.mood
     d.answer = x.answer
     d.swell = x.swell
+    d.pulse = x.pulse || 'straight'
     out.push(nextCompiled(d))
   }
   return out

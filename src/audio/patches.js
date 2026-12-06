@@ -127,6 +127,19 @@ const RECIPES = {
     kind: 'modal', gain: 0.6, reverb: 0.4, pan: 0, attack: 0.001, release: 0.8,
     ratios: [1, 1.59, 2.14, 2.3], amps: [1, 0.5, 0.35, 0.2], decays: [1.1, 0.6, 0.4, 0.3], mallet: [0.5, 0.05], fixedHz: 52,
   },
+  // Drum kit (Pulse cards, docs/design-cards/pulse.md). Synthesized from the
+  // kinds above: decaying partials with a noise strike, and band-passed noise.
+  kick: {
+    kind: 'modal', gain: 0.75, reverb: 0.05, pan: 0, panSpread: 0, attack: 0.001, release: 0.12,
+    ratios: [1, 1.6, 2.4], amps: [1, 0.45, 0.2], decays: [0.32, 0.07, 0.04], mallet: [0.35, 0.006], fixedHz: 50,
+  },
+  snare: {
+    kind: 'modal', gain: 0.5, reverb: 0.16, pan: 0.05, panSpread: 0, attack: 0.001, release: 0.08,
+    ratios: [1, 1.62, 2.3], amps: [0.5, 0.35, 0.2], decays: [0.1, 0.07, 0.05], mallet: [1.4, 0.055], fixedHz: 190,
+  },
+  hat: { kind: 'noise', gain: 0.32, reverb: 0.05, pan: 0.3, panSpread: 0, attack: 0.001, release: 0.03, center: 9000, q: 1.4, ring: 0.045 },
+  hat_open: { kind: 'noise', gain: 0.26, reverb: 0.1, pan: 0.3, panSpread: 0, attack: 0.001, release: 0.08, center: 8500, q: 1.0, ring: 0.3 },
+  ride: { kind: 'noise', gain: 0.2, reverb: 0.2, pan: -0.35, panSpread: 0, attack: 0.001, release: 0.3, center: 6000, q: 0.9, ring: 0.9 },
 }
 
 // Level of each recorded instrument (VSCO 2 CE pack), measured on a single

@@ -16,7 +16,7 @@ export const GM_PROGRAM = {
   choir_aah: 52, choir_ooh: 53, timpani: 47, celesta: 8, glockenspiel: 9,
   cornet: 56, flugelhorn: 56, euphonium: 58, tuba: 58,
 }
-export const DRUM_NOTE = { cymbal: 49, bass_drum: 35 }
+export const DRUM_NOTE = { cymbal: 49, bass_drum: 35, kick: 36, snare: 38, hat: 42, hat_open: 46, ride: 51 }
 const DRUM_CHANNEL = 9
 // When more than 15 melodic instruments appear, fold rarer ones into a relative.
 const FOLD = { flugelhorn: 'cornet', choir_ooh: 'choir_aah', glockenspiel: 'celesta', warm_pad: 'violas', felt_bass: 'contrabasses', strings_pizz: 'contrabasses', trumpet: 'horn', oboe: 'flute' }

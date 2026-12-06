@@ -30,6 +30,14 @@ const PACK = [
   { name: '10-vault-brass-band', family: 'vault', seconds: 100, autoTravel: false, ensemble: 'brass', what: 'The Cathedral theme played by a brass band: flugelhorn and cornets, tenor horns, euphoniums, trombones, tubas, timpani' },
   { name: '11-journey-brass-band', family: 'lumen', seconds: 300, autoTravel: false, ensemble: 'brass', actions: [{ at: 25, intent: 'ornament' }, { at: 60, travel: 'river' }, { at: 110, intent: 'texture' }, { at: 150, intent: 'foundation' }, { at: 185, travel: 'vault' }, { at: 230, intent: 'texture' }], what: 'The five-minute journey of 07, same choices, played by the brass band' },
   { name: '12-cathedral-story', family: 'vault', seconds: 150, autoTravel: false, actions: [{ at: 50, intent: 'foundation' }], what: 'Film-music arc in the Cathedral: tension over a dominant pedal, melancholy with a solo, a riser into a triumphant hit (the theme in B major), then an amen back to calm' },
+  { name: '13-pulse-straight', family: 'lumen', seconds: 75, autoTravel: false, actions: [{ at: 20, intent: 'ornament' }], what: 'Pulse reference: the Genesis theme as the game plays it today (Ornament at 0:20). Files 14 to 17 are this same score in another pulse' },
+  { name: '14-pulse-drift', family: 'lumen', seconds: 75, autoTravel: false, pulse: 'drift', actions: [{ at: 20, intent: 'ornament' }], what: 'Drift: no beat, the melody held from note to note, bass only on chord changes, no arpeggio' },
+  { name: '15-pulse-swing', family: 'lumen', seconds: 75, autoTravel: false, pulse: 'swing', actions: [{ at: 20, intent: 'ornament' }], what: 'Swing: off-beats late (2:1), walking pizzicato bass, ride and hi-hat, feathered kick' },
+  { name: '16-pulse-four', family: 'lumen', seconds: 75, autoTravel: false, pulse: 'four', actions: [{ at: 20, intent: 'ornament' }], what: 'Four on the floor: kick on every beat, open hats and bass on the off-beats, snare on 2 and 4 as tension rises' },
+  { name: '17-pulse-half', family: 'lumen', seconds: 75, autoTravel: false, pulse: 'half', actions: [{ at: 20, intent: 'ornament' }], what: 'Half-time: kick on 1, snare on 3, lazy hats, sparse bass' },
+  { name: '18-pulse-river-swing', family: 'river', seconds: 75, autoTravel: false, pulse: 'swing', what: 'The Forest theme in swing (84 BPM)' },
+  { name: '19-pulse-vault-four', family: 'vault', seconds: 75, autoTravel: false, pulse: 'four', what: 'The Cathedral theme in four on the floor (96 BPM)' },
+  { name: '20-pulse-changes', family: 'river', seconds: 110, autoTravel: false, actions: [{ at: 20, pulse: 'half' }, { at: 45, pulse: 'four' }, { at: 70, pulse: 'swing' }, { at: 95, pulse: 'drift' }], what: 'One passage changing pulse at phrase boundaries: straight, half-time, four on the floor, swing, drift (no transition bars yet; those come with gates)' },
   { name: '08-baseline-random', family: 'river', seconds: 60, baseline: true, what: 'Scale-constrained random baseline through the same instruments, for comparison (rubric 5.1 item 7)' },
 ]
 
@@ -37,14 +45,14 @@ const dir = resolve(ROOT, 'out', 'listen')
 mkdirSync(dir, { recursive: true })
 const lines = ['# Milestone A listening pack', '', `Seed ${seed}. Rendered offline by the same engine the browser runs; 48 kHz, 16-bit stereo.`, 'Listen with the screen off, on phone speakers and on headphones, and score with WORKFLOW.md rubric 5.1.', '', 'Each .wav has a matching .mid with the identical score (General MIDI programs, dynamics on CC1 and CC11, tempo map with ritardandi). Load it into a DAW with an orchestral library to hear the same composition with sampled instruments.', '']
 for (const p of PACK) {
-  const r = runOffline({ seed, seconds: p.seconds, collect: true, family: p.family, baseline: !!p.baseline, autoTravel: p.autoTravel !== false, samples: p.samples || 'auto', ensemble: p.ensemble || 'orchestra', actions: (p.actions || []).slice().sort((a, b) => a.at - b.at) })
+  const r = runOffline({ seed, seconds: p.seconds, collect: true, family: p.family, baseline: !!p.baseline, autoTravel: p.autoTravel !== false, samples: p.samples || 'auto', ensemble: p.ensemble || 'orchestra', pulse: p.pulse || 'straight', actions: (p.actions || []).slice().sort((a, b) => a.at - b.at) })
   writeFileSync(resolve(dir, `${p.name}.wav`), encodeWav(r.left, r.right, r.sampleRate))
   writeFileSync(resolve(dir, `${p.name}.mid`), exportSmf(r.phrases.map((c) => c.plan), { title: `QUALIA ${p.name}` }))
   writeFileSync(resolve(dir, `${p.name}.json`), JSON.stringify({ seed, ...p, phrases: r.phrases.map((c) => ({ info: c.info, plan: c.plan })) }, null, 1))
   const a = analyzePhrases(r.phrases)
   let sumSq = 0
   for (let i = 0; i < r.frames; i++) sumSq += (r.left[i] * r.left[i] + r.right[i] * r.right[i]) / 2
-  const timeline = r.phrases.map((c) => `${c.info.family}:${c.info.slot}${c.info.intent ? '[' + c.info.intent + ']' : ''}`).join(' → ')
+  const timeline = r.phrases.map((c) => `${c.info.family}:${c.info.slot}${c.info.intent ? '[' + c.info.intent + ']' : ''}${c.info.pulse && c.info.pulse !== 'straight' ? '{' + c.info.pulse + '}' : ''}`).join(' → ')
   lines.push(`## ${p.name}.wav`, '', p.what, '', `- Orchestra: ${r.sampled ? `recorded (VSCO 2 CE, ${r.sampled} instruments; choir, celesta and pads synthesized)` : 'synthesized'}`, `- Peak ${toDbfs(r.samplePeak).toFixed(1)} dBFS, RMS ${toDbfs(Math.sqrt(sumSq / r.frames)).toFixed(1)} dBFS, voices max ${r.stats.maxActive}, late ${r.stats.late}`, `- Motif recurrence ${a.motifRecurrencePct}%, strong-beat consonance ${a.strongBeatConsonancePct}%, distinct phrases ${a.distinctPhrasePct}%`, `- Phrases: ${timeline}`, '')
   console.log(`out/listen/${p.name}.wav  peak ${toDbfs(r.samplePeak).toFixed(1)} dBFS, motif ${a.motifRecurrencePct}%, consonance ${a.strongBeatConsonancePct}%, ${r.phrases.length} phrases`)
 }

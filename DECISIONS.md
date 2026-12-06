@@ -609,3 +609,36 @@ Details: [design card](docs/design-cards/gliding-play.md).
   - If the signing key ever changes, this file must change too.
 
 **Unverified:** the APK on the Poco (install, WebGPU, audio, and that full-screen verification succeeds so no URL bar shows).
+
+## 2026-12-06 — The Infinite Score (design proposal, nothing built)
+
+Details: [design card](docs/design-cards/infinite-score.md).
+
+**Director:** "more play elements based on the references which fit the infinite theme … more variety in the music itself to be switched up based on the play elements. This can include all genres of music … a fitting experience visually."
+
+**Proposed (not decided):**
+- **Style as three cards over the same score:** Pulse (rhythm and feel), Band (timbre), Colour (harmony dialect). Genres are named combinations; other combinations are fusions. The lead's degree sequence never changes.
+- **Play elements:** gates that swap one card per turn, leaning (how you played decides what the gates offer), sway, sweep, stillness, a layer-removing being, bloom, echoes.
+- **Journey:** an endless spiral of turns, each ending in a bloom, a rest (save point) and gates.
+- **Visuals:** Pulse sets motion, Band sets material, Colour sets palette and architecture; gates as windows, sky rings, the dive, a constellation atlas.
+
+**Open, the director's:** the 250 KiB target (cannot hold this design), synthesis-only instruments outside the orchestra or a second CC0 library, wave-1 scope, and where this sits among the milestones.
+
+## 2026-12-06 — Pulse cards and the drum kit (Infinite Score, increment 1)
+
+Details: [review packet](docs/reviews/2026-12-06-pulse.md), [design card](docs/design-cards/pulse.md).
+
+**Director:** "Yes" to raising the 250 KiB target and starting with Pulses and the drum kit, music only. Design doc §1 carries the amendment; no new figure is set yet.
+
+**Decisions**
+
+- **A pulse is applied after planning:** bass style, a swing time warp on all pitched notes, and a drum part. Melody pitches, harmony and form never change.
+- **Five pulses:** straight (bit-identical to before), drift, swing, four on the floor, half-time. Drums rest in connective and transition phrases and in drops.
+- **The journey is the same under every pulse:** the director advances its random stream as the straight phrase would and realizes the pulse's phrase from a copy.
+- **Kit:** five synthesised patches from existing synthesis kinds; no engine code change, no samples.
+- **Validator:** track limit 16 → 22.
+- **Defaults taken where the director has not decided:** synthesis only outside the orchestra; wave 1 as proposed in the parent design.
+
+**Measured (desktop):** 257 tests; every pulse validates in every family; the melody is identical across pulses; offline peak −6.0 to −4.0 dBFS, at most 21 voices; 256,599 bytes minified (100.2% of the former target).
+
+**Unverified:** listening (each feel, the kit's quality, tempo for four on the floor); the Poco.

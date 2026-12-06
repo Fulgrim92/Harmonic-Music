@@ -10,7 +10,7 @@ export const SCORE_VERSION = 1
 export const LIMITS = {
   maxJsonBytes: 65536,
   maxBars: 16,
-  maxTracks: 16,
+  maxTracks: 22, // 16 until the Pulse cards added up to five drum tracks
   maxNotesPerTrack: 256,
   maxTotalNotes: 1600,
   maxChords: 64,

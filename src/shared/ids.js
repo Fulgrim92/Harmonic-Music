@@ -11,6 +11,8 @@ export const PATCHES = [
   'timpani', 'celesta', 'glockenspiel', 'cymbal', 'bass_drum',
   // Brass band (appended in 1.4)
   'cornet', 'flugelhorn', 'euphonium', 'tuba',
+  // Drum kit for the Pulse cards (appended for the Infinite Score; synthesized)
+  'kick', 'snare', 'hat', 'hat_open', 'ride',
 ]
 export const ROLES = ['lead', 'counter', 'pad', 'arp', 'bass', 'accent', 'inner', 'perc']
 export const ARTICULATIONS = ['sustain', 'legato', 'marcato', 'staccato', 'pizzicato', 'tremolo']

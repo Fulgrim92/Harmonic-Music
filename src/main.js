@@ -1,4 +1,5 @@
-import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelIntent, requestTravel, cancelTravel, setMood, setAnswer, setSwell, saveJourney, INTENTS } from './music/director.js'
+import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelIntent, requestTravel, cancelTravel, setMood, setAnswer, setSwell, setPulse, saveJourney, INTENTS } from './music/director.js'
+import { PULSES } from './music/pulse.js'
 import { RECIPES, RECIPE_IDS, parseAtlas, atlasJson } from './music/recipes.js'
 import { harmonyVoices, paceFor, responsePitch, echoPitch, flourishNotes, FLOURISH_PATCH_NAMES } from './game/flow.js'
 import { createScheduler, scheduleUntil, soundingAt, soundingInto } from './music/scheduler.js'
@@ -31,6 +32,9 @@ const SEED = Number(PARAMS.get('seed')) || 1
 const START_FAMILY = FAMILIES[PARAMS.get('family')] ? PARAMS.get('family') : 'lumen'
 const BASELINE = PARAMS.get('baseline') === '1'
 const ENSEMBLE = PARAMS.get('ensemble') === 'brass' ? 'brass' : 'orchestra'
+// The Pulse card (docs/design-cards/pulse.md). Until gates exist it is chosen
+// here (?pulse=) or in the Audition panel, where it changes with the next phrase.
+let pulseNow = PULSES.includes(PARAMS.get('pulse')) ? PARAMS.get('pulse') : 'straight'
 const LOOKAHEAD_SECONDS = 0.2
 const TOPUP_MS = 25
 const START_DELAY_SECONDS = 0.15
@@ -63,7 +67,7 @@ const ui = {
   pause: $('pause'), atlas: $('atlas'), auditionToggle: $('audition-toggle'), diagToggle: $('diag-toggle'),
   conductor: $('conductor'), travel: $('travel'), now: $('now'),
   audition: $('audition'), auditionInfo: $('audition-info'), mutes: $('mutes'), families: $('families'),
-  midiDownload: $('midi-download'), midiLive: $('midi-live'), midiPort: $('midi-port'), synthOn: $('synth-on'), economy: $('economy'), recorded: $('recorded'), ensemble: $('ensemble'),
+  midiDownload: $('midi-download'), midiLive: $('midi-live'), midiPort: $('midi-port'), synthOn: $('synth-on'), economy: $('economy'), recorded: $('recorded'), ensemble: $('ensemble'), pulse: $('pulse'),
   seed: $('seed'), restart: $('restart'), baseline: $('baseline'), hideScene: $('hide-scene'),
   panel: $('diag-panel'), diag: $('diag'), copy: $('copy'), hint: $('hint'),
 }
@@ -472,7 +476,7 @@ async function startAudio() {
   }
   await ctx.resume()
   const sr = ctx.sampleRate
-  const director = BASELINE ? createBaselineDirector({ seed: SEED, family: START_FAMILY, ensemble: ENSEMBLE }) : createDirector({ seed: SEED, family: START_FAMILY, ensemble: ENSEMBLE, atlas: loadAtlas(), recipe: RECIPE_FORCE })
+  const director = BASELINE ? createBaselineDirector({ seed: SEED, family: START_FAMILY, ensemble: ENSEMBLE }) : createDirector({ seed: SEED, family: START_FAMILY, ensemble: ENSEMBLE, atlas: loadAtlas(), recipe: RECIPE_FORCE, pulse: pulseNow })
   const plans = []
   const source = () => {
     const c = nextFrom(director)
@@ -711,7 +715,7 @@ function renderAudition(snd) {
     lines.push(`pending ${d.pending || '-'}  travel ${d.travelTarget || '-'}  levels F${d.levels.foundation} T${d.levels.texture} O${d.levels.ornament}`)
     lines.push(`validation fallbacks ${d.diagnostics.length}`)
   } else lines.push('BASELINE: scale-constrained random notes and chords, same instruments')
-  lines.push(`seed ${SEED}  ensemble ${ENSEMBLE === 'brass' ? 'brass band' : 'orchestra'}`)
+  lines.push(`seed ${SEED}  ensemble ${ENSEMBLE === 'brass' ? 'brass band' : 'orchestra'}  pulse ${pulseNow}`)
   ui.auditionInfo.textContent = lines.join('\n')
 }
 
@@ -745,6 +749,11 @@ function buildAuditionControls() {
   ui.seed.value = String(SEED)
   ui.baseline.checked = BASELINE
   ui.ensemble.value = ENSEMBLE
+  ui.pulse.value = pulseNow
+  ui.pulse.addEventListener('change', () => {
+    pulseNow = ui.pulse.value
+    if (audio !== null && !audio.director.baseline) setPulse(audio.director, pulseNow)
+  })
   ui.hideScene.checked = sceneHidden
   ui.restart.addEventListener('click', () => {
     const q = new URLSearchParams()
@@ -752,6 +761,7 @@ function buildAuditionControls() {
     q.set('family', START_FAMILY)
     if (ui.baseline.checked) q.set('baseline', '1')
     if (ui.ensemble.value === 'brass') q.set('ensemble', 'brass')
+    if (pulseNow !== 'straight') q.set('pulse', pulseNow)
     q.set('audition', '1')
     location.search = q.toString()
   })
