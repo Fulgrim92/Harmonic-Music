@@ -15,6 +15,7 @@ import { PATCHES } from '../shared/ids.js'
 const STRING_ATTACK = { sustain: 0.22, legato: 0.09, marcato: 0.022, staccato: 0.012, pizzicato: 0.01, tremolo: 0.05 }
 const WIND_ATTACK = { sustain: 0.12, legato: 0.06, marcato: 0.025, staccato: 0.015, pizzicato: 0.015, tremolo: 0.04 }
 const BRASS_ATTACK = { sustain: 0.12, legato: 0.065, marcato: 0.03, staccato: 0.02, pizzicato: 0.02, tremolo: 0.05 }
+const KICK_ATTACK = { sustain: 0.002, legato: 0.002, marcato: 0.002, staccato: 0.002, pizzicato: 0.002, tremolo: 0.002 }
 const CHOIR_ATTACK = { sustain: 0.4, legato: 0.22, marcato: 0.08, staccato: 0.05, pizzicato: 0.05, tremolo: 0.15 }
 
 const RECIPES = {
@@ -129,9 +130,12 @@ const RECIPES = {
   },
   // Drum kit (Pulse cards, docs/design-cards/pulse.md). Synthesized from the
   // kinds above: decaying partials with a noise strike, and band-passed noise.
+  // The kick is a low sine whose pitch falls from about an octave and a half
+  // above to its note within a few hundredths of a second (the additive
+  // kind's pitch scoop): the fall is what gives a kick its punch.
   kick: {
-    kind: 'modal', gain: 0.75, reverb: 0.05, pan: 0, panSpread: 0, attack: 0.001, release: 0.12,
-    ratios: [1, 1.6, 2.4], amps: [1, 0.45, 0.2], decays: [0.32, 0.07, 0.04], mallet: [0.35, 0.006], fixedHz: 50,
+    kind: 'additive', bus: 'dry', gain: 0.4, reverb: 0.04, pan: 0, panSpread: 0, partials: 2, slopePP: 3.2, slopeFF: 2.2,
+    formants: [], floor: 1, vibrato: [0, 5, 1], scoop: [1900, 0.022], attack: KICK_ATTACK, release: 0.3, noise: [0.02, 2500, 0.8],
   },
   snare: {
     kind: 'modal', gain: 0.5, reverb: 0.16, pan: 0.05, panSpread: 0, attack: 0.001, release: 0.08,
@@ -139,7 +143,7 @@ const RECIPES = {
   },
   hat: { kind: 'noise', gain: 0.32, reverb: 0.05, pan: 0.3, panSpread: 0, attack: 0.001, release: 0.03, center: 9000, q: 1.4, ring: 0.045 },
   hat_open: { kind: 'noise', gain: 0.26, reverb: 0.1, pan: 0.3, panSpread: 0, attack: 0.001, release: 0.08, center: 8500, q: 1.0, ring: 0.3 },
-  ride: { kind: 'noise', gain: 0.2, reverb: 0.2, pan: -0.35, panSpread: 0, attack: 0.001, release: 0.3, center: 6000, q: 0.9, ring: 0.9 },
+  ride: { kind: 'noise', gain: 0.42, reverb: 0.2, pan: -0.35, panSpread: 0, attack: 0.001, release: 0.3, center: 6000, q: 0.9, ring: 0.9 },
 }
 
 // Level of each recorded instrument (VSCO 2 CE pack), measured on a single

@@ -46,7 +46,7 @@ export function pulseFunctional(plan, pulse) {
       let n = src[0]
       for (const s of src) if (s[0] <= t) n = s
       const last = t % TICKS_PER_BAR === TICKS_PER_BAR - 240
-      notes.push([t, 200, last && n[2] + 12 <= 57 ? n[2] + 12 : n[2], Math.max(1, Math.min(127, n[3] + (last ? -4 : 4)))])
+      notes.push([t, 230, last && n[2] + 12 <= 57 ? n[2] + 12 : n[2], Math.max(1, Math.min(127, n[3] + (last ? 22 : 30)))])
     }
     bass.notes = notes
   }
@@ -71,7 +71,7 @@ export function pulseFinish(plan, pulse, ctx) {
   const fill = !light && (ctx.slotBase === 'B' || ctx.slotBase === 'Dev')
   const rng = ctx.rng
   const hits = { kick: [], snare: [], hat: [], hat_open: [], ride: [] }
-  const put = (patch, tick, vel) => hits[patch].push([tick, 60, DRUM_PITCH[patch], Math.max(1, Math.min(127, Math.round(vel + (rngNext(rng) * 2 - 1) * 3)))])
+  const put = (patch, tick, vel) => hits[patch].push([tick, patch === 'kick' ? 100 : 60, DRUM_PITCH[patch], Math.max(1, Math.min(127, Math.round(vel + (rngNext(rng) * 2 - 1) * 3)))])
   for (let bar = 0; bar < plan.bars; bar++) {
     const T = ctx.tension[Math.min(ctx.tension.length - 1, bar)]
     const b0 = bar * TICKS_PER_BAR
@@ -110,4 +110,5 @@ export function pulseFinish(plan, pulse, ctx) {
   return plan
 }
 
-const DRUM_PITCH = { kick: 36, snare: 38, hat: 42, hat_open: 46, ride: 51 }
+// The kick's pitch is where its falling tone settles (G1, 49 Hz); the others are unpitched.
+const DRUM_PITCH = { kick: 31, snare: 38, hat: 42, hat_open: 46, ride: 51 }

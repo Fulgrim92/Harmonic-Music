@@ -642,3 +642,22 @@ Details: [review packet](docs/reviews/2026-12-06-pulse.md), [design card](docs/d
 **Measured (desktop):** 257 tests; every pulse validates in every family; the melody is identical across pulses; offline peak −6.0 to −4.0 dBFS, at most 21 voices; 256,599 bytes minified (100.2% of the former target).
 
 **Unverified:** listening (each feel, the kit's quality, tempo for four on the floor); the Poco.
+
+## 2026-12-06 — The audio check: measuring what the agent cannot hear
+
+Details: [review packet, update section](docs/reviews/2026-12-06-pulse.md).
+
+**Director:** asked how the agent could validate audio; "Ok" to building measurement checks and spectrograms.
+
+**Decisions**
+
+- **`npm run audio-check`** (development tooling, Node built-ins only): renders with the game's own engine, then measures the audio against the score. Drum hits present and on time; swing ratio; melody pitch; balance per role; clipping, clicks, DC, dropouts; the kit's tone against typical ranges. Writes `out/audio-check/report.md` with spectrogram pictures the agent reads.
+- **Status words:** FAIL = the audio contradicts the score or is defective; WARN = outside a typical range, someone should listen.
+- **It is evidence only.** WORKFLOW.md step 6 now asks for it on anything that changes the sound; listening gates stay the director's.
+- **Not built:** a local listening model (for genre and timbre similarity). Worth adding when Bands and Colours arrive.
+
+**Found and fixed by its first run:** the kick had no pitch fall and lasted 0.08 s (now 147 → 51 Hz, 0.13 s); swing drums were 21 dB under the music (now 14.9); the four-on-the-floor bass was 10 dB quieter than the straight bass (now level with it).
+
+**Measured (desktop):** 261 tests; audio check 83 pass, 0 warn, 0 fail on Lumen with the recorded orchestra; 256,764 bytes minified.
+
+**Unverified:** everything by ear, as before; the Poco.

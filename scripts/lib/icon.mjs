@@ -40,10 +40,21 @@ export function iconPng(size) {
       raw[o + 3] = 255
     }
   }
+  return encodePng(size, size, raw, true)
+}
+
+// PNG bytes from RGBA pixels (8 bits per channel). filtered: rows already carry
+// their leading filter byte.
+export function encodePng(width, height, rgba, filtered = false) {
+  let raw = rgba
+  if (!filtered) {
+    raw = Buffer.alloc(height * (width * 4 + 1))
+    for (let y = 0; y < height; y++) Buffer.from(rgba.buffer, rgba.byteOffset + y * width * 4, width * 4).copy(raw, y * (width * 4 + 1) + 1)
+  }
   const ihdr = Buffer.alloc(13)
-  ihdr.writeUInt32BE(size, 0)
-  ihdr.writeUInt32BE(size, 4)
+  ihdr.writeUInt32BE(width, 0)
+  ihdr.writeUInt32BE(height, 4)
   ihdr[8] = 8
   ihdr[9] = 6
-  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw, { level: 9 })), chunk('IEND', Buffer.alloc(0))])
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw, { level: 6 })), chunk('IEND', Buffer.alloc(0))])
 }

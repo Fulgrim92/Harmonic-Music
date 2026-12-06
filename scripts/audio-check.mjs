@@ -1,0 +1,62 @@
+// Audio check for an agent that cannot hear: renders the kit and a passage in
+// every pulse with the real engine, measures the audio against the score, and
+// writes out/audio-check/report.md with spectrogram pictures.
+// Usage: npm run audio-check [-- --family lumen --samples auto|off --seconds 40]
+// This is evidence for a review, never a passed listening gate (CLAUDE.md).
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+import { ROOT } from './lib/build-html.mjs'
+import { PULSES } from '../src/music/pulse.js'
+import { kitChecks, drumChecks, leadChecks, mixChecks, KIT } from './lib/audio-checks.mjs'
+import { spectrogramPng } from './lib/audio-analysis.mjs'
+
+const { values } = parseArgs({ options: { family: { type: 'string', default: 'lumen' }, samples: { type: 'string', default: 'auto' }, seconds: { type: 'string', default: '40' } } })
+const opts = { family: values.family, samples: values.samples, seconds: Number(values.seconds) }
+const dir = resolve(ROOT, 'out', 'audio-check')
+mkdirSync(dir, { recursive: true })
+
+const all = []
+const lines = ['# Audio check', '', `Family ${opts.family}, ${opts.seconds} s per render, orchestra samples: ${opts.samples}. Desktop, offline render by the game's own engine.`, '', '**PASS** = the audio agrees with the score or sits in the typical range. **WARN** = outside the typical range; someone should listen. **FAIL** = the audio contradicts the score or is defective.', 'These are measurements. They cannot say whether the music is good.', '']
+const table = (title, rows) => {
+  all.push(...rows)
+  lines.push(`## ${title}`, '', '| Check | Measured | Expected | Result |', '|---|---|---|---|', ...rows.map((r) => `| ${r.check} | ${r.value} | ${r.expect} | ${r.status} |`), '')
+  for (const r of rows) if (r.status !== 'PASS') console.log(`${r.status}  ${r.check}: ${r.value} (expected ${r.expect})`)
+}
+const picture = (name, png, caption) => {
+  writeFileSync(resolve(dir, name), png)
+  lines.push(`![${caption}](${name})`, '', `*${caption}*`, '')
+}
+
+const kit = kitChecks()
+table('The drum kit, one hit each (synthesised)', kit.rows)
+for (const name of KIT) {
+  const h = kit.hits[name]
+  picture(`kit-${name}.png`, spectrogramPng(h.mono, h.sr, { to: Math.round(h.sr * (name === 'ride' ? 1.5 : 0.6)), width: 600, height: 300, size: 1024 }), `${name}: ${name === 'ride' ? '1.5' : '0.6'} s, 30 Hz to 16 kHz (log), lines at 100 Hz, 1 kHz, 10 kHz`)
+}
+
+let reference = null
+for (const pulse of PULSES) {
+  const mix = mixChecks(pulse, opts, reference)
+  if (pulse === 'straight') reference = mix.rmsDb
+  const drums = drumChecks(pulse, opts)
+  const lead = leadChecks(pulse, opts)
+  table(`Pulse: ${pulse}`, [...mix.rows, ...drums.rows, ...lead.rows])
+  lines.push(`Levels alone (dBFS RMS): ${Object.entries(mix.level).map(([r, v]) => `${r} ${v.toFixed(1)}`).join(', ')}`, '')
+  // Two bars from the second phrase, with the score's beats marked in red at the top.
+  const sr = mix.passage.sampleRate
+  const beat = (sr * 60) / mix.passage.phrases[0].bpm
+  const from = Math.round(beat * 16)
+  const to = Math.round(beat * 24)
+  const marks = Array.from({ length: 9 }, (_, k) => from + k * beat)
+  if (to < mix.passage.frames) {
+    picture(`pulse-${pulse}-mix.png`, spectrogramPng(mix.passage.mono, sr, { from, to, marks }), `${pulse}, full mix, bars 5 and 6; red ticks are the score's beats`)
+    if (pulse !== 'straight' && pulse !== 'drift') picture(`pulse-${pulse}-drums.png`, spectrogramPng(drums.passage.mono, sr, { from, to, marks }), `${pulse}, percussion alone, the same two bars`)
+  }
+}
+
+const count = (s) => all.filter((r) => r.status === s).length
+lines.splice(6, 0, `**Result: ${count('PASS')} pass, ${count('WARN')} warn, ${count('FAIL')} fail.**`, '')
+writeFileSync(resolve(dir, 'report.md'), lines.join('\n'))
+console.log(`out/audio-check/report.md: ${count('PASS')} pass, ${count('WARN')} warn, ${count('FAIL')} fail. Listening review: still the director's.`)
+process.exitCode = count('FAIL') ? 1 : 0

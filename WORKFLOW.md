@@ -51,7 +51,7 @@ Music is proven first. A mechanic whose musical result is not worth hearing is c
 
 **5. Verify.** Run everything automated: unit tests, score validator, long-run planner simulation, offline render checks (peak, clipping, voice counts), bundle and size report, and where a browser is available, a real launch with a screenshot and console check. Anything that could not be run is recorded as **unverified**, never as passed.
 
-**6. Review packet.** Write `docs/reviews/<date>-<slug>.md` containing: what changed, how to launch it, measured results, unverified items, and the specific questions the director needs to answer (from the rubrics in section 5). Attach or point to audio previews and screenshots.
+**6. Review packet.** Write `docs/reviews/<date>-<slug>.md` containing: what changed, how to launch it, measured results, unverified items, and the specific questions the director needs to answer (from the rubrics in section 5). Attach or point to audio previews and screenshots. For anything that changes the sound, run `npm run audio-check` and include its result: it measures the rendered audio against the score (timing, pitch, balance, defects, the kit's tone) and writes spectrogram pictures the agent can inspect. Its result is evidence; it never passes a listening gate.
 
 **7. Gate and log.** The director plays, listens and answers. Outcome is one of **accept**, **rework** (with the reason), or **cut**. The outcome and any measured numbers go into `DECISIONS.md`.
 
