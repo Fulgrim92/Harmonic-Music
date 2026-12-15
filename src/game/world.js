@@ -2,6 +2,7 @@ import { createRng, rngNext } from '../music/rng.js'
 import { PATCHES, ROLES, EVENT_STRIDE } from '../shared/ids.js'
 import { TICKS_PER_BAR } from '../music/transport.js'
 import { CARD_KINDS, CARD_VALUES } from '../music/gates.js'
+import { canSway, runStep, SWEEP_N } from '../music/plays.js'
 import { easeFlow, moodAfterCatch, moodAfterMiss, moodIdle, stepChallenge, moteGap, moteSpread, COUNTER_CHALLENGE } from './flow.js'
 
 // The playable world (design card docs/design-cards/conducting-the-world.md).
@@ -24,6 +25,8 @@ export const KIND_RIPPLE = 7
 export const KIND_TRAIL = 8
 export const KIND_SECTION = 10 // a waiting orchestra section (cue it)
 export const KIND_STYLE = 11 // a style gate at the end of a turn
+export const KIND_RING = 12 // a ring of a sweep
+export const KIND_DIM = 13 // the being that takes a layer away
 export const KIND_INTENT = ['foundation', 'texture', 'ornament']
 
 export const ACTION_INTENT = 1 // [type, kind]
@@ -42,6 +45,11 @@ export const ACTION_MILESTONE = 12 // [type, frame, streak, flourish (0..2, or 3
 // Gates (docs/design-cards/gates.md)
 export const ACTION_PICK = 13 // [type, offer or -1]: the gate the light is steering through
 export const ACTION_LEAK = 14 // [type, frame, offer, level, beat]: one beat of a gate's card, from its side
+// Sway, Sweep and Stillness (docs/design-cards/sway-sweep-stillness.md)
+export const ACTION_SWAY = 15 // [type, frame, beat of the phrase, layers]: one beat of the drum layers
+export const ACTION_SWEEP = 16 // [type, frame, beat of the phrase, rings touched, their ranks in order (three bits each)]
+export const ACTION_STILL = 17 // [type, frame]: the breakdown starts
+export const ACTION_RETURN = 18 // [type, frame, bar line's tick]: the band comes back, after a pickup
 export const ACTION_STRIDE = 5
 export const RECIPE_COUNTERPOINT = 0
 export const RECIPE_MIRROR = 1
@@ -93,6 +101,22 @@ const RESP_EVERY = 3 // phrases between responses, at least
 const RESP_CAP = 16
 const RESP_MOVE = 0.05 // a new response note needs this much movement
 const MILESTONES = [8, 16, 32, 64]
+// Sway: a turn of the light counts when it crossed SWAY_WIDTH and came between
+// SWAY_FAST and SWAY_SLOW beats after the last one. Never whether it hit a beat.
+const SWAY_WIDTH = 0.2
+const SWAY_BACK = 0.07
+const SWAY_FAST = 0.4
+const SWAY_SLOW = 2.6
+export const SWAY_MAX = 3
+// Sweep: every third phrase at most; the rings hang at the player's plane for the second bar.
+const SWEEP_EVERY = 3
+const SWEEP_REACH = 0.15
+const SWEEP_PAUSE = 0.35 // seconds without a new ring end the sweep, once there are two
+// Stillness: two bars without steering, only after STILL_PLAYED of steering; ends by itself.
+const STILL_BARS = 2
+const STILL_MAX_BARS = 4
+const STILL_PLAYED = 1.2
+const STILL_STEP = 0.05 // a resting finger trembles less than this
 
 export const HORIZON_CLIP_Y = -0.16
 
@@ -163,7 +187,20 @@ export function createWorld({ seed = 1, sampleRate = 48000 } = {}) {
     respOff: new Float64Array(RESP_CAP), respY: new Float32Array(RESP_CAP),
     echoBase: -1, echoCount: 0, echoNext: 0,
     record: false, milestoneAt: -Infinity,
-    playStats: { cued: 0, selfEntries: 0, responses: 0, responseNotes: 0, milestones: 0 },
+    playStats: { cued: 0, selfEntries: 0, responses: 0, responseNotes: 0, milestones: 0, sways: 0, sweeps: 0, stills: 0 },
+    // Sway: the last turn (place and frame), the furthest point since, the way
+    // the light is going, the energy 0..1 and the drum layers playing.
+    swX: 0, swT: -Infinity, swFar: 0, swFarT: 0, swDir: 0, sway: 0, swayLayers: 0, swayFrame: -1,
+    // Sweep: the rings of this phrase (0 = none), the bar they hang in, and the touched ones in order.
+    rings: 0, ringX: new Float32Array(SWEEP_N), ringY: new Float32Array(SWEEP_N), ringRank: new Uint8Array(SWEEP_N), ringLit: new Uint8Array(SWEEP_N),
+    ringOrder: new Uint8Array(SWEEP_N), ringCount: 0, ringW0: 0, ringW1: 0, ringLast: 0, ringFire: -1, ringStep: 0, lastSweepPhrase: 0, oldX: 0, oldY: -0.35,
+    // Stillness: where the finger last moved, how much it has steered, the breakdown and its start.
+    restX: 0, restY: -0.35, restT: 0, played: 0, still: false, stillFrom: 0, returnAt: -1, hush: 0,
+    // The layer the dim being would take (0..2, set by the caller), or -1: it does not come.
+    release: -1,
+    teaching: false, // a lesson is on screen: reading it is not stillness
+    gRise: 0, // when the beings of the current group rose
+    beatOn: false, // this phrase has a beat to sway to
   }
 }
 
@@ -229,6 +266,8 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
   const sr = w.sr
   const dt = w.lastFrame < 0 ? 0 : Math.max(0, Math.min(0.1, (now - w.lastFrame) / sr))
   w.lastFrame = now
+  w.oldX = w.cx
+  w.oldY = w.cy
 
   // Conductor follows the finger; drifts home when left alone.
   if (input.active) {
@@ -249,6 +288,7 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
     w.trailHead = (w.trailHead + 1) % TRAIL_N
   }
   const deliberate = now - w.touchedAt < ACTIVE_SECONDS * sr
+  w.hush += ((w.still && now >= w.stillFrom ? 1 : 0) - w.hush) * (1 - Math.exp(-dt * 2.5))
   // Opening: over the reprise's last bar the tunnel opens onto the place and closes.
   if (w.recipe === RECIPE_OPENING && w.recipeBar > 0) {
     const x = (now - (w.recipeEnd - w.recipeBar)) / w.recipeBar
@@ -277,6 +317,7 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
       w.recipeBar = barFrames
       // A challenge that fits: once per phrase, density follows the mood.
       w.challenge = stepChallenge(w.challenge, w.mood)
+      w.beatOn = canSway(c)
       const gap = Math.max(MOTE_MIN_GAP, moteGap(w.challenge))
       const spread = moteSpread(w.challenge)
       const bars = Math.floor(c.lengthTicks / TICKS_PER_BAR + 1e-6)
@@ -297,12 +338,13 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
         const g = c.info.gates[k]
         w.gateSign[k] = CARD_KINDS.indexOf(g.kind) * 8 + CARD_VALUES[g.kind].indexOf(g.value)
       }
-      const respFrom = w.gates ? Infinity : startResponse(w, S, boundary, barFrames, bars, deliberate)
+      const respFrom = w.gates || w.still ? Infinity : startResponse(w, S, boundary, barFrames, bars, deliberate)
       // Breathing form: connective and transition phrases rest (no path); a
       // contrast carries a path only in its first half; the path always ends
       // before the beings arrive, so choosing never competes with gliding.
       const slotBase = c.info ? String(c.info.slot).replace('~', '') : ''
       const pathEnd = slotBase === 'C' || slotBase === 'T' ? S : Math.min(respFrom, boundary - PATH_REST_BARS * barFrames, slotBase === 'B' ? S + (boundary - S) / 2 : Infinity)
+      startSweep(w, c, S, barFrames, bars, slotBase, respFrom, deliberate)
       const counterOn = w.challenge >= COUNTER_CHALLENGE || w.recipe === RECIPE_COUNTERPOINT
       const phase = c.startBar * 0.7
       for (let e = 0; e < c.eventCount; e++) {
@@ -310,6 +352,8 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
         const role = c.events[o + 5]
         const F = S + c.events[o] * fpt
         if (F >= pathEnd) break
+        // The bar of a sweep is its own: the path pauses.
+        if (w.rings && F >= w.ringW0 - 0.1 * sr && F < w.ringW1) continue
         const p = c.events[o + 2]
         if (role === counterRole && c.events[o + 4] < PATCHES.length && counterOn) {
           if (F - w.lastCounterFrame < altGap * sr || Math.abs(F - w.lastMoteFrame) < 0.2 * sr) continue
@@ -324,6 +368,8 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
       }
       startSection(w, c, S, barFrames, bars, fpt)
     }
+
+    playGestures(w, c, S, boundary, barFrames, now, ahead, dt, deliberate, input)
 
     // The fork: style gates rise just before bar 2 (so its first beat is heard) and stand in for the beings.
     if (w.gates && w.gBoundary !== boundary && now >= S + barFrames - 0.25 * sr && boundary - now > (LOCK_SECONDS + 0.4) * sr) {
@@ -349,6 +395,7 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
       w.gTarget = -1
       w.gResolved = false
       w.gPreviewFrame = -1
+      w.gRise = now
       w.groups++
       w.stats.groups++
       for (let i = 0; i < MAX_E; i++) w.inGroup[i] = 0
@@ -362,6 +409,11 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
       }
       for (let k = 0; k < 3; k++) {
         const i = spawnEntity(w, k, LANES[order[k]], KIND_HEIGHT[k], now, w.gArrive, 0)
+        if (i >= 0) w.inGroup[i] = 1
+      }
+      if (w.release >= 0) {
+        // The dim being keeps low, clear of the foundation's lane.
+        const i = spawnEntity(w, KIND_DIM, LANES[order[0]] < 0 ? LANES[2] : LANES[0], KIND_HEIGHT[0], now, w.gArrive, w.release)
         if (i >= 0) w.inGroup[i] = 1
       }
       if (offerGate) {
@@ -422,7 +474,7 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
             w.spVX[j] = Math.cos(a) * v
             w.spVY[j] = Math.sin(a) * v
             w.spBorn[j] = now
-            w.spKind[j] = w.kind[i]
+            w.spKind[j] = colourKind(w, i)
           }
         }
       }
@@ -562,11 +614,12 @@ function startSection(w, c, S, barFrames, bars, fpt) {
   w.secIdx = -1
   pickSection(w, c, S, barFrames, bars)
   // Restore the previous one, unless it waits again (one event per role and frame).
-  if (prevIdx >= 0 && prevIdx !== w.secIdx) emit(w, ACTION_SECTION, S, ROLES.indexOf(CUE_ROLES[prevIdx]), 1)
+  // In a breakdown only the harmony comes back; the others wait for the return.
+  if (prevIdx >= 0 && prevIdx !== w.secIdx && (!w.still || CUE_ROLES[prevIdx] === 'pad')) emit(w, ACTION_SECTION, S, ROLES.indexOf(CUE_ROLES[prevIdx]), 1)
 }
 
 function pickSection(w, c, S, barFrames, bars) {
-  if (bars < 3 || w.gates) return
+  if (bars < 3 || w.gates || w.rings || w.still || Math.abs(S - w.returnAt) < w.sr) return
   for (let k = 0; k < CUE_ROLES.length; k++) {
     const idx = (w.phrases + k) % CUE_ROLES.length
     const role = ROLES.indexOf(CUE_ROLES[idx])
@@ -601,6 +654,175 @@ function leakGates(w, S, barFrames, ahead, deliberate) {
     const focus = deliberate ? 0.4 + 0.6 * near : 0.6
     emit(w, ACTION_LEAK, F, w.pitch[i], (w.gates === 3 ? 0.75 : 0.9) * focus * (0.65 + 0.35 * (1 - (w.arrive[i] - F) / w.span[i])), k % 4)
   }
+}
+
+// The palette colour of an entity: a style gate takes that of its kind of card,
+// the dim being that of the layer it takes, a counter-melody light the ornament's.
+function colourKind(w, i) {
+  const k = w.kind[i]
+  if (k === KIND_STYLE) return w.gateSign[w.pitch[i]] >> 3
+  if (k === KIND_DIM) return w.pitch[i]
+  return k === KIND_MOTE && w.alt[i] ? KIND_ORNAMENT : k
+}
+
+// ---------- Sway, Sweep, Stillness (docs/design-cards/sway-sweep-stillness.md) ----------
+
+// A string of rings on a curve for the second bar, while the player is playing
+// and nothing else is asked of that bar.
+function startSweep(w, c, S, barFrames, bars, slotBase, respFrom, deliberate) {
+  w.rings = 0
+  if (bars < 3 || w.gates || w.still || !deliberate || respFrom !== Infinity || slotBase === 'C' || slotBase === 'T' || w.phrases < 4 || w.phrases - w.lastSweepPhrase < SWEEP_EVERY) return
+  w.lastSweepPhrase = w.phrases
+  w.rings = SWEEP_N
+  w.ringCount = 0
+  w.ringFire = -1
+  w.ringW0 = S + barFrames
+  w.ringW1 = S + 2 * barFrames
+  w.ringStep = runStep(c) * (barFrames / TICKS_PER_BAR)
+  // Rising, an arch, or a wave; either way round.
+  const shape = Math.floor(rngNext(w.rng) * 3) % 3
+  const flip = rngNext(w.rng) < 0.5 ? -1 : 1
+  for (let k = 0; k < SWEEP_N; k++) {
+    const u = k / (SWEEP_N - 1)
+    w.ringX[k] = flip * (u * 2 - 1) * 0.62
+    w.ringY[k] = shape === 0 ? -0.4 + 0.95 * u : shape === 1 ? -0.3 + 0.8 * Math.sin(Math.PI * u) : 0.1 + 0.42 * Math.sin(2 * Math.PI * u)
+    w.ringLit[k] = 0
+  }
+  for (let k = 0; k < SWEEP_N; k++) {
+    let rank = 0
+    for (let j = 0; j < SWEEP_N; j++) if (w.ringY[j] < w.ringY[k] || (w.ringY[j] === w.ringY[k] && j < k)) rank++
+    w.ringRank[k] = rank
+  }
+}
+
+// The distance from (x, y) to the way the light went since the last update.
+function passed(w, x, y) {
+  const dx = w.cx - w.oldX
+  const dy = w.cy - w.oldY
+  const len = dx * dx + dy * dy
+  const u = len > 0 ? Math.max(0, Math.min(1, ((x - w.oldX) * dx + (y - w.oldY) * dy) / len)) : 0
+  return Math.hypot(x - w.oldX - dx * u, y - w.oldY - dy * u)
+}
+
+function playGestures(w, c, S, boundary, barFrames, now, ahead, dt, deliberate, input) {
+  const sr = w.sr
+  const bars = Math.floor(c.lengthTicks / TICKS_PER_BAR + 1e-6)
+  const beat = barFrames / 4
+  const soon = 0.15 * sr
+
+  // Steering, as the finger moves it (not the light's own drift or the path's pull).
+  if (input.active) {
+    const moved = Math.hypot(input.x - w.restX, input.y - w.restY)
+    if (moved > STILL_STEP) {
+      w.played += moved
+      w.restX = input.x
+      w.restY = input.y
+      w.restT = now
+    }
+    // A turn: the light has come back from its furthest point.
+    if (w.swDir === 0 || (input.x - w.swFar) * w.swDir > 0) {
+      if (w.swDir === 0) w.swDir = input.x >= w.swX ? 1 : -1
+      w.swFar = input.x
+      w.swFarT = now
+    } else if ((w.swFar - input.x) * w.swDir > SWAY_BACK) {
+      const gap = (w.swFarT - w.swT) / beat
+      if (Math.abs(w.swFar - w.swX) >= SWAY_WIDTH && gap >= SWAY_FAST && gap <= SWAY_SLOW) {
+        w.sway = Math.min(1, w.sway + 0.25)
+        w.playStats.sways++
+      }
+      w.swX = w.swFar
+      w.swT = w.swFarT
+      w.swDir = -w.swDir
+      w.swFar = input.x
+      w.swFarT = now
+    }
+  }
+  if (now - w.swT > SWAY_SLOW * beat) w.sway = Math.max(0, w.sway - dt * ((now - w.swT) / beat > 8 ? 1.4 : 0.35))
+
+  // The next beat, just ahead of the audio clock: the drum layers of the sway.
+  const k = Math.ceil((ahead - S) / beat)
+  const F = S + k * beat
+  if (F > ahead && F - ahead < soon && F < boundary - 1 && F !== w.swayFrame) {
+    w.swayFrame = F
+    if (k % 4 === 0) {
+      // One layer joins or leaves per bar line.
+      const want = w.still ? 0 : Math.max(0, Math.round(w.sway * 4) - 1)
+      w.swayLayers = Math.max(0, Math.min(SWAY_MAX, w.swayLayers + Math.sign(want - w.swayLayers)))
+    }
+    if (w.swayLayers > 0 && !w.still && canSway(c)) {
+      emit(w, ACTION_SWAY, F, k, w.swayLayers)
+      addRipple(w, w.cx, w.cy, F)
+    }
+  }
+
+  // The sweep: touch rings while they hang there; they answer on the next beat.
+  if (w.rings && w.ringFire < 0) {
+    if (deliberate && now >= w.ringW0 - 0.35 * sr) {
+      for (let i = 0; i < w.rings; i++) {
+        if (w.ringLit[i] || passed(w, w.ringX[i], w.ringY[i]) > SWEEP_REACH) continue
+        w.ringLit[i] = 1
+        w.ringOrder[w.ringCount++] = i
+        w.ringLast = now
+      }
+    }
+    const over = ahead >= w.ringW1 - 0.6 * beat
+    if (w.ringCount > 0 && (w.ringCount === w.rings || (w.ringCount > 1 && now - Math.max(w.ringLast, w.ringW0) > SWEEP_PAUSE * sr) || over)) {
+      const b = Math.ceil((ahead + 0.02 * sr - S) / beat)
+      let ranks = 0
+      for (let i = 0; i < w.ringCount; i++) {
+        const r = w.ringOrder[i]
+        ranks |= w.ringRank[r] << (3 * i)
+        addRipple(w, w.ringX[r], w.ringY[r], S + b * beat + i * w.ringStep)
+      }
+      w.ringFire = S + b * beat
+      w.playStats.sweeps++
+      w.mood = moodAfterCatch(w.mood, w.ringCount / w.rings)
+      emit(w, ACTION_SWEEP, w.ringFire, b, w.ringCount, ranks)
+    } else if (over) w.ringFire = w.ringW1 // not touched: they fade
+  }
+
+  // Stillness: the breakdown starts and ends on bar lines.
+  if (w.still && w.gates) {
+    endStill(w, S, 0)
+    return
+  }
+  let bar = Math.ceil((ahead + 0.05 * sr - S) / barFrames)
+  let B = S + bar * barFrames
+  if (bar >= bars) { bar = bars; B = boundary }
+  if (!w.still) {
+    // Waiting at a section for its cue, or having just moved onto a being, is playing, not stillness.
+    const sec = w.secIdx >= 0 && w.secDone < 2 ? SECTION_POS[w.secIdx] : null
+    const waiting = w.teaching || (w.respStart >= 0 && B > w.respStart - barFrames / 2) || (sec !== null && Math.hypot(w.cx - sec[0], w.cy - sec[1]) < CUE_RADIUS) || (w.gTarget >= 0 && w.gBoundary === boundary && w.restT > w.gRise - barFrames)
+    if (!waiting && B > ahead && B - ahead < soon && B > w.returnAt && !w.gates && w.played >= STILL_PLAYED && now - w.restT >= STILL_BARS * barFrames) {
+      w.still = true
+      w.stillFrom = B
+      w.swayLayers = 0
+      w.sway = 0
+      w.playStats.stills++
+      if (w.respStart >= 0) {
+        // Nobody is asked to answer now, so the melody keeps its last bar: its hush is undone as it starts.
+        emit(w, ACTION_SECTION, w.respStart - 0.15 * sr + 1, ROLES.indexOf('lead'), 1)
+        w.respStart = -1
+      }
+      if (sec !== null) {
+        // The section that was waiting comes back with the band.
+        if (CUE_ROLES[w.secIdx] === 'pad') emit(w, ACTION_SECTION, B - 1, ROLES.indexOf('pad'), 1)
+        w.secIdx = -1
+      }
+      emit(w, ACTION_STILL, B)
+    }
+  } else if (B > ahead && B > w.stillFrom + 1) {
+    // Moving brings the band back on the next bar line; so do four bars of rest.
+    const awake = w.restT > w.stillFrom - soon
+    if (awake || (B - w.stillFrom > (STILL_MAX_BARS - 0.5) * barFrames && B - ahead < beat + soon)) endStill(w, B, bar >= bars ? c.lengthTicks : bar * TICKS_PER_BAR)
+  }
+}
+
+function endStill(w, frame, tick) {
+  w.still = false
+  w.played = 0
+  w.returnAt = frame
+  emit(w, ACTION_RETURN, frame, tick)
 }
 
 function decideConducting(w, now, ahead, deliberate) {
@@ -743,7 +965,7 @@ export function writeInstances(w, now, out, maxInstances, palette, time) {
       let d = (w.arrive[i] - now) / w.span[i]
       if ((pass === 0) !== d > 0.4) continue
       const k = w.kind[i]
-      let size = k === KIND_MOTE ? 0.045 : k === KIND_GATE ? 0.3 : k === KIND_STYLE ? 0.21 : 0.2
+      let size = k === KIND_MOTE ? 0.045 : k === KIND_GATE ? 0.3 : k === KIND_STYLE ? 0.21 : k === KIND_DIM ? 0.17 : 0.2
       let alpha = Math.min(1, (now - w.spawn[i]) / (0.3 * sr)) * Math.min(1, (1 - d) / 0.15)
       let y = w.y[i]
       let grey = 0
@@ -759,16 +981,28 @@ export function writeInstances(w, now, out, maxInstances, palette, time) {
       }
       if (alpha <= 0.002) continue
       const hl = i === w.gTarget && !w.gResolved ? 1 : (w.emphasis >> k) & 1 ? 0.6 : 0
-      // Counter-melody lights take the ornament colour.
-      // A style gate takes the colour of its kind of card; its sign turns with the bar.
+      // A style gate's sign turns with the bar.
       const sign = k === KIND_STYLE ? w.gateSign[w.pitch[i]] : 0
-      const pk = k === KIND_STYLE ? sign >> 3 : k === KIND_MOTE && w.alt[i] ? KIND_ORNAMENT : k
+      const pk = colourKind(w, i)
       const r = palette[pk * 3]
       const g = palette[pk * 3 + 1]
       const b = palette[pk * 3 + 2]
       const lum = 0.3 * r + 0.59 * g + 0.11 * b
       n = putInstance(out, n, maxInstances, w.x[i], y, d, size, k, r + (lum * 0.6 - r) * grey, g + (lum * 0.6 - g) * grey, b + (lum * 0.6 - b) * grey, alpha, hl, k === KIND_STYLE ? (((now - w.gateStart) / w.gateBar) % 1 + 1) % 1 : time)
       if (k === KIND_STYLE && n > 0) out[(n - 1) * 12 + 11] = sign
+    }
+  }
+  // The rings of a sweep: touched ones fill with light and flare on their own note.
+  if (w.rings) {
+    const d = Math.max(0, (w.ringW0 - now) / (MOTE_SECONDS * sr))
+    for (let i = 0; i < w.rings && d < 1; i++) {
+      let a = Math.min(1, (1 - d) / 0.2) * 0.8
+      if (w.ringFire >= 0) {
+        let t = w.ringFire
+        for (let j = 0; j < w.ringCount; j++) if (w.ringOrder[j] === i) t += j * w.ringStep
+        a *= Math.max(0, 1 - Math.max(0, now - t) / (0.25 * sr))
+      }
+      if (a > 0.002) n = putInstance(out, n, maxInstances, w.ringX[i], w.ringY[i], d, 0.06, KIND_RING, palette[6], palette[7], palette[8], a, w.ringLit[i], time)
     }
   }
   // Ripples of touched notes, on their own note frames.

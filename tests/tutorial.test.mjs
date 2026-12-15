@@ -4,7 +4,7 @@ import { createDirector, nextCompiled } from '../src/music/director.js'
 import { createScheduler, scheduleUntil, soundingInto } from '../src/music/scheduler.js'
 import { EVENT_STRIDE } from '../src/shared/ids.js'
 import { createWorld, updateWorld, ACTION_STRIDE, ACTION_INTENT, ACTION_CANCEL, KIND_INTENT, KIND_MOTE, KIND_SECTION, KIND_CONDUCTOR, SECTION_POS } from '../src/game/world.js'
-import { createTutorial, updateTutorial, TUTORIAL_LINES, CHOICE_CAPTIONS, GATE_CAPTION, CUE_LINE, CUE_PRAISE, CUE_MISSED, RESP_LINE, ECHO_LINE } from '../src/game/tutorial.js'
+import { createTutorial, updateTutorial, SWEEP_CAPTION, SWAY_CAPTION, STILL_CAPTION, DIM_CAPTION, TUTORIAL_LINES, CHOICE_CAPTIONS, GATE_CAPTION, CUE_LINE, CUE_PRAISE, CUE_MISSED, RESP_LINE, ECHO_LINE } from '../src/game/tutorial.js'
 
 const SR = 48000
 const FRAME = SR / 60
@@ -101,7 +101,7 @@ test('a finished tutorial shows nothing but first-time captions', () => {
     for (let i = 0; i < ww.kind.length; i++) if (ww.inGroup[i] && ww.state[i] === 1) return { x: ww.x[i], y: ww.y[i], active: true, held: false }
     return idle()
   }, { active: false })
-  assert.ok(texts.every((x) => x.text === null || CHOICE_CAPTIONS.includes(x.text)))
+  assert.ok(texts.every((x) => x.text === null || [...CHOICE_CAPTIONS, SWEEP_CAPTION, SWAY_CAPTION, STILL_CAPTION, DIM_CAPTION].includes(x.text)))
   assert.ok(texts.some((x) => CHOICE_CAPTIONS.includes(x.text)))
   assert.equal(w.emphasis, 0)
 })

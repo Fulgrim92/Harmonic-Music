@@ -4,8 +4,9 @@ import { createDirector, createBaselineDirector, nextFrom, setIntent, setPulse, 
 import { createScheduler, scheduleUntil } from '../../src/music/scheduler.js'
 import { createEngine, enqueueEvents, renderBlock, setRoleMute } from '../../src/audio/engine.js'
 import { EVENT_STRIDE, ROLES } from '../../src/shared/ids.js'
-import { createWorld, updateWorld, ACTION_STRIDE, ACTION_PICK, ACTION_LEAK } from '../../src/game/world.js'
+import { createWorld, updateWorld, ACTION_STRIDE, ACTION_PICK, ACTION_LEAK, ACTION_SWAY, ACTION_SWEEP, ACTION_STILL, ACTION_RETURN } from '../../src/game/world.js'
 import { leakBeat, LEAK_MAX } from '../../src/music/gates.js'
+import { swayBeat, sweepRun, breakdown, pickup, PLAY_MAX } from '../../src/music/plays.js'
 import { soundingInto } from '../../src/music/scheduler.js'
 import { chordAt } from '../../src/music/score.js'
 import { installPack, packAvailable } from './samples-node.mjs'
@@ -15,7 +16,7 @@ export const BLOCK = 128
 // actions: [{ at: seconds, intent } | { at: seconds, pulse, band, dialect } | { at: seconds, travel: true | familyId }], sorted by time.
 export function runOffline({
   seed = 1, seconds, sampleRate = 48000, collect = false, family = 'lumen', baseline = false,
-  autoTravel = true, actions = [], solo = null, render = true, onEvents = null, onPhrase = null, idioms = null, samples = 'auto', ensemble = 'orchestra', pulse = 'straight', band = 'orchestra', dialect = 'romantic', steer = null, leaks = true,
+  autoTravel = true, actions = [], solo = null, render = true, onEvents = null, onPhrase = null, idioms = null, samples = 'auto', ensemble = 'orchestra', pulse = 'straight', band = 'orchestra', dialect = 'romantic', steer = null, leaks = true, plays = false,
 }) {
   const director = baseline ? createBaselineDirector({ seed, family, ensemble }) : createDirector({ seed, family, autoTravel, idioms, ensemble, pulse, band, dialect })
   const phrases = []
@@ -53,6 +54,7 @@ export function runOffline({
   let blockMax = 0
   const applied = []
   // leaks: true, false, or 'only' (the gates alone, for measuring them).
+  // plays: false, true, or 'only' (sway, sweep and stillness alone, without the score).
   // A player at the gates: steer(seconds, world) returns the light's input. The
   // world runs as in the browser; only its gate actions are applied (what is
   // heard of beings, cues and answers is main.js's own).
@@ -62,6 +64,24 @@ export function runOffline({
   const leak = new Float64Array(LEAK_MAX * EVENT_STRIDE)
   const picks = []
   const leaked = []
+  const played = []
+  const play = new Float64Array(PLAY_MAX * EVENT_STRIDE)
+  const playAction = (type, frame, a, b, c, e) => {
+    soundingInto(sched, type === ACTION_RETURN || type === ACTION_STILL ? frame : a, snd)
+    let n = 0
+    if (type === ACTION_SWAY) n = swayBeat(play, snd.phrase, snd.start, snd.fpt, b, c)
+    else if (type === ACTION_SWEEP) n = sweepRun(play, snd.phrase, snd.start, snd.fpt, b * 480, c, e)
+    else if (type === ACTION_STILL) n = breakdown(play, a, true, sampleRate)
+    else {
+      if (b > 0) n = pickup(play, snd.phrase, snd.start, snd.fpt, b, (frame + 64 - snd.start) / snd.fpt)
+      if (n) enqueueEvents(eng, play, n)
+      n = breakdown(play, a, false, sampleRate)
+    }
+    if (n) enqueueEvents(eng, play, n)
+    const events = []
+    for (let k = 0; k < n; k++) events.push(Array.from(play.subarray(k * EVENT_STRIDE, (k + 1) * EVENT_STRIDE)))
+    played.push({ type, at: frame, frame: a, b, c, events, phrase: snd.phrase.info.index })
+  }
   const stepWorld = (frame) => {
     const ok = soundingInto(sched, frame, snd)
     seen.compiled = ok ? snd.phrase : null
@@ -70,6 +90,7 @@ export function runOffline({
     updateWorld(world, frame, frame, ok ? seen : null, false, steer(frame / sampleRate, world))
     for (let i = 0; i < world.actionCount; i++) {
       const [type, a, b, c, e] = world.actions.subarray(i * ACTION_STRIDE, (i + 1) * ACTION_STRIDE)
+      if (plays && type >= ACTION_SWAY && type <= ACTION_RETURN) playAction(type, frame, a, b, c, e)
       if (type === ACTION_PICK) { chooseGate(director, a); picks.push({ at: frame / sampleRate, offer: a }) } else if (type === ACTION_LEAK) {
         soundingInto(sched, a, snd)
         const gates = snd.phrase.info.gates
@@ -94,7 +115,7 @@ export function runOffline({
       do {
         n = scheduleUntil(sched, frame + horizon, batch, CAP)
         if (n > 0) {
-          if (leaks !== 'only') enqueueEvents(eng, batch, n)
+          if (leaks !== 'only' && plays !== 'only') enqueueEvents(eng, batch, n)
           if (onEvents) onEvents(batch, n, sched)
         }
       } while (n === CAP)
@@ -116,7 +137,7 @@ export function runOffline({
     }
   }
   return {
-    left, right, sampleRate, frames: total, samplePeak, stats: eng.stats, phrases, director, applied, sampled, world, picks, leaked,
+    left, right, sampleRate, frames: total, samplePeak, stats: eng.stats, phrases, director, applied, sampled, world, picks, leaked, played,
     planMsAvg: phrases.length ? planMs / phrases.length : 0, planMaxMs,
     blockBudgetMs: (BLOCK / sampleRate) * 1000, blockMaxMs: blockMax,
     blockP99Ms: Array.from(blockMs.subarray(0, Math.min(blockCount, blockMs.length))).sort((a, b) => a - b)[Math.floor(0.99 * Math.min(blockCount, blockMs.length))] || 0,

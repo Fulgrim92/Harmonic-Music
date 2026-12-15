@@ -17,6 +17,40 @@ export function gatePlayer(kind, fork = 0) {
   }
 }
 
+// Players for Sway, Sweep and Stillness. t in seconds; bpm of the passage.
+// 'sway': weaves from `from` to `to`, once every beat or so.
+export function swayPlayer(from, to, beat = 0.75) {
+  const out = { x: 0, y: -0.35, active: true, held: false }
+  return (t) => {
+    out.x = t >= from && t < to ? 0.3 * Math.sin((Math.PI * (t - from)) / beat) : 0
+    return out
+  }
+}
+// Draws through every string of rings, in order (or back with reverse), and keeps moving gently elsewhere.
+export function sweepPlayer(reverse = false, rings = 8) {
+  const out = { x: 0, y: -0.35, active: true, held: false }
+  return (t, w) => {
+    const u = w.rings ? (w.lastFrame - w.ringW0) / (0.45 * (w.ringW1 - w.ringW0)) : -1
+    if (u > -0.3 && u < 1.1) {
+      const k = Math.max(0, Math.min(rings - 1, u * 7))
+      const i = Math.floor(k)
+      const j = Math.min(rings - 1, i + 1)
+      const at = (arr, q) => arr[reverse ? 7 - q : q]
+      out.x = at(w.ringX, i) + (at(w.ringX, j) - at(w.ringX, i)) * (k - i)
+      out.y = at(w.ringY, i) + (at(w.ringY, j) - at(w.ringY, i)) * (k - i)
+    } else if (u >= 1.1 || u <= -0.3) { out.x = 0.25 * Math.sin(t * 0.5); out.y = -0.35 }
+    return out
+  }
+}
+// Steers slowly, rests from `from`, moves again at `to`.
+export function restPlayer(from, to) {
+  const out = { x: 0, y: -0.35, active: true, held: false }
+  return (t) => {
+    if (t < from || t >= to) { out.x = 0.3 * Math.sin(t * 0.6); out.y = -0.35 + 0.1 * Math.sin(t * 0.4) }
+    return out
+  }
+}
+
 // Where the n-th fork's phrase starts and ends, in seconds.
 export function forkTimes(phrases, fork = 0) {
   let t = 0

@@ -20,6 +20,10 @@ import { RECIPES, RECIPE_IDS, triggeredRecipe, repertoireRecipe } from './recipe
 // sequence of committed intents, which the replay log records.
 
 export const INTENTS = ['foundation', 'texture', 'ornament']
+// The dim being (docs/design-cards/sway-sweep-stillness.md): takes away the
+// layer the player has built up most, for QUIET_PHRASES phrases.
+export const RELEASE = 'release'
+const QUIET_PHRASES = 4
 const RECIPE_GAP = 3
 const INTENT_TRANSFORM = { foundation: 'harmonicRhythm', texture: 'reharmonize', ornament: 'diminution' }
 
@@ -88,7 +92,7 @@ export function createDirector({ seed = 1, family = 'lumen', autoTravel = true, 
     familyId: family, phrasesInFamily: 0, visits: { [family]: 1 }, visitedOrder: [family], revisit: false,
     queue: EXPOSITION.slice(), lastSlot: null,
     phraseIndex: 0, startBar: 0, revision: 0,
-    pending: null, levels: { foundation: 0, texture: 0, ornament: 0 }, lastInputPhrase: 0,
+    pending: null, levels: { foundation: 0, texture: 0, ornament: 0 }, quiet: { foundation: 0, texture: 0, ornament: 0 }, lastInputPhrase: 0,
     travelTarget: null,
     // Gates: the turn so far, the offers of the last rest, the gate chosen (or
     // -1), how often each card was heard, the last phrase's cards and tempo feel.
@@ -101,8 +105,16 @@ export function createDirector({ seed = 1, family = 'lumen', autoTravel = true, 
 
 // A pending intent can be replaced or cancelled until the next phrase is planned.
 export function setIntent(d, intent) {
-  if (!INTENTS.includes(intent)) throw new Error(`Unknown intent ${intent}`)
+  if (intent !== RELEASE && !INTENTS.includes(intent)) throw new Error(`Unknown intent ${intent}`)
   d.pending = intent
+}
+
+// The layer the dim being would take: the one built up most (the lightest
+// first on a tie), or null when the player has added nothing.
+export function releaseTarget(d) {
+  let top = null
+  for (const k of ['ornament', 'texture', 'foundation']) if (d.levels[k] > 0 && (top === null || d.levels[k] > d.levels[top])) top = k
+  return top
 }
 
 // mood in [-1, 1]: the player's recent success (src/game/flow.js). Read when
@@ -231,6 +243,9 @@ function arrangementFor(d, fam, slotBase, idx) {
     counter: clamp(fam.base.counter + (delta.counter || 0) + (d.levels.texture > 0 && d.levels.ornament > 0 ? 1 : 0), 0, 1),
   }
   if (slotBase === 'C') arr.counter = 0
+  if (d.quiet.foundation > 0) arr.bass = 0
+  if (d.quiet.texture > 0) { arr.pad = Math.min(arr.pad, 1); arr.counter = 0 }
+  if (d.quiet.ornament > 0) arr.arp = 0
   // Restraint: never more than three prominent layers for long; breathe periodically.
   const prominent = (arr.bass >= 2 ? 1 : 0) + (arr.pad >= 2 ? 1 : 0) + (arr.arp >= 1 ? 1 : 0) + arr.counter
   if (prominent > 3 && idx % 5 === 4) arr.arp = Math.max(0, arr.arp - 1)
@@ -423,6 +438,9 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
   for (const name of idioms) if (!SKELETON_IDIOMS.includes(name) && applyPlanIdiom(functional, name, ictx)) applied.push(name)
   if (applied.length) functional.meta.transforms = sk.transforms.filter((t) => !applied.includes(t)).concat(applied).slice(-8)
   if (technique === 'pedal') applyPedal(functional)
+  // A layer that was taken away stays away, whoever would write it.
+  const gone = (t) => (t.role === 'bass' && d.quiet.foundation > 0) || (t.role === 'arp' && d.quiet.ornament > 0) || (t.role === 'counter' && d.quiet.texture > 0)
+  if (functional.tracks.some(gone)) functional.tracks = functional.tracks.filter((t) => !gone(t))
   if (pulse !== 'straight') pulseFunctional(functional, pulse)
   const tempo = stepTempo(d.tempo, pulse)
   if (tempo !== 1) functional.bpm = Math.round(functional.bpm * tempo * 10) / 10
@@ -435,7 +453,7 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
   const arrive = d.was === null ? null : CARD_KINDS.find((k) => d.was[k] !== d[k]) || null
   if (arrive !== null && d.was.band !== band) handOver(plan, functional, d.was.band)
   // The pulse draws from its own stream, so 'straight' leaves every other draw as it was.
-  if (pulse !== 'straight') pulseFinish(plan, pulse, { rng: createRng(phraseSeed(d.seed, idx) ^ 0x9015e), slotBase, technique, tension, arrive: arrive !== null && d.was.pulse !== pulse })
+  if (pulse !== 'straight') pulseFinish(plan, pulse, { rng: createRng(phraseSeed(d.seed, idx) ^ 0x9015e), slotBase, technique, tension, arrive: arrive !== null && d.was.pulse !== pulse, thin: d.quiet.foundation > 0 })
   // A recipe counts only where its technique actually changed the phrase.
   if (recipe) {
     const r = RECIPES[recipe]
@@ -454,9 +472,17 @@ export function nextCompiled(d) {
   // Every input the plan depends on, for saving and replaying the journey.
   d.inputs.push({ pending: d.pending, travel: d.travelTarget, mood: d.mood, answer: d.answer, swell: d.swell, pulse: d.pulse, band: d.band, dialect: d.dialect })
   let intent = null
-  if (d.pending) {
+  let released = null
+  if (d.pending === RELEASE) {
+    d.pending = null
+    released = releaseTarget(d) || 'ornament'
+    d.levels[released] = 0
+    d.quiet[released] = QUIET_PHRASES
+    d.lastInputPhrase = idx
+  } else if (d.pending) {
     intent = d.pending
     d.pending = null
+    d.quiet[intent] = 0
     d.levels[intent] = Math.min(2, d.levels[intent] + 1)
     d.lastInputPhrase = idx
   } else if (idx - d.lastInputPhrase >= INTENT_DECAY_PHRASES) {
@@ -523,6 +549,7 @@ export function nextCompiled(d) {
     band: built.band,
     dialect: built.dialect,
     discovered: !!built.discovered,
+    released, // the layer a dim being took away with this phrase, or null
     arrive: built.arrive, // the kind of card that is new with this phrase, or null
     gates: null, // what the gates offer at the end of this phrase
   }
@@ -535,6 +562,7 @@ export function nextCompiled(d) {
     d.turns++
     d.turnPhrases = 0
   } else d.turnPhrases++
+  for (const k of INTENTS) if (d.quiet[k] > 0) d.quiet[k]--
   if (built.discovered) d.unlocked.push(built.recipe)
   if (built.recipe) d.recipeAt[built.recipe] = idx
   d.answer = false
@@ -615,7 +643,7 @@ export function journeyError(j) {
   if (!Array.isArray(j.inputs) || j.inputs.length > JOURNEY_MAX_PHRASES || !j.complete) return 'inputs'
   if (!Array.isArray(j.atlas) || j.atlas.some((id) => !RECIPE_IDS.includes(id))) return 'atlas'
   for (const x of j.inputs) {
-    if (!x || (x.pending !== null && !INTENTS.includes(x.pending))) return 'intent'
+    if (!x || (x.pending !== null && x.pending !== RELEASE && !INTENTS.includes(x.pending))) return 'intent'
     if (x.travel !== null && !FAMILIES[x.travel]) return 'travel'
     if (typeof x.mood !== 'number' || !(Math.abs(x.mood) <= 1)) return 'mood'
     if (typeof x.answer !== 'boolean' || typeof x.swell !== 'boolean') return 'flags'

@@ -1,4 +1,4 @@
-import { ACTION_CHOSEN, ACTION_STRIDE, KIND_GATE, KIND_STYLE, KIND_SECTION, KIND_CONDUCTOR } from './world.js'
+import { ACTION_CHOSEN, ACTION_STRIDE, KIND_GATE, KIND_STYLE, KIND_DIM, KIND_SECTION, KIND_CONDUCTOR } from './world.js'
 
 // The tutorial is the first minute of play (design card
 // docs/design-cards/tutorial-and-effects.md). Pure: reads the world, never
@@ -27,6 +27,16 @@ export const CHOICE_CAPTIONS = [
 ]
 export const GATE_CAPTION = 'A ring: steer through it to journey to the next realm.'
 export const FORK_CAPTION = 'The way forks. Steer toward a ring to hear it, through it to play on in its style, or pass between.'
+// Sway, Sweep, Stillness and the dim being (docs/design-cards/sway-sweep-stillness.md):
+// each line once, ever; `known` (a bit per line) is kept by the caller.
+export const SWEEP_CAPTION = 'A string of rings. Draw your light through them: they answer in your order.'
+export const SWAY_CAPTION = 'This music has a beat. Sway from side to side, and more drums join in.'
+export const STILL_CAPTION = 'You rest, and the rhythm rests with you. Move, and it comes back.'
+export const DIM_CAPTION = 'A hollow being: it takes a layer away again.'
+const KNOWN_SWEEP = 1
+const KNOWN_SWAY = 2
+const KNOWN_STILL = 4
+const KNOWN_DIM = 8
 const CAPTION_SECONDS = 4.5
 
 // Conducting lessons (docs/design-cards/conducting-lessons.md): the first time a
@@ -44,8 +54,9 @@ const LESSON_NONE = 0
 const LESSON_CUE = 1
 const LESSON_RESP = 2
 
-export function createTutorial({ active = true, lessons = false } = {}) {
+export function createTutorial({ active = true, lessons = false, known = 0 } = {}) {
   return {
+    known,
     active, step: active ? 0 : TUTORIAL_LINES.length, finished: !active,
     stepStart: -1, path: 0, lastX: 0, lastY: 0, baseHarmonies: 0, swellSince: -1,
     seenChoices: 0, gateExplained: false, forkExplained: false, caption: null, captionUntil: -Infinity,
@@ -111,6 +122,15 @@ export function updateTutorial(tut, t, w) {
     }
   }
 
+  if (tut.finished && t >= tut.captionUntil && tut.lesson === LESSON_NONE) {
+    if (!(tut.known & KNOWN_SWEEP) && w.rings > 0 && w.ringFire < 0 && w.lastFrame < w.ringW0) firstTime(tut, t, KNOWN_SWEEP, SWEEP_CAPTION)
+    else if (!(tut.known & KNOWN_STILL) && w.still) firstTime(tut, t, KNOWN_STILL, STILL_CAPTION)
+    else if (!(tut.known & KNOWN_SWAY) && w.beatOn && w.swayLayers === 0 && !w.gates && !w.rings) firstTime(tut, t, KNOWN_SWAY, SWAY_CAPTION)
+    else if (!(tut.known & KNOWN_DIM)) {
+      for (let i = 0; i < w.kind.length; i++) if (w.kind[i] === KIND_DIM && w.state[i] === 1) { firstTime(tut, t, KNOWN_DIM, DIM_CAPTION); break }
+    }
+  }
+
   if (!tut.finished && t < tut.captionUntil) {
     // A caption is on screen: the step waits, so its own line is always seen.
     tut.stepStart += dt
@@ -137,11 +157,18 @@ export function updateTutorial(tut, t, w) {
 
   w.emphasis = tut.finished ? 0 : STEP_EMPHASIS[tut.step]
   if (!tut.lessonsDone && tut.finished) updateLessons(tut, t, w)
+  w.teaching = !tut.finished || tut.lesson !== LESSON_NONE
   if (tut.lesson === LESSON_CUE) { w.emphasis = 1 << KIND_SECTION; setText(tut, CUE_LINE) }
   else if (tut.lesson === LESSON_RESP) { w.emphasis = 1 << KIND_CONDUCTOR; setText(tut, RESP_LINE) }
   else if (t < tut.captionUntil) setText(tut, tut.caption)
   else if (t < tut.feedbackUntil) setText(tut, tut.feedback)
   else setText(tut, tut.finished ? null : TUTORIAL_LINES[tut.step])
+}
+
+function firstTime(tut, t, bit, text) {
+  tut.known |= bit
+  tut.caption = text
+  tut.captionUntil = t + CAPTION_SECONDS
 }
 
 // A one-off line from outside the tutorial (a discovery), shown like a caption.

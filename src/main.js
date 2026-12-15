@@ -1,13 +1,14 @@
-import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelIntent, requestTravel, cancelTravel, setMood, setAnswer, setSwell, setPulse, setBand, setDialect, chooseGate, saveJourney, INTENTS } from './music/director.js'
+import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelIntent, requestTravel, cancelTravel, setMood, setAnswer, setSwell, setPulse, setBand, setDialect, chooseGate, releaseTarget, saveJourney, INTENTS, RELEASE } from './music/director.js'
 import { PULSES } from './music/pulse.js'
 import { BANDS, PLAYER_VOICES } from './music/band.js'
 import { DIALECTS } from './music/dialect.js'
 import { leakBeat, LEAK_MAX, styleTitle, arrivalLine } from './music/gates.js'
+import { swayBeat, sweepRun, breakdown, pickup, PLAY_MAX } from './music/plays.js'
 import { RECIPES, RECIPE_IDS, parseAtlas, atlasJson } from './music/recipes.js'
 import { harmonyVoices, paceFor, responsePitch, echoPitch, flourishNotes, FLOURISH_PATCH_NAMES } from './game/flow.js'
 import { createScheduler, scheduleUntil, soundingAt, soundingInto } from './music/scheduler.js'
 import { chordAt } from './music/score.js'
-import { KIND_GATE, createWorld, updateWorld, writeInstances, unproject, ACTION_STRIDE, ACTION_INTENT, ACTION_CANCEL, ACTION_TRAVEL, ACTION_CANCEL_TRAVEL, ACTION_HARMONY, ACTION_PREVIEW, ACTION_CHOSEN, ACTION_SECTION, ACTION_CUE, ACTION_RESPONSE, ACTION_ECHO, ACTION_MILESTONE, ACTION_PICK, ACTION_LEAK, KIND_INTENT, KIND_FOUNDATION, KIND_TEXTURE, KIND_ORNAMENT } from './game/world.js'
+import { KIND_GATE, createWorld, updateWorld, writeInstances, unproject, ACTION_STRIDE, ACTION_INTENT, ACTION_CANCEL, ACTION_TRAVEL, ACTION_CANCEL_TRAVEL, ACTION_HARMONY, ACTION_PREVIEW, ACTION_CHOSEN, ACTION_SECTION, ACTION_CUE, ACTION_RESPONSE, ACTION_ECHO, ACTION_MILESTONE, ACTION_PICK, ACTION_LEAK, ACTION_SWAY, ACTION_SWEEP, ACTION_STILL, ACTION_RETURN, KIND_DIM, KIND_INTENT, KIND_FOUNDATION, KIND_TEXTURE, KIND_ORNAMENT } from './game/world.js'
 import { createRenderer, drawFrame, MAX_SPRITES, SPRITE_FLOATS, MAX_SCENERY, SKY_FLOATS, GRADE_FLOATS, MAX_STARS } from './gpu/renderer.js'
 import { createScenery, updateScenery, writeScenery, SCN_FLOATS, REALMS } from './game/scenery.js'
 import { createGfx, updateGfx, gfxRung, pinGfx } from './game/quality.js'
@@ -107,6 +108,7 @@ let shownPhrase = -1
 const sampleStatus = { state: 'idle', loaded: 0, total: 0 }
 const accentBatch = new Float64Array(EVENT_STRIDE)
 const leakBatch = new Float64Array(LEAK_MAX * EVENT_STRIDE)
+const playBatch = new Float64Array(PLAY_MAX * EVENT_STRIDE)
 
 // ---------- WebGPU and the world ----------
 
@@ -151,6 +153,7 @@ const landmarkTarget = new Float32Array(3)
 const TUTORIAL_KEY = 'qualia.tutorialDone'
 let tutorial = null
 let hintId = -1
+let knownSaved = 0
 let hintTimer = 0
 
 // Discovery recipes: the atlas of what was discovered persists; the last
@@ -205,6 +208,14 @@ function showAtlas(on) {
 // The conducting lessons (cue, answer) have their own key, so players who
 // finished the first-minute tutorial before they existed still get them once.
 const LESSONS_KEY = 'qualia.conductingTaught'
+
+// Which of the once-ever captions have been shown.
+const KNOWN_KEY = 'qualia.known'
+function knownCaptions() {
+  if (PARAMS.get('tutorial') === '1') return 0
+  if (PARAMS.get('tutorial') === '0') return 15
+  try { return Number(localStorage.getItem(KNOWN_KEY)) || 0 } catch { return 0 }
+}
 
 function tutorialWanted(key = TUTORIAL_KEY) {
   if (PARAMS.get('tutorial') === '1') return true
@@ -375,6 +386,27 @@ function playLeak(offer, frame, level, beat) {
 // Preview voice per being: what it will bring, sounding before you reach it.
 const PREVIEW = [[PATCHES.indexOf('timpani'), 45, 0.9], [PATCHES.indexOf('harp'), 67, 0.9], [PATCHES.indexOf('celesta'), 84, 0.6], [PATCHES.indexOf('glockenspiel'), 91, 0.8]]
 
+// Sends the first n events of playBatch (src/music/plays.js), none in the past.
+function postPlay(n) {
+  if (n === 0) return
+  const a = audio
+  const from = a.ctx.currentTime * a.sr + 64
+  for (let i = 0; i < n; i++) playBatch[i * EVENT_STRIDE] = Math.max(playBatch[i * EVENT_STRIDE], from)
+  a.node.port.postMessage({ type: 'events', events: playBatch, count: n })
+}
+
+// The roles that carry each layer, hushed while the light is on the dim being
+// that would take it: the choice is heard before it is made.
+const LAYER_ROLES = { foundation: ['bass', 'perc'], texture: ['counter', 'inner'], ornament: ['arp'] }
+let hushedLayer = null
+function hushLayer(frame, layer) {
+  if (hushedLayer !== null) for (const r of LAYER_ROLES[hushedLayer]) sendPresence(frame, 0.05, 1, ROLES.indexOf(r))
+  hushedLayer = layer
+  if (layer !== null) for (const r of LAYER_ROLES[layer]) sendPresence(frame, 0.3, 0.2, ROLES.indexOf(r))
+}
+
+const PREVIEW_DIM = [PATCHES.indexOf('choir_ooh'), 57, 1.1]
+
 function handleWorldActions(heardSeconds) {
   const d = audio.director
   const acts = world.actions
@@ -382,10 +414,14 @@ function handleWorldActions(heardSeconds) {
     const o = i * ACTION_STRIDE
     const type = acts[o]
     if (type === ACTION_INTENT) {
-      setIntent(d, KIND_INTENT[acts[o + 1]])
+      if (acts[o + 1] === KIND_DIM) {
+        setIntent(d, RELEASE)
+        hushLayer(0, releaseTarget(d))
+      } else setIntent(d, KIND_INTENT[acts[o + 1]])
       if (navigator.vibrate) navigator.vibrate(8)
     } else if (type === ACTION_CANCEL) {
-      if (d.pending === KIND_INTENT[acts[o + 1]]) cancelIntent(d)
+      if (d.pending === (acts[o + 1] === KIND_DIM ? RELEASE : KIND_INTENT[acts[o + 1]])) cancelIntent(d)
+      if (acts[o + 1] === KIND_DIM) hushLayer(0, null)
     } else if (type === ACTION_TRAVEL) {
       requestTravel(d)
       if (navigator.vibrate) navigator.vibrate(8)
@@ -452,7 +488,7 @@ function handleWorldActions(heardSeconds) {
       const kind = acts[o + 2]
       const pcs = soundingChordPcs(frame)
       if (pcs) {
-        const [patch, target, seconds] = PREVIEW[kind]
+        const [patch, target, seconds] = kind === KIND_DIM ? PREVIEW_DIM : PREVIEW[kind]
         const pitch = kind === KIND_FOUNDATION ? nearestPcPitch(target, [pcs[0]]) : nearestPcPitch(target, pcs)
         scheduleNote(frame, pitch, patch, acts[o + 3], seconds, ART_MARCATO)
       }
@@ -461,7 +497,23 @@ function handleWorldActions(heardSeconds) {
     } else if (type === ACTION_PICK) {
       chooseGate(d, acts[o + 1])
       if (acts[o + 1] >= 0 && navigator.vibrate) navigator.vibrate(8)
+    } else if (type === ACTION_SWAY) {
+      if (soundingInto(audio.sched, acts[o + 1], sndAt)) postPlay(swayBeat(playBatch, sndAt.phrase, sndAt.start, sndAt.fpt, acts[o + 2], acts[o + 3]))
+      pushOnset(acts[o + 1] / audio.sr, 0.1 + 0.1 * acts[o + 3])
+    } else if (type === ACTION_SWEEP) {
+      if (soundingInto(audio.sched, acts[o + 1], sndAt)) postPlay(sweepRun(playBatch, sndAt.phrase, sndAt.start, sndAt.fpt, acts[o + 2] * 480, acts[o + 3], acts[o + 4]))
+      pushOnset(acts[o + 1] / audio.sr, 0.7)
+      if (navigator.vibrate) navigator.vibrate(12)
+    } else if (type === ACTION_STILL) {
+      postPlay(breakdown(playBatch, acts[o + 1], true, audio.sr))
+    } else if (type === ACTION_RETURN) {
+      const now = audio.ctx.currentTime * audio.sr
+      if (acts[o + 2] > 0 && soundingInto(audio.sched, now, sndAt)) postPlay(pickup(playBatch, sndAt.phrase, sndAt.start, sndAt.fpt, acts[o + 2], (now + 64 - sndAt.start) / sndAt.fpt))
+      postPlay(breakdown(playBatch, acts[o + 1], false, audio.sr))
+      pushOnset(acts[o + 1] / audio.sr, 0.8)
     } else if (type === ACTION_CHOSEN) {
+      // The hushed layer is gone from the next phrase on, so its roles open again there.
+      if (hushedLayer !== null) hushLayer(world.gBoundary, null)
       pushOnset(heardSeconds, 1)
       if (navigator.vibrate) navigator.vibrate(20)
     }
@@ -871,6 +923,8 @@ function frame(t) {
     worldPhrase.fpt = snd.fpt
     const d = a.director
     const offerGate = !d.baseline && d.phrasesInFamily >= 6 && !d.travelTarget
+    const layer = d.baseline ? null : releaseTarget(d)
+    world.release = layer === null ? -1 : INTENTS.indexOf(layer)
     updateWorld(world, heard, ahead, ok ? worldPhrase : null, offerGate, input)
     if (ok) updatePerformance(orchestraLights, worldPhrase, ahead, a.sr)
     if (!d.baseline) {
@@ -888,6 +942,10 @@ function frame(t) {
       if (tutorial.finished && tutorial.active) {
         tutorial.active = false
         try { localStorage.setItem(TUTORIAL_KEY, '1') } catch {}
+      }
+      if (tutorial.known !== knownSaved) {
+        knownSaved = tutorial.known
+        if (PARAMS.get('tutorial') !== '0') try { localStorage.setItem(KNOWN_KEY, String(knownSaved)) } catch {}
       }
       if (tutorial.lessonsDone && tutorial.lessons) {
         tutorial.lessons = false
@@ -943,7 +1001,7 @@ function frame(t) {
     updateAwakening(awakening, Math.min(0.1, frameDt / 1000), info, progress, world)
     updateSynesthesia(synesthesia, Math.min(0.1, frameDt / 1000), info !== null ? sndAt.phrase : null, sndAt.tick, awakening.value, ABSTRACT_FIXED)
     // The journey rushes on transitions, and runs faster while the player flows.
-    updateScenery(scenery, sceneryMs, info, bpm, world !== null ? world.dynamics : 0.5, 3 * awakening.rush + (world !== null ? paceFor(world.flow) : 0))
+    updateScenery(scenery, sceneryMs, info, bpm, world !== null ? world.dynamics : 0.5, 3 * awakening.rush + (world !== null ? paceFor(world.flow) - 0.55 * world.hush : 0))
     const off = OFF_FIXED | (bench !== null ? benchOff(bench) : 0)
     const rung = gfxRung(gfx)
     const sceneryCount = SCENERY_ON && (off & OFF_SCENERY) === 0 ? writeScenery(scenery, sceneryInst, MAX_SCENERY, rung.thin) : 0
@@ -993,11 +1051,13 @@ function frame(t) {
     // A milestone flashes the picture briefly, on its frame.
     const msAge = running && world !== null ? heardS - world.milestoneAt / audio.sr : 9
     const msFlash = msAge >= 0 && msAge < 0.9 ? 0.12 * (1 - msAge / 0.9) : 0
-    if ((off & OFF_GRADE) === 0 && (cues.flash > 0.003 || msFlash > 0 || cues.vignette > 0.01 || cues.dim < 0.995)) {
+    if ((off & OFF_GRADE) === 0 && (cues.flash > 0.003 || msFlash > 0 || cues.vignette > 0.01 || cues.dim < 0.995 || (world !== null && world.hush > 0.01))) {
       gradeData[0] = skyData[2]
       gradeData[1] = Math.min(1, cues.flash + msFlash)
-      gradeData[2] = cues.vignette
-      gradeData[3] = cues.dim
+      // Stillness closes the picture around the light.
+      const hush = world !== null ? world.hush : 0
+      gradeData[2] = cues.vignette + (0.7 - cues.vignette) * hush * 0.8
+      gradeData[3] = cues.dim * (1 - 0.22 * hush)
       for (let c = 0; c < 3; c++) gradeData[4 + c] = 0.35 + 0.65 * skyData[8 + c] / Math.max(1e-3, glowMax * cues.light)
       grade = gradeData
     }
@@ -1053,7 +1113,7 @@ function renderDiag() {
     const f = world.flowStats
     lines.push(`flow            combo ${world.combo} (best ${world.bestCombo}${world.record ? ', beating it' : ''}), pace +${Math.round(100 * paceFor(world.flow))}%, mood ${world.mood.toFixed(2)}, challenge ${world.challenge.toFixed(2)}; caught ${f.caught} (perfect ${f.perfect}, from above ${f.above}, below ${f.below}), missed ${f.missed}`)
     const ps = world.playStats
-    lines.push(`conducting      cued ${ps.cued}, self-entries ${ps.selfEntries}; responses ${ps.responses} (${ps.responseNotes} notes); milestones ${ps.milestones}; riding ${world.riding.toFixed(2)}${world.pathOn ? '' : ' (no path: resting)'}`)
+    lines.push(`conducting      cued ${ps.cued}, self-entries ${ps.selfEntries}; responses ${ps.responses} (${ps.responseNotes} notes); sway ${world.sway.toFixed(2)} (${world.swayLayers} layers), sweeps ${ps.sweeps}, breakdowns ${ps.stills}; milestones ${ps.milestones}; riding ${world.riding.toFixed(2)}${world.pathOn ? '' : ' (no path: resting)'}`)
   }
   if (audio !== null && !audio.director.baseline) {
     const dd = audio.director
@@ -1112,6 +1172,7 @@ ui.relearn.addEventListener('click', () => {
   try {
     localStorage.removeItem(TUTORIAL_KEY)
     localStorage.removeItem(LESSONS_KEY)
+    localStorage.removeItem(KNOWN_KEY)
   } catch {}
   ui.relearn.textContent = 'Tutorial on next play'
 })
@@ -1131,7 +1192,8 @@ ui.start.addEventListener('click', async () => {
       ui.conductor.classList.remove('hidden')
       renderConductor()
     }
-    tutorial = createTutorial({ active: !audio.director.baseline && tutorialWanted(), lessons: !audio.director.baseline && tutorialWanted(LESSONS_KEY) })
+    tutorial = createTutorial({ active: !audio.director.baseline && tutorialWanted(), lessons: !audio.director.baseline && tutorialWanted(LESSONS_KEY), known: audio.director.baseline ? 15 : knownCaptions() })
+    knownSaved = tutorial.known
   } catch (err) {
     caps.audioError = String(err && err.message ? err.message : err)
     showNote(`Audio could not start: ${caps.audioError}`)

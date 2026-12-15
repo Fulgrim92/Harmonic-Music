@@ -697,3 +697,22 @@ Details: [review packet](docs/reviews/2026-12-15-gates.md), [design card](docs/d
 **Measured (desktop):** 291 tests; audio check on Lumen 156 pass, 0 warn, 0 fail; 277,761 bytes minified (271.25 KiB).
 
 **Unverified:** listening, readability of the signs, play feel, the Poco. **Open:** the audio check's melody pitch reading is unreliable with the recorded orchestra in River and Vault (there before this increment).
+
+## 2026-12-15 — Sway, Sweep, Stillness, the dim being (Infinite Score, increment 4)
+
+Details: [review packet](docs/reviews/2026-12-15-sway-sweep-stillness.md), [design card](docs/design-cards/sway-sweep-stillness.md).
+
+**Director:** "Yes, start them".
+
+**Decisions**
+
+- Sway counts any steady weaving between 0.4 and 2.6 beats per turn; the music supplies the timing. Only in pulses with a beat.
+- A sweep's height is pitch and its order is the player's, so the run is shaped, not just triggered.
+- Stillness needs steering first and ends by itself after four bars, so listening is never punished. Waiting at a section or moving onto a being is not stillness.
+- The dim being takes the layer built up most for four phrases, and comes only when there is one.
+- The three gestures are live playing (not saved); the dim being is part of the journey.
+- Engine: presence 0 means silence.
+
+**Measured (desktop):** 300 tests; audio check on Lumen 196 pass, 0 warn, 0 fail; 292,826 bytes minified (285.96 KiB).
+
+**Unverified:** listening, play feel, the Poco.

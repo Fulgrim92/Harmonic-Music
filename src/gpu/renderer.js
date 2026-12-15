@@ -643,6 +643,12 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f, @location(1) co
   } else if (k == 8) {
     // The conductor's trail.
     a = exp(-r * r * 8.0) * 0.6;
+  } else if (k == 12) {
+    // A ring of a sweep: hollow, filled with light once touched (misc.y).
+    a = exp(-abs(r - 0.7) * 13.0) * 0.8 + v.misc.y * 1.3 * exp(-r * r * 6.0);
+  } else if (k == 13) {
+    // The dim being: a broken, hollow ring that sinks inward.
+    a = exp(-abs(r - 0.8 - 0.06 * sin(t * 1.6)) * 15.0) * sstep(-0.1, 0.5, sin(atan2(uv.y, uv.x) * 3.0 + t * 0.5)) * 0.8 + 0.35 * exp(-abs(r - 0.8 * (1.0 - fract(t * 0.4))) * 16.0) * (1.0 - fract(t * 0.4));
   } else if (k == 11) {
     // A style gate: a ring with the sign of its card. misc.z is the bar's
     // phase, misc.w the sign (kind of card * 8 + card).

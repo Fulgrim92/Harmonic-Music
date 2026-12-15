@@ -679,7 +679,9 @@ function renderChunk(eng, blockFrame, outL, outR, off, n) {
     active++
     const kind = eng.vKind[v]
     const role = eng.vRole[v]
-    const rg = eng.roleGain[role] * (0.25 + 0.75 * Math.min(1, eng.presNow[role]))
+    // A hushed role keeps a floor, but presence 0 is silence (a breakdown).
+    const pr = Math.min(1, eng.presNow[role])
+    const rg = eng.roleGain[role] * (0.25 + 0.75 * pr) * Math.min(1, pr / 0.08)
     const gl = eng.vGainL[v] * rg * playerGain
     const gr = eng.vGainR[v] * rg * playerGain
     const sendAmt = eng.vSend[v]

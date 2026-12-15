@@ -10,6 +10,7 @@ import { ROOT } from './lib/build-html.mjs'
 import { PULSES } from '../src/music/pulse.js'
 import { STYLES } from './lib/styles.mjs'
 import { gateChecks, leakLevels, kitChecks, drumChecks, leadChecks, mixChecks, KIT } from './lib/audio-checks.mjs'
+import { swayChecks, sweepChecks, stillChecks } from './lib/play-checks.mjs'
 import { spectrogramPng } from './lib/audio-analysis.mjs'
 
 const { values } = parseArgs({ options: { family: { type: 'string', default: 'lumen' }, samples: { type: 'string', default: 'auto' }, seconds: { type: 'string', default: '40' } } })
@@ -79,6 +80,24 @@ for (const [kind, fork] of [['pulse', 0], ['band', 0], ['dialect', 1]]) {
   const to = Math.min(g.mono.length, from + Math.round(20 * g.at.beat * g.sampleRate))
   picture(`gate-${kind}.png`, spectrogramPng(g.mono, g.sampleRate, { from, to, marks: [from + 8 * g.at.beat * g.sampleRate, g.at.to * g.sampleRate] }), `${kind} gate: two bars of leaks, the quiet cadence bar, then the new card (marks: leaks end, new phrase)`)
 }
+
+// Sway, Sweep and Stillness (docs/design-cards/sway-sweep-stillness.md).
+const playRows = []
+const playPictures = []
+for (const [check, pulse, band] of [
+  [swayChecks, 'swing', 'combo'], [swayChecks, 'four', 'machine'], [swayChecks, 'half', 'orchestra'],
+  [sweepChecks, 'straight', 'orchestra'], [sweepChecks, 'swing', 'combo'], [sweepChecks, 'four', 'machine'],
+  [stillChecks, 'straight', 'orchestra'], [stillChecks, 'four', 'machine'], [stillChecks, 'swing', 'combo'],
+]) {
+  const r = check(pulse, band, opts)
+  playRows.push(...r.rows)
+  if (r.from === undefined || pulse === 'swing') continue
+  const x = r.mix.left.map((v, i) => (v + r.mix.right[i]) / 2)
+  const from = Math.max(0, r.from - 2 * r.mix.sampleRate)
+  playPictures.push([`play-${check.name.replace('Checks', '')}-${pulse}.png`, spectrogramPng(x, r.mix.sampleRate, { from, to: Math.min(x.length, (r.to || r.from + 5 * r.mix.sampleRate) + 4 * r.mix.sampleRate), marks: [r.from, ...(r.to ? [r.to] : [])] }), `${check.name.replace('Checks', '')}, ${pulse}, ${band}: red marks where it starts${r.to ? ' and ends' : ''}`])
+}
+table('Sway, Sweep and Stillness', playRows)
+for (const p of playPictures) picture(...p)
 
 const count = (s) => all.filter((r) => r.status === s).length
 lines.splice(6, 0, `**Result: ${count('PASS')} pass, ${count('WARN')} warn, ${count('FAIL')} fail.**`, '')

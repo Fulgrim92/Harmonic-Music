@@ -62,7 +62,8 @@ export function pulseFunctional(plan, pulse) {
 }
 
 // Finishes an orchestrated plan: swings the pitched tracks and adds the drums.
-// ctx: { rng (the pulse's own stream), slotBase, technique, tension[], arrive }
+// ctx: { rng (the pulse's own stream), slotBase, technique, tension[], arrive, thin }
+// thin: the foundation was taken away, so the drums only keep time.
 // arrive: the pulse is new with this phrase. Its drums keep time only for the
 // first bar (the transition bar) and play a fill into the second.
 export function pulseFinish(plan, pulse, ctx) {
@@ -78,7 +79,7 @@ export function pulseFinish(plan, pulse, ctx) {
     }
   }
   if (pulse === 'straight' || pulse === 'drift' || ctx.technique === 'drop') return plan
-  const light = ctx.slotBase === 'C' || ctx.slotBase === 'T'
+  const light = ctx.thin || ctx.slotBase === 'C' || ctx.slotBase === 'T'
   const fill = !light && (ctx.slotBase === 'B' || ctx.slotBase === 'Dev')
   const rng = ctx.rng
   const hits = { kick: [], snare: [], hat: [], hat_open: [], ride: [] }
@@ -123,4 +124,4 @@ export function pulseFinish(plan, pulse, ctx) {
 }
 
 // The kick's pitch is where its falling tone settles (G1, 49 Hz); the others are unpitched.
-const DRUM_PITCH = { kick: 31, snare: 38, hat: 42, hat_open: 46, ride: 51 }
+export const DRUM_PITCH = { kick: 31, snare: 38, hat: 42, hat_open: 46, ride: 51 }

@@ -111,7 +111,8 @@ test('the challenge rises for a flowing player and falls for a struggling one', 
 test('cue the waiting section on a bar line; otherwise it enters softly by itself', () => {
   // Wait at whichever section is waiting.
   const atSection = (t, w) => (w.secIdx >= 0 ? { x: SECTION_POS[w.secIdx][0], y: SECTION_POS[w.secIdx][1], active: true, held: false } : { x: 0, y: 0, active: true, held: false })
-  const { log, w } = simulate(60, atSection)
+  // (This player rests between cues, so some phrases are breakdowns and hold no section.)
+  const { log, w } = simulate(120, atSection)
   const cues = log.filter((e) => e.type === ACTION_CUE)
   assert.ok(cues.length >= 3, `${cues.length} cues`)
   for (const c of cues) {

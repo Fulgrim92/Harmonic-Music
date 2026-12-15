@@ -7,7 +7,7 @@ import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { runOffline, toDbfs } from './lib/offline.mjs'
 import { STYLES } from './lib/styles.mjs'
-import { gatePlayer, forkTimes } from './lib/player.mjs'
+import { gatePlayer, forkTimes, swayPlayer, sweepPlayer, restPlayer } from './lib/player.mjs'
 import { analyzePhrases } from './lib/analyze.mjs'
 import { encodeWav } from './lib/wav.mjs'
 import { ROOT } from './lib/build-html.mjs'
@@ -54,6 +54,11 @@ const PACK = [
   { name: '31-gate-band', family: 'lumen', seconds: 180, autoTravel: false, gate: 'band', fork: 0, what: 'The same fork, through the Band gate instead' },
   { name: '32-gate-colour', family: 'lumen', seconds: 420, autoTravel: false, gate: 'dialect', fork: 1, what: 'A later fork with three gates, through the Colour gate' },
   { name: '33-gate-none', family: 'lumen', seconds: 180, autoTravel: false, gate: 'none', fork: 0, what: 'The first fork again, passing between the gates: the music stays as it is' },
+  { name: '34-sway-house', family: 'lumen', seconds: 60, autoTravel: false, style: 'house', player: swayPlayer(12, 40), what: 'Sway: weaving from 0:12 to 0:40 over House. Hats, ghost notes and fills join one per bar and leave again' },
+  { name: '35-sway-jazz', family: 'lumen', seconds: 60, autoTravel: false, style: 'jazz', player: swayPlayer(12, 40), what: 'The same over Jazz' },
+  { name: '36-sweeps', family: 'lumen', seconds: 100, autoTravel: false, player: sweepPlayer(), actions: [{ at: 45, band: 'combo' }, { at: 70, band: 'machine' }], what: 'Sweep: full strings of eight; harp, then vibraphone, then synthesizer' },
+  { name: '37-stillness', family: 'lumen', seconds: 60, autoTravel: false, style: 'house', player: restPlayer(18, 38), what: 'Stillness over House: rest from 0:18, the rhythm section drops out on a bar line, and returns with a pickup after moving at 0:38' },
+  { name: '38-dim-being', family: 'river', seconds: 100, autoTravel: false, actions: [{ at: 4, intent: 'ornament' }, { at: 20, intent: 'ornament' }, { at: 45, intent: 'release' }], what: 'The dim being: Ornament twice, then the layer is taken away again from 0:45 (next phrase) for four phrases' },
   { name: '08-baseline-random', family: 'river', seconds: 60, baseline: true, what: 'Scale-constrained random baseline through the same instruments, for comparison (rubric 5.1 item 7)' },
 ]
 
@@ -61,7 +66,7 @@ const dir = resolve(ROOT, 'out', 'listen')
 mkdirSync(dir, { recursive: true })
 const lines = ['# Milestone A listening pack', '', `Seed ${seed}. Rendered offline by the same engine the browser runs; 48 kHz, 16-bit stereo.`, 'Listen with the screen off, on phone speakers and on headphones, and score with WORKFLOW.md rubric 5.1.', '', 'Each .wav has a matching .mid with the identical score (General MIDI programs, dynamics on CC1 and CC11, tempo map with ritardandi). Load it into a DAW with an orchestral library to hear the same composition with sampled instruments.', '']
 for (const p of PACK) {
-  const r = runOffline({ steer: p.gate ? gatePlayer(p.gate, p.fork) : null, seed, seconds: p.seconds, collect: true, family: p.family, baseline: !!p.baseline, autoTravel: p.autoTravel !== false, samples: p.samples || 'auto', ensemble: p.ensemble || 'orchestra', pulse: p.pulse || 'straight', band: p.band || 'orchestra', dialect: p.dialect || 'romantic', ...(p.style ? cards(p.style) : {}), actions: (p.actions || []).slice().sort((a, b) => a.at - b.at) })
+  const r = runOffline({ steer: p.gate ? gatePlayer(p.gate, p.fork) : p.player || null, plays: !!p.player, seed, seconds: p.seconds, collect: true, family: p.family, baseline: !!p.baseline, autoTravel: p.autoTravel !== false, samples: p.samples || 'auto', ensemble: p.ensemble || 'orchestra', pulse: p.pulse || 'straight', band: p.band || 'orchestra', dialect: p.dialect || 'romantic', ...(p.style ? cards(p.style) : {}), actions: (p.actions || []).slice().sort((a, b) => a.at - b.at) })
   if (p.gate) {
     // Only the passage around the fork.
     const at = forkTimes(r.phrases, p.fork)
