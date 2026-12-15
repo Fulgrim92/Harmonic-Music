@@ -16,6 +16,7 @@ export const RANGES = {
   horn: [41, 77], trumpet: [54, 84], trombone: [40, 72],
   choir_aah: [48, 79], choir_ooh: [48, 77],
   timpani: [40, 55], celesta: [60, 108], glockenspiel: [79, 108], cymbal: [0, 127], bass_drum: [0, 127], kick: [0, 127], snare: [0, 127], hat: [0, 127], hat_open: [0, 127], ride: [0, 127],
+  epiano: [28, 100], vibes: [53, 100], upright: [28, 62], saw_lead: [36, 100], synth_pad: [24, 100], synth_pluck: [36, 108], sub_bass: [24, 62],
   cornet: [55, 86], flugelhorn: [53, 80], euphonium: [40, 72], tuba: [28, 58], // cornet includes the soprano cornet's top
 }
 
@@ -87,21 +88,21 @@ export const ENSEMBLES = ['orchestra', 'brass']
 const LEAD_FALLBACK = ['violins', 'clarinet', 'flute', 'glass_piano']
 const BRASS_LEAD_FALLBACK = ['cornet', 'flugelhorn', 'euphonium', 'horn']
 const BRASS_SHORT = ['cornet', 'flugelhorn']
-const RITARDANDO = { R: 0.12, C: 0.08, T: 0.06, Aa: 0.04 }
+export const RITARDANDO = { R: 0.12, C: 0.08, T: 0.06, Aa: 0.04 }
 
-function inRange(patch, p) {
+export function inRange(patch, p) {
   const r = RANGES[patch]
   return p >= r[0] && p <= r[1]
 }
 
-function fit(patch, p) {
+export function fit(patch, p) {
   const [lo, hi] = RANGES[patch]
   while (p < lo) p += 12
   while (p > hi) p -= 12
   return p
 }
 
-function bestShift(patch, notes) {
+export function bestShift(patch, notes) {
   let best = 0
   let bestCount = -1
   for (const s of [0, -12, 12, -24]) {
@@ -111,7 +112,7 @@ function bestShift(patch, notes) {
   return best
 }
 
-function velClamp(v) {
+export function velClamp(v) {
   return Math.max(1, Math.min(127, Math.round(v)))
 }
 
@@ -123,7 +124,7 @@ export function tierFor(tension, slotBase) {
   return tier
 }
 
-function dynamicsFor(tension, slotBase, tier, role, bars) {
+export function dynamicsFor(tension, slotBase, tier, role, bars) {
   const boost = [0, 0.05, 0.1][tier] + (role === 'lead' ? 0.12 : role === 'pad' ? -0.12 : role === 'bass' ? -0.08 : 0)
   const level = (b) => Math.max(0.15, Math.min(1, 0.35 + 0.55 * tension[Math.min(b, tension.length - 1)] + boost))
   const out = []
@@ -136,6 +137,16 @@ function dynamicsFor(tension, slotBase, tier, role, bars) {
   if (['R', 'C', 'Aa'].includes(slotBase)) out.push([end - PPQ / 2, lastLevel * 0.72])
   else if (slotBase === 'Dev' || slotBase === 'T') out.push([end - PPQ / 2, Math.min(1, lastLevel + 0.15)])
   return out.map(([t, l]) => [t, Math.round(l * 100) / 100])
+}
+
+// Subito: the players fall away to the melody over a quiet bed.
+export function dropToMelody(tracks) {
+  const keepLead = tracks.find((t) => t.role === 'lead')
+  for (let i = tracks.length - 1; i >= 0; i--) {
+    const t = tracks[i]
+    if (t.role === 'arp' || t.role === 'perc' || t.role === 'counter' || (t.role === 'lead' && t !== keepLead)) tracks.splice(i, 1)
+    else if (t.role === 'pad' || t.role === 'bass') for (const n of t.notes) n[3] = velClamp(n[3] - 10)
+  }
 }
 
 // plan: realized plan with functional tracks. ctx: { familyId, slotBase, arr }.
@@ -333,15 +344,7 @@ export function orchestrate(plan, ctx) {
   }
   for (const [patch, { art, notes }] of percByPatch) tracks.push({ role: 'perc', patch, articulation: art, notes })
 
-  if (ctx.technique === 'drop') {
-    // Subito: the orchestra falls away to the melody over a quiet bed.
-    const keepLead = tracks.find((t) => t.role === 'lead')
-    for (let i = tracks.length - 1; i >= 0; i--) {
-      const t = tracks[i]
-      if (t.role === 'arp' || t.role === 'perc' || t.role === 'counter' || (t.role === 'lead' && t !== keepLead)) tracks.splice(i, 1)
-      else if (t.role === 'pad' || t.role === 'bass') for (const n of t.notes) n[3] = velClamp(n[3] - 10)
-    }
-  }
+  if (ctx.technique === 'drop') dropToMelody(tracks)
   const out = { ...plan, tracks, space: pal.space }
   const rit = RITARDANDO[ctx.slotBase]
   if (rit) out.ritardando = rit

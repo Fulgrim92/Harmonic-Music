@@ -58,7 +58,7 @@ export function realize(sk, family, arr, ctx) {
   const spans = chordSpans(sk)
   let voicing = prev.voicing
   for (const s of spans) {
-    voicing = voiceChord(s.pcs, voicing, { lo: 50, hi: 77, maxVoices: arr.pad >= 2 ? 5 : 4 })
+    voicing = voiceChord(s.pcs, voicing, { lo: 50, hi: 77, maxVoices: arr.pad >= 2 ? 5 : 4, omitPc: sk.rootless && arr.bass >= 1 && s.pcs.length >= 4 ? s.pcs[0] : -1 })
     s.voicing = voicing
   }
 

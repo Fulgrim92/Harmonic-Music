@@ -8,6 +8,7 @@ import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { ROOT } from './lib/build-html.mjs'
 import { PULSES } from '../src/music/pulse.js'
+import { STYLES } from './lib/styles.mjs'
 import { kitChecks, drumChecks, leadChecks, mixChecks, KIT } from './lib/audio-checks.mjs'
 import { spectrogramPng } from './lib/audio-analysis.mjs'
 
@@ -53,6 +54,20 @@ for (const pulse of PULSES) {
     picture(`pulse-${pulse}-mix.png`, spectrogramPng(mix.passage.mono, sr, { from, to, marks }), `${pulse}, full mix, bars 5 and 6; red ticks are the score's beats`)
     if (pulse !== 'straight' && pulse !== 'drift') picture(`pulse-${pulse}-drums.png`, spectrogramPng(drums.passage.mono, sr, { from, to, marks }), `${pulse}, percussion alone, the same two bars`)
   }
+}
+
+// The five named styles (docs/design-cards/bands-and-colours.md), against Symphonic.
+for (const { name, pulse, band, dialect } of STYLES) {
+  if (name === 'symphonic') continue
+  const o = { ...opts, name, band, dialect }
+  const mix = mixChecks(pulse, o, reference)
+  table(`Style: ${name} (${pulse}, ${band}, ${dialect})`, [...mix.rows, ...leadChecks(pulse, o).rows])
+  lines.push(`Levels alone (dBFS RMS): ${Object.entries(mix.level).map(([r, v]) => `${r} ${v.toFixed(1)}`).join(', ')}`, '')
+  const sr = mix.passage.sampleRate
+  const beat = (sr * 60) / mix.passage.phrases[0].bpm
+  const from = Math.round(beat * 16)
+  const to = Math.round(beat * 24)
+  if (to < mix.passage.frames) picture(`style-${name}-mix.png`, spectrogramPng(mix.passage.mono, sr, { from, to, marks: Array.from({ length: 9 }, (_, k) => from + k * beat) }), `${name}, full mix, bars 5 and 6`)
 }
 
 const count = (s) => all.filter((r) => r.status === s).length

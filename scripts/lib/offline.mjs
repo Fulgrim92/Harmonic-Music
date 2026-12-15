@@ -1,6 +1,6 @@
 // Offline driver: the same director, scheduler and DSP engine the browser uses,
 // stepped faster than real time.
-import { createDirector, createBaselineDirector, nextFrom, setIntent, setPulse, requestTravel } from '../../src/music/director.js'
+import { createDirector, createBaselineDirector, nextFrom, setIntent, setPulse, setBand, setDialect, requestTravel } from '../../src/music/director.js'
 import { createScheduler, scheduleUntil } from '../../src/music/scheduler.js'
 import { createEngine, enqueueEvents, renderBlock, setRoleMute } from '../../src/audio/engine.js'
 import { EVENT_STRIDE, ROLES } from '../../src/shared/ids.js'
@@ -8,12 +8,12 @@ import { installPack, packAvailable } from './samples-node.mjs'
 
 export const BLOCK = 128
 
-// actions: [{ at: seconds, intent } | { at: seconds, pulse } | { at: seconds, travel: true | familyId }], sorted by time.
+// actions: [{ at: seconds, intent } | { at: seconds, pulse, band, dialect } | { at: seconds, travel: true | familyId }], sorted by time.
 export function runOffline({
   seed = 1, seconds, sampleRate = 48000, collect = false, family = 'lumen', baseline = false,
-  autoTravel = true, actions = [], solo = null, render = true, onEvents = null, onPhrase = null, idioms = null, samples = 'auto', ensemble = 'orchestra', pulse = 'straight',
+  autoTravel = true, actions = [], solo = null, render = true, onEvents = null, onPhrase = null, idioms = null, samples = 'auto', ensemble = 'orchestra', pulse = 'straight', band = 'orchestra', dialect = 'romantic',
 }) {
-  const director = baseline ? createBaselineDirector({ seed, family, ensemble }) : createDirector({ seed, family, autoTravel, idioms, ensemble, pulse })
+  const director = baseline ? createBaselineDirector({ seed, family, ensemble }) : createDirector({ seed, family, autoTravel, idioms, ensemble, pulse, band, dialect })
   const phrases = []
   let planMs = 0
   let planMaxMs = 0
@@ -53,6 +53,8 @@ export function runOffline({
       const a = actions[nextAction++]
       if (a.intent && !baseline) setIntent(director, a.intent)
       if (a.pulse && !baseline) setPulse(director, a.pulse)
+      if (a.band && !baseline) setBand(director, a.band)
+      if (a.dialect && !baseline) setDialect(director, a.dialect)
       if (a.travel && !baseline) requestTravel(director, typeof a.travel === 'string' ? a.travel : undefined)
       applied.push({ ...a, phraseAtTime: sched.phrasesStarted })
     }

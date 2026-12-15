@@ -14,6 +14,7 @@ export const GM_PROGRAM = {
   violins: 40, violas: 41, cellos: 42, contrabasses: 43, strings_pizz: 45,
   flute: 73, oboe: 68, clarinet: 71, horn: 60, trumpet: 56, trombone: 57,
   choir_aah: 52, choir_ooh: 53, timpani: 47, celesta: 8, glockenspiel: 9,
+  epiano: 4, vibes: 11, upright: 32, saw_lead: 81, synth_pad: 90, synth_pluck: 84, sub_bass: 38,
   cornet: 56, flugelhorn: 56, euphonium: 58, tuba: 58,
 }
 export const DRUM_NOTE = { cymbal: 49, bass_drum: 35, kick: 36, snare: 38, hat: 42, hat_open: 46, ride: 51 }

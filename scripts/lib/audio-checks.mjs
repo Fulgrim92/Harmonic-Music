@@ -77,10 +77,10 @@ export function kitChecks() {
 
 // A passage rendered by the real director, scheduler and engine, with every
 // scheduled event kept at its absolute sample position.
-export function renderPassage({ family = 'lumen', pulse = 'straight', seconds = 40, samples = 'off', solo = null, seed = 1 }) {
+export function renderPassage({ family = 'lumen', pulse = 'straight', band = 'orchestra', dialect = 'romantic', seconds = 40, samples = 'off', solo = null, seed = 1 }) {
   const events = []
   const r = runOffline({
-    seed, seconds, family, pulse, samples, solo, autoTravel: false, collect: true,
+    seed, seconds, family, pulse, band, dialect, samples, solo, autoTravel: false, collect: true,
     onEvents: (batch, n) => { for (let i = 0; i < n; i++) events.push(Array.from(batch.subarray(i * EVENT_STRIDE, (i + 1) * EVENT_STRIDE))) },
   })
   const mono = new Float32Array(r.frames)
@@ -100,7 +100,7 @@ export function drumChecks(pulse, opts = {}) {
   const kit = p.events.filter((e) => isKit(e) && e[0] < end)
   const measured = kit.filter((e) => e[0] > 0.05 * p.sampleRate)
   if (pulse === 'straight' || pulse === 'drift') {
-    rows.push(row(`${pulse}: no kit`, kit.length, '0 kit hits scheduled', kit.length === 0 ? 'PASS' : 'FAIL'))
+    rows.push(row(`${opts.name || pulse}: no kit`, kit.length, '0 kit hits scheduled', kit.length === 0 ? 'PASS' : 'FAIL'))
     return { rows, passage: p }
   }
   const o = onsetFlux(p.mono)
@@ -109,10 +109,10 @@ export function drumChecks(pulse, opts = {}) {
   // velocity 40 or more must all be there.
   const strong = got.filter((g) => g.e[3] >= 40)
   const missing = strong.filter((g) => !g.found)
-  rows.push(row(`${pulse}: scored drum hits present in the audio`, `${strong.length - missing.length} of ${strong.length}`, 'all hits of velocity 40 or more', missing.length === 0 ? 'PASS' : missing.length <= strong.length * 0.03 ? 'WARN' : 'FAIL'))
+  rows.push(row(`${opts.name || pulse}: scored drum hits present in the audio`, `${strong.length - missing.length} of ${strong.length}`, 'all hits of velocity 40 or more', missing.length === 0 ? 'PASS' : missing.length <= strong.length * 0.03 ? 'WARN' : 'FAIL'))
   const off = strong.filter((g) => g.found).map((g) => g.offsetMs)
   const worst = off.reduce((a, b) => Math.max(a, Math.abs(b)), 0)
-  rows.push(row(`${pulse}: drum timing against the score`, `median ${fmt(median(off))} ms, worst ${fmt(worst)} ms`, 'within 8 ms', worst <= 8 ? 'PASS' : 'FAIL'))
+  rows.push(row(`${opts.name || pulse}: drum timing against the score`, `median ${fmt(median(off))} ms, worst ${fmt(worst)} ms`, 'within 8 ms', worst <= 8 ? 'PASS' : 'FAIL'))
   const at = SWING_TICK[pulse]
   if (at) {
     // Measured from the audio alone: where the off-beat hit falls between two beats.
@@ -125,7 +125,7 @@ export function drumChecks(pulse, opts = {}) {
       if (Math.abs(span - beat) < beat * 0.04) ratios.push((line[i] - line[i - 1]) / span)
     }
     const m = median(ratios)
-    rows.push(row(`${pulse}: swing measured in the audio`, `${fmt(m * 100, 1)}% (${ratios.length} off-beats)`, `${fmt((at / 480) * 100, 1)}% ± 2`, ratios.length >= 4 && Math.abs(m - at / 480) <= 0.02 ? 'PASS' : 'FAIL'))
+    rows.push(row(`${opts.name || pulse}: swing measured in the audio`, `${fmt(m * 100, 1)}% (${ratios.length} off-beats)`, `${fmt((at / 480) * 100, 1)}% ± 2`, ratios.length >= 4 && Math.abs(m - at / 480) <= 0.02 ? 'PASS' : 'FAIL'))
   }
   return { rows, passage: p }
 }
@@ -152,7 +152,7 @@ export function leadChecks(pulse, opts = {}) {
   }
   const share = checked ? ok / checked : 0
   return {
-    rows: [row(`${pulse}: melody pitches in the audio match the score`, `${ok} of ${checked} held notes (${voiced} with a clear pitch)`, 'at least 90% within 60 cents (any octave)', share >= 0.9 ? 'PASS' : share >= 0.7 ? 'WARN' : 'FAIL')],
+    rows: [row(`${opts.name || pulse}: melody pitches in the audio match the score`, `${ok} of ${checked} held notes (${voiced} with a clear pitch)`, 'at least 90% within 60 cents (any octave)', share >= 0.9 ? 'PASS' : share >= 0.7 ? 'WARN' : 'FAIL')],
     passage: p,
   }
 }
@@ -162,13 +162,13 @@ export function mixChecks(pulse, opts = {}, reference = null) {
   const rows = []
   const full = renderPassage({ ...opts, pulse })
   const d = defects(full.left, full.right, full.sampleRate)
-  rows.push(row(`${pulse}: no clipping`, `${d.clipped} clipped samples, peak ${fmt(d.peakDb)} dBFS`, 'none; peak under -1 dBFS', d.clipped ? 'FAIL' : d.peakDb > -1 ? 'WARN' : 'PASS'))
-  rows.push(row(`${pulse}: no clicks`, `largest sample step ${fmt(d.maxStep, 3)}`, 'under 0.5', d.maxStep < 0.5 ? 'PASS' : 'WARN'))
-  rows.push(row(`${pulse}: no DC offset`, `${fmt(d.dcDb)} dBFS`, 'under -50 dBFS', d.dcDb < -50 ? 'PASS' : 'WARN'))
-  rows.push(row(`${pulse}: left and right balanced`, `${fmt(d.balanceDb)} dB`, 'within 3 dB', Math.abs(d.balanceDb) <= 3 ? 'PASS' : 'WARN'))
-  rows.push(row(`${pulse}: no dropouts`, `longest silence ${fmt(d.longestSilence)} s`, 'under 1.5 s', d.longestSilence < 1.5 ? 'PASS' : 'FAIL'))
-  rows.push(row(`${pulse}: no late or dropped events`, `late ${full.stats.late}, non-finite ${full.stats.nonFinite}`, '0', full.stats.late === 0 && full.stats.nonFinite === 0 ? 'PASS' : 'FAIL'))
-  if (reference !== null) rows.push(row(`${pulse}: loudness against straight`, `${fmt(d.rmsDb - reference, 1)} dB`, 'within 2.5 dB', Math.abs(d.rmsDb - reference) <= 2.5 ? 'PASS' : 'WARN'))
+  rows.push(row(`${opts.name || pulse}: no clipping`, `${d.clipped} clipped samples, peak ${fmt(d.peakDb)} dBFS`, 'none; peak under -1 dBFS', d.clipped ? 'FAIL' : d.peakDb > -1 ? 'WARN' : 'PASS'))
+  rows.push(row(`${opts.name || pulse}: no clicks`, `largest sample step ${fmt(d.maxStep, 3)}`, 'under 0.5', d.maxStep < 0.5 ? 'PASS' : 'WARN'))
+  rows.push(row(`${opts.name || pulse}: no DC offset`, `${fmt(d.dcDb)} dBFS`, 'under -50 dBFS', d.dcDb < -50 ? 'PASS' : 'WARN'))
+  rows.push(row(`${opts.name || pulse}: left and right balanced`, `${fmt(d.balanceDb)} dB`, 'within 3 dB', Math.abs(d.balanceDb) <= 3 ? 'PASS' : 'WARN'))
+  rows.push(row(`${opts.name || pulse}: no dropouts`, `longest silence ${fmt(d.longestSilence)} s`, 'under 1.5 s', d.longestSilence < 1.5 ? 'PASS' : 'FAIL'))
+  rows.push(row(`${opts.name || pulse}: no late or dropped events`, `late ${full.stats.late}, non-finite ${full.stats.nonFinite}`, '0', full.stats.late === 0 && full.stats.nonFinite === 0 ? 'PASS' : 'FAIL'))
+  if (reference !== null) rows.push(row(`${opts.name || pulse}: loudness against straight`, `${fmt(d.rmsDb - reference, 1)} dB`, 'within 2.5 dB', Math.abs(d.rmsDb - reference) <= 2.5 ? 'PASS' : 'WARN'))
   const level = {}
   for (const role of ROLES) {
     const s = renderPassage({ ...opts, pulse, solo: role })
@@ -179,11 +179,19 @@ export function mixChecks(pulse, opts = {}, reference = null) {
   const others = ROLES.filter((r) => r !== 'lead' && r !== 'perc')
   if (level.lead !== undefined) {
     const gap = level.lead - sum(others)
-    rows.push(row(`${pulse}: melody against the accompaniment`, `${fmt(gap)} dB`, 'not more than 10 dB below', gap >= -10 ? 'PASS' : 'WARN'))
+    rows.push(row(`${opts.name || pulse}: melody against the accompaniment`, `${fmt(gap)} dB`, 'not more than 10 dB below', gap >= -10 ? 'PASS' : 'WARN'))
+  }
+  if (level.bass !== undefined && level.lead !== undefined) {
+    const gap = level.bass - level.lead
+    rows.push(row(`${opts.name || pulse}: bass against the melody`, `${fmt(gap)} dB`, 'not more than 2 dB above', gap <= 2 ? 'PASS' : 'WARN'))
+    // A phone speaker plays little below about 250 Hz: what is left of the bass line there?
+    const b = renderPassage({ ...opts, pulse, solo: 'bass' })
+    const above = 10 * Math.log10(Math.max(1e-9, spectrum(b.mono, b.sampleRate, 0, b.frames).share(250, 8000))) + level.bass - level.lead
+    rows.push(row(`${opts.name || pulse}: bass line on a phone speaker (above 250 Hz)`, `${fmt(above)} dB against the melody`, 'not more than 30 dB below', above >= -30 ? 'PASS' : 'WARN'))
   }
   if (level.perc !== undefined && pulse !== 'straight' && pulse !== 'drift') {
     const gap = level.perc - sum(ROLES.filter((r) => r !== 'perc'))
-    rows.push(row(`${pulse}: drums against everything else`, `${fmt(gap)} dB`, 'between -18 and -3 dB', within(gap, -18, -3) ? 'PASS' : 'WARN'))
+    rows.push(row(`${opts.name || pulse}: drums against everything else`, `${fmt(gap)} dB`, 'between -18 and -3 dB', within(gap, -18, -3) ? 'PASS' : 'WARN'))
   }
   return { rows, passage: full, rmsDb: d.rmsDb, level }
 }

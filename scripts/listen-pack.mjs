@@ -6,6 +6,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { runOffline, toDbfs } from './lib/offline.mjs'
+import { STYLES } from './lib/styles.mjs'
 import { analyzePhrases } from './lib/analyze.mjs'
 import { encodeWav } from './lib/wav.mjs'
 import { ROOT } from './lib/build-html.mjs'
@@ -14,6 +15,7 @@ import { exportSmf } from '../src/music/midi.js'
 const { values } = parseArgs({ options: { seed: { type: 'string', default: '1' } } })
 const seed = Number(values.seed)
 
+const cards = (name) => { const { pulse, band, dialect } = STYLES.find((s) => s.name === name); return { pulse, band, dialect } }
 const PACK = [
   { name: '01-lumen-no-input', family: 'lumen', seconds: 100, autoTravel: false, what: 'Genesis theme family, no input: exposition then first variations' },
   { name: '02-river-no-input', family: 'river', seconds: 100, autoTravel: false, what: 'Forest theme family (continues the design doc passage), no input' },
@@ -38,6 +40,15 @@ const PACK = [
   { name: '18-pulse-river-swing', family: 'river', seconds: 75, autoTravel: false, pulse: 'swing', what: 'The Forest theme in swing (84 BPM)' },
   { name: '19-pulse-vault-four', family: 'vault', seconds: 75, autoTravel: false, pulse: 'four', what: 'The Cathedral theme in four on the floor (96 BPM)' },
   { name: '20-pulse-changes', family: 'river', seconds: 110, autoTravel: false, actions: [{ at: 20, pulse: 'half' }, { at: 45, pulse: 'four' }, { at: 70, pulse: 'swing' }, { at: 95, pulse: 'drift' }], what: 'One passage changing pulse at phrase boundaries: straight, half-time, four on the floor, swing, drift (no transition bars yet; those come with gates)' },
+  { name: '21-style-symphonic', family: 'lumen', seconds: 75, autoTravel: false, style: 'symphonic', actions: [{ at: 20, intent: 'ornament' }], what: 'The five named styles: the same Lumen score each time. Symphonic is the game as it was (the same as 13)' },
+  { name: '22-style-ambient', family: 'lumen', seconds: 75, autoTravel: false, style: 'ambient', actions: [{ at: 20, intent: 'ornament' }], what: 'Ambient: Drift, Machine, Modal' },
+  { name: '23-style-jazz', family: 'lumen', seconds: 75, autoTravel: false, style: 'jazz', actions: [{ at: 20, intent: 'ornament' }], what: 'Jazz: Swing, Combo (vibraphone, electric piano, upright bass), Extended' },
+  { name: '24-style-house', family: 'lumen', seconds: 75, autoTravel: false, style: 'house', actions: [{ at: 20, intent: 'ornament' }], what: 'House: Four on the floor, Machine, Modal; the pad dips on every kick' },
+  { name: '25-style-lofi', family: 'lumen', seconds: 75, autoTravel: false, style: 'lofi', actions: [{ at: 20, intent: 'ornament' }], what: 'Lo-fi: Half-time, Combo, Extended' },
+  { name: '26-fusion-orchestra-swing', family: 'river', seconds: 75, autoTravel: false, pulse: 'swing', dialect: 'extended', what: 'Fusion: the orchestra swinging with extended harmony' },
+  { name: '27-fusion-cathedral-machine', family: 'vault', seconds: 75, autoTravel: false, pulse: 'four', dialect: 'romantic', band: 'machine', what: 'Fusion: the Cathedral theme, synthesizers and four on the floor, with the original harmony' },
+  { name: '28-fusion-combo-drift', family: 'river', seconds: 75, autoTravel: false, pulse: 'drift', band: 'combo', dialect: 'modal', what: 'Fusion: the combo without a beat, modal harmony' },
+  { name: '29-one-card-at-a-time', family: 'lumen', seconds: 130, autoTravel: false, actions: [{ at: 18, pulse: 'swing' }, { at: 44, band: 'combo' }, { at: 70, dialect: 'extended' }, { at: 96, band: 'orchestra' }], what: 'One card changes at a time, as gates will do it: the orchestra starts to swing, the combo takes over, the harmony extends, the orchestra returns' },
   { name: '08-baseline-random', family: 'river', seconds: 60, baseline: true, what: 'Scale-constrained random baseline through the same instruments, for comparison (rubric 5.1 item 7)' },
 ]
 
@@ -45,7 +56,7 @@ const dir = resolve(ROOT, 'out', 'listen')
 mkdirSync(dir, { recursive: true })
 const lines = ['# Milestone A listening pack', '', `Seed ${seed}. Rendered offline by the same engine the browser runs; 48 kHz, 16-bit stereo.`, 'Listen with the screen off, on phone speakers and on headphones, and score with WORKFLOW.md rubric 5.1.', '', 'Each .wav has a matching .mid with the identical score (General MIDI programs, dynamics on CC1 and CC11, tempo map with ritardandi). Load it into a DAW with an orchestral library to hear the same composition with sampled instruments.', '']
 for (const p of PACK) {
-  const r = runOffline({ seed, seconds: p.seconds, collect: true, family: p.family, baseline: !!p.baseline, autoTravel: p.autoTravel !== false, samples: p.samples || 'auto', ensemble: p.ensemble || 'orchestra', pulse: p.pulse || 'straight', actions: (p.actions || []).slice().sort((a, b) => a.at - b.at) })
+  const r = runOffline({ seed, seconds: p.seconds, collect: true, family: p.family, baseline: !!p.baseline, autoTravel: p.autoTravel !== false, samples: p.samples || 'auto', ensemble: p.ensemble || 'orchestra', pulse: p.pulse || 'straight', band: p.band || 'orchestra', dialect: p.dialect || 'romantic', ...(p.style ? cards(p.style) : {}), actions: (p.actions || []).slice().sort((a, b) => a.at - b.at) })
   writeFileSync(resolve(dir, `${p.name}.wav`), encodeWav(r.left, r.right, r.sampleRate))
   writeFileSync(resolve(dir, `${p.name}.mid`), exportSmf(r.phrases.map((c) => c.plan), { title: `QUALIA ${p.name}` }))
   writeFileSync(resolve(dir, `${p.name}.json`), JSON.stringify({ seed, ...p, phrases: r.phrases.map((c) => ({ info: c.info, plan: c.plan })) }, null, 1))

@@ -661,3 +661,20 @@ Details: [review packet, update section](docs/reviews/2026-12-06-pulse.md).
 **Measured (desktop):** 261 tests; audio check 83 pass, 0 warn, 0 fail on Lumen with the recorded orchestra; 256,764 bytes minified.
 
 **Unverified:** everything by ear, as before; the Poco.
+
+## 2026-12-15 — Bands and Colours (Infinite Score, increment 2)
+
+Details: [review packet](docs/reviews/2026-12-15-bands-and-colours.md), [design card](docs/design-cards/bands-and-colours.md).
+
+**Director:** "continue". Increment 1's listening gate is still open; this increment was built on it without a verdict.
+
+**Decisions**
+
+- **Band** replaces the orchestrator for a phrase: combo or machine, seven synthesised instruments, no engine change. **Colour** (in code: dialect) respells chords before voicing, only where no melody note loses its chord and added tones are in the key.
+- The plain game (straight, orchestra, romantic) stays bit-identical; form and melody are the same under all 45 styles.
+- Validator: dynamics breakpoints 32 → 64 (the machine's pad dips on every kick).
+- The audio check gained the five named styles, a bass-against-melody rule and a phone-speaker rule.
+
+**Measured (desktop):** 281 tests; audio check 140 pass, 0 warn, 0 fail; 265,500 bytes minified (259.28 KiB).
+
+**Unverified:** all listening; the Poco. Known: the ii-V split fires in 2% of phrases, and Modal is mild on themes that already use ninths.

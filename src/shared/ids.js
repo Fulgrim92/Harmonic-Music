@@ -13,6 +13,8 @@ export const PATCHES = [
   'cornet', 'flugelhorn', 'euphonium', 'tuba',
   // Drum kit for the Pulse cards (appended for the Infinite Score; synthesized)
   'kick', 'snare', 'hat', 'hat_open', 'ride',
+  // Combo and machine (Band cards; synthesized)
+  'epiano', 'vibes', 'upright', 'saw_lead', 'synth_pad', 'synth_pluck', 'sub_bass',
 ]
 export const ROLES = ['lead', 'counter', 'pad', 'arp', 'bass', 'accent', 'inner', 'perc']
 export const ARTICULATIONS = ['sustain', 'legato', 'marcato', 'staccato', 'pizzicato', 'tremolo']

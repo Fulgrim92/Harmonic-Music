@@ -18,7 +18,7 @@ export const LIMITS = {
   maxTrackPolyphony: 8,
   maxTotalPolyphony: 44,
   maxNotesPerBarPerTrack: 32,
-  maxDynamics: 32,
+  maxDynamics: 64, // 32 until the machine's pad dipped on every beat
   bpm: [50, 160],
 }
 export const FORM_ROLES = ['intro', 'question', 'answer', 'contrast', 'development', 'variation', 'reprise', 'cadence', 'connective', 'transition']

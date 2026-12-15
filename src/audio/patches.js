@@ -128,6 +128,26 @@ const RECIPES = {
     kind: 'modal', gain: 0.6, reverb: 0.4, pan: 0, attack: 0.001, release: 0.8,
     ratios: [1, 1.59, 2.14, 2.3], amps: [1, 0.5, 0.35, 0.2], decays: [1.1, 0.6, 0.4, 0.3], mallet: [0.5, 0.05], fixedHz: 52,
   },
+  // Combo and machine (Band cards, docs/design-cards/bands-and-colours.md).
+  epiano: {
+    kind: 'modal', gain: 0.4, reverb: 0.22, pan: 0.25, attack: 0.002, release: 0.18,
+    ratios: [1, 2, 3, 6.3], amps: [1, 0.4, 0.14, 0.2], decays: [3.0, 2.0, 1.2, 0.3], mallet: [0.015, 0.004],
+  },
+  vibes: {
+    kind: 'modal', gain: 0.42, reverb: 0.35, pan: -0.15, attack: 0.002, release: 0.4,
+    ratios: [1, 4, 10.2], amps: [1, 0.28, 0.08], decays: [3.6, 1.2, 0.25], mallet: [0.03, 0.004],
+  },
+  upright: { kind: 'ks', gain: 0.85, reverb: 0.1, pan: 0.05, attack: 0.002, release: 0.16, t60: 1.5, pickPosition: 0.3, brightness: 0.4, body: 0.35 },
+  saw_lead: {
+    kind: 'additive', bus: 'dry', gain: 0.34, reverb: 0.35, pan: 0, panSpread: 0.1, partials: 16, slopePP: 1.5, slopeFF: 1.0,
+    formants: [], floor: 1, vibrato: [9, 5.2, 0.3], scoop: [-25, 0.03], attack: WIND_ATTACK, release: 0.2,
+  },
+  synth_pad: { kind: 'pad', gain: 0.26, reverb: 0.45, pan: 0.6, attack: 0.3, release: 1.2, harmonics: 8, detuneCents: 14, tilt: 1.05, breath: 0.04 },
+  synth_pluck: {
+    kind: 'modal', gain: 0.3, reverb: 0.35, pan: 0.5, attack: 0.002, release: 0.2,
+    ratios: [1, 2, 3, 4, 5, 6], amps: [1, 0.55, 0.4, 0.3, 0.22, 0.18], decays: [0.7, 0.5, 0.38, 0.28, 0.2, 0.15], mallet: [0.01, 0.003],
+  },
+  sub_bass: { kind: 'bass', gain: 0.27, reverb: 0.03, pan: 0, attack: 0.006, release: 0.12, decay: 3, sustain: 0.8, drive: 0.6 },
   // Drum kit (Pulse cards, docs/design-cards/pulse.md). Synthesized from the
   // kinds above: decaying partials with a noise strike, and band-passed noise.
   // The kick is a low sine whose pitch falls from about an octave and a half

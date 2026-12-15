@@ -1,5 +1,7 @@
-import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelIntent, requestTravel, cancelTravel, setMood, setAnswer, setSwell, setPulse, saveJourney, INTENTS } from './music/director.js'
+import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelIntent, requestTravel, cancelTravel, setMood, setAnswer, setSwell, setPulse, setBand, setDialect, saveJourney, INTENTS } from './music/director.js'
 import { PULSES } from './music/pulse.js'
+import { BANDS, PLAYER_VOICES } from './music/band.js'
+import { DIALECTS } from './music/dialect.js'
 import { RECIPES, RECIPE_IDS, parseAtlas, atlasJson } from './music/recipes.js'
 import { harmonyVoices, paceFor, responsePitch, echoPitch, flourishNotes, FLOURISH_PATCH_NAMES } from './game/flow.js'
 import { createScheduler, scheduleUntil, soundingAt, soundingInto } from './music/scheduler.js'
@@ -32,9 +34,11 @@ const SEED = Number(PARAMS.get('seed')) || 1
 const START_FAMILY = FAMILIES[PARAMS.get('family')] ? PARAMS.get('family') : 'lumen'
 const BASELINE = PARAMS.get('baseline') === '1'
 const ENSEMBLE = PARAMS.get('ensemble') === 'brass' ? 'brass' : 'orchestra'
-// The Pulse card (docs/design-cards/pulse.md). Until gates exist it is chosen
-// here (?pulse=) or in the Audition panel, where it changes with the next phrase.
+// The style cards (docs/design-cards/infinite-score.md). Until gates exist they are
+// chosen here (?pulse=, ?band=, ?colour=) or in the Audition panel, where they change with the next phrase.
 let pulseNow = PULSES.includes(PARAMS.get('pulse')) ? PARAMS.get('pulse') : 'straight'
+let bandNow = BANDS.includes(PARAMS.get('band')) ? PARAMS.get('band') : 'orchestra'
+let dialectNow = DIALECTS.includes(PARAMS.get('colour')) ? PARAMS.get('colour') : 'romantic'
 const LOOKAHEAD_SECONDS = 0.2
 const TOPUP_MS = 25
 const START_DELAY_SECONDS = 0.15
@@ -53,7 +57,8 @@ const ACCENT = { foundation: [PATCHES.indexOf('timpani'), 47, 88, 0.8], texture:
 const ART_MARCATO = ARTICULATIONS.indexOf('marcato')
 const ART_LEGATO = ARTICULATIONS.indexOf('legato')
 // The gliding harmony: violins, then violas and the choir as the streak grows.
-const GLIDE_PATCHES = [PATCHES.indexOf('violins'), PATCHES.indexOf('violas'), PATCHES.indexOf('choir_ooh')]
+// Which instruments depends on the Band that is sounding.
+const PLAYER_PATCHES = Object.fromEntries(BANDS.map((b) => [b, { glide: PLAYER_VOICES[b].glide.map((n) => PATCHES.indexOf(n)), answer: PATCHES.indexOf(PLAYER_VOICES[b].answer), echo: PATCHES.indexOf(PLAYER_VOICES[b].echo) }]))
 const voiceBuf = new Float32Array(6) // harmony voices of a catch: [pitch, velocity] x 3
 const flourishBuf = new Float32Array(24) // milestone flourish: [offset s, pitch, velocity] x up to 8
 const FLOURISH_PATCHES = FLOURISH_PATCH_NAMES.map((n) => PATCHES.indexOf(n))
@@ -67,7 +72,7 @@ const ui = {
   pause: $('pause'), atlas: $('atlas'), auditionToggle: $('audition-toggle'), diagToggle: $('diag-toggle'),
   conductor: $('conductor'), travel: $('travel'), now: $('now'),
   audition: $('audition'), auditionInfo: $('audition-info'), mutes: $('mutes'), families: $('families'),
-  midiDownload: $('midi-download'), midiLive: $('midi-live'), midiPort: $('midi-port'), synthOn: $('synth-on'), economy: $('economy'), recorded: $('recorded'), ensemble: $('ensemble'), pulse: $('pulse'),
+  midiDownload: $('midi-download'), midiLive: $('midi-live'), midiPort: $('midi-port'), synthOn: $('synth-on'), economy: $('economy'), recorded: $('recorded'), ensemble: $('ensemble'), pulse: $('pulse'), band: $('band'), colour: $('colour'),
   seed: $('seed'), restart: $('restart'), baseline: $('baseline'), hideScene: $('hide-scene'),
   panel: $('diag-panel'), diag: $('diag'), copy: $('copy'), hint: $('hint'),
 }
@@ -347,6 +352,11 @@ function soundingChordPcs(frame) {
   return chordAt(sndAt.phrase, sndAt.tick).pcs
 }
 
+// The player's instruments for the phrase soundingChordPcs last looked up.
+function playerPatches() {
+  return PLAYER_PATCHES[sndAt.phrase.info.band] || PLAYER_PATCHES.orchestra
+}
+
 // Preview voice per being: what it will bring, sounding before you reach it.
 const PREVIEW = [[PATCHES.indexOf('timpani'), 45, 0.9], [PATCHES.indexOf('harp'), 67, 0.9], [PATCHES.indexOf('celesta'), 84, 0.6], [PATCHES.indexOf('glockenspiel'), 91, 0.8]]
 
@@ -380,7 +390,7 @@ function handleWorldActions(heardSeconds) {
         // a sustained legato line, tied to the next path note, not a pluck per catch.
         const n = harmonyVoices(melody, pcs, world.combo, acc, below, voiceBuf)
         const hold = acts[o + 4] + 0.06
-        for (let v = 0; v < n; v++) scheduleNote(frame, voiceBuf[v * 2], GLIDE_PATCHES[v], Math.round(voiceBuf[v * 2 + 1] * 0.85), hold, ART_LEGATO)
+        for (let v = 0; v < n; v++) scheduleNote(frame, voiceBuf[v * 2], playerPatches().glide[v], Math.round(voiceBuf[v * 2 + 1] * 0.85), hold, ART_LEGATO)
         pushOnset(frame / audio.sr, 0.2 + 0.2 * acc)
       }
     } else if (type === ACTION_SECTION) {
@@ -403,12 +413,12 @@ function handleWorldActions(heardSeconds) {
       // The player's answer: height picks a chord tone, on the flute.
       const frame = acts[o + 1]
       const pcs = soundingChordPcs(frame)
-      if (pcs) scheduleNote(frame, responsePitch(acts[o + 2], pcs), PATCHES.indexOf('flute'), 74, (acts[o + 3] / audio.sr) * 1.6, ART_LEGATO)
+      if (pcs) scheduleNote(frame, responsePitch(acts[o + 2], pcs), playerPatches().answer, 74, (acts[o + 3] / audio.sr) * 1.6, ART_LEGATO)
     } else if (type === ACTION_ECHO) {
       // The orchestra answers: the same shape an octave lower, on the new harmony.
       const frame = acts[o + 1]
       const pcs = soundingChordPcs(frame)
-      if (pcs) scheduleNote(frame, echoPitch(acts[o + 2], pcs), PATCHES.indexOf('violins'), 52, 0.45, ART_LEGATO)
+      if (pcs) scheduleNote(frame, echoPitch(acts[o + 2], pcs), playerPatches().echo, 52, 0.45, ART_LEGATO)
     } else if (type === ACTION_MILESTONE) {
       const frame = acts[o + 1]
       const kind = acts[o + 3]
@@ -476,7 +486,7 @@ async function startAudio() {
   }
   await ctx.resume()
   const sr = ctx.sampleRate
-  const director = BASELINE ? createBaselineDirector({ seed: SEED, family: START_FAMILY, ensemble: ENSEMBLE }) : createDirector({ seed: SEED, family: START_FAMILY, ensemble: ENSEMBLE, atlas: loadAtlas(), recipe: RECIPE_FORCE, pulse: pulseNow })
+  const director = BASELINE ? createBaselineDirector({ seed: SEED, family: START_FAMILY, ensemble: ENSEMBLE }) : createDirector({ seed: SEED, family: START_FAMILY, ensemble: ENSEMBLE, atlas: loadAtlas(), recipe: RECIPE_FORCE, pulse: pulseNow, band: bandNow, dialect: dialectNow })
   const plans = []
   const source = () => {
     const c = nextFrom(director)
@@ -715,7 +725,7 @@ function renderAudition(snd) {
     lines.push(`pending ${d.pending || '-'}  travel ${d.travelTarget || '-'}  levels F${d.levels.foundation} T${d.levels.texture} O${d.levels.ornament}`)
     lines.push(`validation fallbacks ${d.diagnostics.length}`)
   } else lines.push('BASELINE: scale-constrained random notes and chords, same instruments')
-  lines.push(`seed ${SEED}  ensemble ${ENSEMBLE === 'brass' ? 'brass band' : 'orchestra'}  pulse ${pulseNow}`)
+  lines.push(`seed ${SEED}  ensemble ${ENSEMBLE === 'brass' ? 'brass band' : 'orchestra'}`, `pulse ${pulseNow}  band ${bandNow}  colour ${dialectNow}`)
   ui.auditionInfo.textContent = lines.join('\n')
 }
 
@@ -754,6 +764,16 @@ function buildAuditionControls() {
     pulseNow = ui.pulse.value
     if (audio !== null && !audio.director.baseline) setPulse(audio.director, pulseNow)
   })
+  ui.band.value = bandNow
+  ui.band.addEventListener('change', () => {
+    bandNow = ui.band.value
+    if (audio !== null && !audio.director.baseline) setBand(audio.director, bandNow)
+  })
+  ui.colour.value = dialectNow
+  ui.colour.addEventListener('change', () => {
+    dialectNow = ui.colour.value
+    if (audio !== null && !audio.director.baseline) setDialect(audio.director, dialectNow)
+  })
   ui.hideScene.checked = sceneHidden
   ui.restart.addEventListener('click', () => {
     const q = new URLSearchParams()
@@ -762,6 +782,8 @@ function buildAuditionControls() {
     if (ui.baseline.checked) q.set('baseline', '1')
     if (ui.ensemble.value === 'brass') q.set('ensemble', 'brass')
     if (pulseNow !== 'straight') q.set('pulse', pulseNow)
+    if (bandNow !== 'orchestra') q.set('band', bandNow)
+    if (dialectNow !== 'romantic') q.set('colour', dialectNow)
     q.set('audition', '1')
     location.search = q.toString()
   })

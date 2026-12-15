@@ -92,7 +92,8 @@ for (const [patch, name] of PATCHES.entries()) {
 
 test('sustained pitched instruments are in tune (within 1.5%)', () => {
   const cases = [['glass_piano', 69], ['harp', 69], ['warm_pad', 57], ['felt_bass', 45], ['violins', 69], ['violas', 62], ['cellos', 50], ['contrabasses', 43],
-    ['flute', 76], ['oboe', 69], ['clarinet', 62], ['horn', 57], ['trumpet', 67], ['trombone', 50], ['choir_aah', 62], ['choir_ooh', 62], ['celesta', 72]]
+    ['flute', 76], ['oboe', 69], ['clarinet', 62], ['horn', 57], ['trumpet', 67], ['trombone', 50], ['choir_aah', 62], ['choir_ooh', 62], ['celesta', 72],
+    ['epiano', 60], ['vibes', 69], ['upright', 45], ['saw_lead', 69], ['synth_pluck', 69], ['sub_bass', 40]]
   for (const [name, pitch] of cases) {
     const eng = createEngine(SR)
     enqueueEvents(eng, note(0, SR * 2, pitch, 100, PATCHES.indexOf(name)), 1)
