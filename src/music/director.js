@@ -6,9 +6,10 @@ import { orchestrate, tierFor } from './orchestrator.js'
 import { EMOTIONS, targetEmotion, techniqueFor, applyEmotionToSkeleton, shapeTension, applyPedal, moodEmotion } from './emotion.js'
 import { validatePhrase, contourOf } from './validator.js'
 import { compilePhrase } from './score.js'
-import { BANDS, bandArrange } from './band.js'
+import { BANDS, bandArrange, handOver } from './band.js'
+import { CARD_KINDS, gateOffers } from './gates.js'
 import { DIALECTS, speak } from './dialect.js'
-import { PULSES, pulseArrangement, pulseFunctional, pulseFinish } from './pulse.js'
+import { PULSES, PULSE_TEMPO, stepTempo, pulseArrangement, pulseFunctional, pulseFinish } from './pulse.js'
 import { createRng, rngNext } from './rng.js'
 import { resolveChord, diatonicQuality, degreePc, degreeToMidi, mod } from './theory.js'
 import { TICKS_PER_BAR } from './transport.js'
@@ -32,6 +33,13 @@ const STYLES = {
 const INTENT_IDIOMS = { ornament: ['canon', 'alberti', 'additive', 'nocturne'], texture: ['chorale', 'planing', 'suspension'], foundation: ['ground', 'nocturne'] }
 const SKELETON_SLOTS = { circleOfFifths: ['Dev', 'B'], liquidation: ['Dev', 'Aq'] }
 const INTENT_DECAY_PHRASES = 8
+
+// A turn ends in a rest (the connective phrase), where the way forks into gates
+// (docs/design-cards/gates.md). TURN_MIN: no second fork sooner than this many
+// phrases after the last; TURN_MAX: from here on a reprise is followed by a
+// rest even if early travel has cut the cycle short.
+const TURN_MIN = 9
+const TURN_MAX = 12
 
 const EXPOSITION = ['Aq', 'Aa', 'B', 'R']
 const CYCLE = ['Aq~', 'Aa~', 'Dev', 'B~', 'R~', 'C~']
@@ -82,6 +90,9 @@ export function createDirector({ seed = 1, family = 'lumen', autoTravel = true, 
     phraseIndex: 0, startBar: 0, revision: 0,
     pending: null, levels: { foundation: 0, texture: 0, ornament: 0 }, lastInputPhrase: 0,
     travelTarget: null,
+    // Gates: the turn so far, the offers of the last rest, the gate chosen (or
+    // -1), how often each card was heard, the last phrase's cards and tempo feel.
+    turnPhrases: 0, turns: 0, offers: null, gate: -1, heard: {}, was: null, tempo: PULSE_TEMPO[pulse],
     prev: { voicing: null, bassPitch: null, counterPitch: null, lastLeadPitch: null, bpm: null },
     recent: {},
     log: [], diagnostics: [],
@@ -126,6 +137,12 @@ export function setBand(d, band) {
 export function setDialect(d, dialect) {
   if (!DIALECTS.includes(dialect)) throw new Error(`Unknown dialect ${dialect}`)
   d.dialect = dialect
+}
+
+// The gate the player is steering through (index into the last offers), or -1
+// for none. Its card is taken when the next phrase is planned.
+export function chooseGate(d, i) {
+  d.gate = d.offers !== null && i >= 0 && i < d.offers.length ? i : -1
 }
 
 export function cancelIntent(d) {
@@ -304,6 +321,7 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
   let slot
   if (fallbackSlot) slot = fallbackSlot
   else if (d.travelTarget || (d.autoTravel && d.phrasesInFamily >= d.movementPhrases && ['R', 'R~', 'C'].includes(d.lastSlot))) slot = 'T'
+  else if (d.turnPhrases >= TURN_MAX && ['R', 'R~'].includes(d.lastSlot)) slot = 'C~'
   else {
     if (!d.queue.length) d.queue = CYCLE.slice()
     slot = d.queue[0]
@@ -406,26 +424,33 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
   if (applied.length) functional.meta.transforms = sk.transforms.filter((t) => !applied.includes(t)).concat(applied).slice(-8)
   if (technique === 'pedal') applyPedal(functional)
   if (pulse !== 'straight') pulseFunctional(functional, pulse)
+  const tempo = stepTempo(d.tempo, pulse)
+  if (tempo !== 1) functional.bpm = Math.round(functional.bpm * tempo * 10) / 10
   let colour = fallbackSlot || sparse ? null : chooseColour(d, fam, slot, slotBase, tension, idx, rng, intent)
   // An emotion can call for its own colour (melancholy solo, triumphant low brass).
   if (!colour && !fallbackSlot && !sparse && d.ensemble !== 'brass' && EMOTIONS[emotion].colour && idx - d.lastColourPhrase >= 3) colour = EMOTIONS[emotion].colour
   const plan = band === 'orchestra'
     ? orchestrate(functional, { familyId: fam.id, slotBase, arr, ensemble: d.ensemble, colour, technique })
     : bandArrange(functional, band, { slotBase, technique, pulse })
+  const arrive = d.was === null ? null : CARD_KINDS.find((k) => d.was[k] !== d[k]) || null
+  if (arrive !== null && d.was.band !== band) handOver(plan, functional, d.was.band)
   // The pulse draws from its own stream, so 'straight' leaves every other draw as it was.
-  if (pulse !== 'straight') pulseFinish(plan, pulse, { rng: createRng(phraseSeed(d.seed, idx) ^ 0x9015e), slotBase, technique, tension })
+  if (pulse !== 'straight') pulseFinish(plan, pulse, { rng: createRng(phraseSeed(d.seed, idx) ^ 0x9015e), slotBase, technique, tension, arrive: arrive !== null && d.was.pulse !== pulse })
   // A recipe counts only where its technique actually changed the phrase.
   if (recipe) {
     const r = RECIPES[recipe]
     const took = r.idiom ? applied.includes(r.idiom) : sk.transforms.includes(r.transform)
     if (!took) { recipe = null; discovered = false }
   }
-  return { slot, slotBase, fam, sk, plan, prev, arr, idioms: applied, colour, emotion, technique, recipe, discovered, pulse, band, dialect }
+  return { slot, slotBase, fam, sk, plan, prev, arr, idioms: applied, colour, emotion, technique, recipe, discovered, pulse, band, dialect, tempo, arrive }
 }
 
 // Plans, validates and compiles the next phrase. Commits any pending intent.
 export function nextCompiled(d) {
   const idx = d.phraseIndex
+  if (d.gate >= 0) d[d.offers[d.gate].kind] = d.offers[d.gate].value
+  d.gate = -1
+  d.offers = null
   // Every input the plan depends on, for saving and replaying the journey.
   d.inputs.push({ pending: d.pending, travel: d.travelTarget, mood: d.mood, answer: d.answer, swell: d.swell, pulse: d.pulse, band: d.band, dialect: d.dialect })
   let intent = null
@@ -498,7 +523,18 @@ export function nextCompiled(d) {
     band: built.band,
     dialect: built.dialect,
     discovered: !!built.discovered,
+    arrive: built.arrive, // the kind of card that is new with this phrase, or null
+    gates: null, // what the gates offer at the end of this phrase
   }
+  d.was = { pulse: built.pulse, band: built.band, dialect: built.dialect }
+  d.tempo = built.tempo
+  for (const k of CARD_KINDS) d.heard[d.was[k]] = (d.heard[d.was[k]] || 0) + 1
+  if (built.slotBase === 'C' && d.turnPhrases >= TURN_MIN) {
+    d.offers = gateOffers(d.was, d.heard, d.turns === 0 ? 2 : 3, createRng(phraseSeed(d.seed, idx) ^ 0x6a7e))
+    compiled.info.gates = d.offers
+    d.turns++
+    d.turnPhrases = 0
+  } else d.turnPhrases++
   if (built.discovered) d.unlocked.push(built.recipe)
   if (built.recipe) d.recipeAt[built.recipe] = idx
   d.answer = false

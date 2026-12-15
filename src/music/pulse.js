@@ -11,6 +11,15 @@ export const PULSES = ['straight', 'drift', 'swing', 'four', 'half']
 // Where the off-beat eighth falls inside a beat (240 = straight).
 export const SWING_TICK = { swing: 320, half: 280 }
 
+// Each pulse has its own tempo feel (docs/design-cards/gates.md). A change
+// glides there, at most TEMPO_STEP per phrase, so the beat never jumps.
+export const PULSE_TEMPO = { straight: 1, drift: 0.94, swing: 1.06, four: 1.12, half: 0.94 }
+export const TEMPO_STEP = 0.04
+export function stepTempo(from, pulse) {
+  const to = PULSE_TEMPO[pulse]
+  return to > from ? Math.min(to, from * (1 + TEMPO_STEP)) : Math.max(to, from * (1 - TEMPO_STEP))
+}
+
 // The swing time warp: the first half of every beat is stretched to `at` ticks,
 // the second half squeezed. Never earlier than the straight time.
 export function swingTick(t, at) {
@@ -53,7 +62,9 @@ export function pulseFunctional(plan, pulse) {
 }
 
 // Finishes an orchestrated plan: swings the pitched tracks and adds the drums.
-// ctx: { rng (the pulse's own stream), slotBase, technique, tension[] }
+// ctx: { rng (the pulse's own stream), slotBase, technique, tension[], arrive }
+// arrive: the pulse is new with this phrase. Its drums keep time only for the
+// first bar (the transition bar) and play a fill into the second.
 export function pulseFinish(plan, pulse, ctx) {
   const at = SWING_TICK[pulse]
   if (at) {
@@ -76,8 +87,9 @@ export function pulseFinish(plan, pulse, ctx) {
     const T = ctx.tension[Math.min(ctx.tension.length - 1, bar)]
     const b0 = bar * TICKS_PER_BAR
     // The slowing last bar of a cadence keeps time only.
-    const calm = light || (plan.ritardando && bar === plan.bars - 1)
-    const lastBeatFill = fill && bar === plan.bars - 1
+    const entering = ctx.arrive && bar === 0
+    const calm = light || entering || (plan.ritardando && bar === plan.bars - 1)
+    const lastBeatFill = (fill && bar === plan.bars - 1) || (entering && !light)
     for (let beat = 0; beat < 4; beat++) {
       const t = b0 + beat * PPQ
       const filled = lastBeatFill && beat === 3

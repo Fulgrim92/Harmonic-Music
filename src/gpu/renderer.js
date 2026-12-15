@@ -643,6 +643,52 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f, @location(1) co
   } else if (k == 8) {
     // The conductor's trail.
     a = exp(-r * r * 8.0) * 0.6;
+  } else if (k == 11) {
+    // A style gate: a ring with the sign of its card. misc.z is the bar's
+    // phase, misc.w the sign (kind of card * 8 + card).
+    let sign = i32(v.misc.w + 0.5);
+    let card = sign % 8;
+    a = exp(-abs(r - 1.0) * 20.0) * 0.9 + 0.1 * exp(-r * r * 1.5);
+    if (sign < 8) {
+      // Pulse: the bar as a circle, a bead on each stroke, lit as it sounds.
+      if (card == 1) { a += 0.5 * exp(-abs(r - 0.45 - 0.12 * sin(v.misc.z * 6.2832)) * 7.0); }
+      for (var i = 0; i < 8; i++) {
+        let off = i % 2 == 1;
+        var big = 0.7;
+        if (card == 1 || (card == 0 && off)) { continue; }
+        if (card == 2 && (i == 1 || i == 5)) { continue; }
+        if (card == 3) { big = select(1.1, 0.5, off); }
+        if (card == 4) { big = select(0.4, 1.2, i == 0 || i == 4); }
+        let late = select(0.0, select(0.0, select(0.02, 0.042, card == 2), card == 2 || card == 4), off);
+        let at = f32(i) / 8.0 + late;
+        let p = 0.62 * vec2f(sin(at * 6.2832), cos(at * 6.2832));
+        let lit = exp(-fract(v.misc.z - at) * 9.0);
+        let q = uv - p;
+        a += big * (0.6 + 1.2 * lit) * exp(-dot(q, q) * 90.0);
+      }
+    } else if (sign < 16) {
+      if (card == 0) {
+        // Orchestra: soft bodies of light.
+        for (var i = 0; i < 3; i++) {
+          let q = uv - 0.32 * vec2f(sin(f32(i) * 2.094 + t * 0.3), cos(f32(i) * 2.094 + t * 0.3));
+          a += 0.45 * exp(-dot(q, q) * 9.0);
+        }
+      } else if (card == 1) {
+        // Combo: small lamps in haze.
+        for (var i = 0; i < 5; i++) {
+          let q = uv - vec2f((f32(i) - 2.0) * 0.28, 0.16 * sin(f32(i) * 2.4 + 0.6));
+          a += exp(-dot(q, q) * 160.0) + 0.16 * exp(-dot(q, q) * 14.0);
+        }
+      } else {
+        // Machine: thin sharp lines.
+        a += select(0.0, 0.8, r < 0.9) * (exp(-abs(fract(uv.y * 3.0 + 0.5) - 0.5) * 34.0) + 0.5 * exp(-abs(uv.x) * 60.0));
+      }
+    } else {
+      // Colour: petals, as many as the chord has voices.
+      let petals = select(select(4.0, 5.0, card == 1), 3.0, card == 0);
+      let edge = 0.62 * (0.45 + 0.55 * abs(cos(0.5 * petals * atan2(uv.x, uv.y))));
+      a += exp(-abs(r - edge) * 24.0) * 0.8 + 0.25 * exp(-r * r * 8.0);
+    }
   } else if (k == 10) {
     // A waiting orchestra section: a soft core in a double ring that breathes
     // in as its cue nears (misc.y = how near).

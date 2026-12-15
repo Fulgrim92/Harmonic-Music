@@ -19,6 +19,11 @@ export const PATCHES = [
 export const ROLES = ['lead', 'counter', 'pad', 'arp', 'bass', 'accent', 'inner', 'perc']
 export const ARTICULATIONS = ['sustain', 'legato', 'marcato', 'staccato', 'pizzicato', 'tremolo']
 
+// A note's articulation field may also carry a seat (1 left, 2 middle, 3 right)
+// in its higher bits: the note then sounds from there, further away. 0 = the
+// instrument's own seat. Used by the gates' leaks.
+export const SEAT_SHIFT = 3
+
 export const PATCH_GLASS_PIANO = 0
 export const PATCH_HARP = 1
 export const PATCH_WARM_PAD = 2

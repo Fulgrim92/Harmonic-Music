@@ -1,4 +1,4 @@
-import { ACTION_CHOSEN, ACTION_STRIDE, KIND_GATE, KIND_SECTION, KIND_CONDUCTOR } from './world.js'
+import { ACTION_CHOSEN, ACTION_STRIDE, KIND_GATE, KIND_STYLE, KIND_SECTION, KIND_CONDUCTOR } from './world.js'
 
 // The tutorial is the first minute of play (design card
 // docs/design-cards/tutorial-and-effects.md). Pure: reads the world, never
@@ -26,6 +26,7 @@ export const CHOICE_CAPTIONS = [
   'Ornament: the star adds flowing figures and arpeggios.',
 ]
 export const GATE_CAPTION = 'A ring: steer through it to journey to the next realm.'
+export const FORK_CAPTION = 'The way forks. Steer toward a ring to hear it, through it to play on in its style, or pass between.'
 const CAPTION_SECONDS = 4.5
 
 // Conducting lessons (docs/design-cards/conducting-lessons.md): the first time a
@@ -47,7 +48,7 @@ export function createTutorial({ active = true, lessons = false } = {}) {
   return {
     active, step: active ? 0 : TUTORIAL_LINES.length, finished: !active,
     stepStart: -1, path: 0, lastX: 0, lastY: 0, baseHarmonies: 0, swellSince: -1,
-    seenChoices: 0, gateExplained: false, caption: null, captionUntil: -Infinity,
+    seenChoices: 0, gateExplained: false, forkExplained: false, caption: null, captionUntil: -Infinity,
     text: null, textId: 0, lastT: -1,
     // Lessons: which one is running, what it watches, and how it went.
     lessons, lessonsDone: !lessons, lesson: LESSON_NONE, lessonMark: 0,
@@ -94,6 +95,17 @@ export function updateTutorial(tut, t, w) {
         tut.gateExplained = true
         tut.caption = GATE_CAPTION
         tut.captionUntil = t + CAPTION_SECONDS + 1.5
+        break
+      }
+    }
+  }
+
+  if (!tut.forkExplained && w.gates > 0) {
+    for (let i = 0; i < w.kind.length; i++) {
+      if (w.kind[i] === KIND_STYLE && w.state[i] === 1) {
+        tut.forkExplained = true
+        tut.caption = FORK_CAPTION
+        tut.captionUntil = t + CAPTION_SECONDS + 2
         break
       }
     }

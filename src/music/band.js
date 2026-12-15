@@ -49,6 +49,24 @@ function comp(pad, pulse, bars) {
   return out
 }
 
+// The transition bar of a Band gate (docs/design-cards/gates.md): the band that
+// leaves holds its harmony one more bar, quietly, under the one that enters.
+const HANDOVER = { orchestra: 'violas', combo: 'epiano', machine: 'synth_pad' }
+export function handOver(plan, functional, from) {
+  const pad = functional.tracks.find((t) => t.role === 'pad')
+  if (!pad) return
+  const patch = HANDOVER[from]
+  const seen = new Set()
+  const notes = []
+  for (const n of pad.notes) {
+    const p = fit(patch, n[2])
+    if (n[0] >= TICKS_PER_BAR || seen.has(`${n[0]}/${p}`)) continue
+    seen.add(`${n[0]}/${p}`)
+    notes.push([n[0], Math.min(n[1], TICKS_PER_BAR - n[0]), p, velClamp(n[3] * 0.75)])
+  }
+  if (notes.length) plan.tracks.push({ role: 'inner', patch, articulation: 'sustain', notes })
+}
+
 // plan: the realized functional plan. ctx: { slotBase, technique, pulse }.
 export function bandArrange(plan, band, ctx) {
   const who = PLAYERS[band]

@@ -1,0 +1,171 @@
+import { PULSES } from './pulse.js'
+import { BANDS } from './band.js'
+import { DIALECTS } from './dialect.js'
+import { rngNext } from './rng.js'
+import { MODES, mod, nearestPcPitch } from './theory.js'
+import { PATCHES, ROLES, ARTICULATIONS, EVENT_STRIDE, SEAT_SHIFT } from '../shared/ids.js'
+
+// Gates (docs/design-cards/gates.md): at the end of a turn the way forks, and
+// each gate swaps one style card. This module decides what the gates offer and
+// what each sounds like while it approaches. Pure: no DOM, no clock, seeded.
+
+// The kinds of card, in the order the world and the shader number them.
+export const CARD_KINDS = ['pulse', 'band', 'dialect']
+export const CARD_VALUES = { pulse: PULSES, band: BANDS, dialect: DIALECTS }
+export const CARD_TITLES = {
+  straight: 'Straight', drift: 'Drift', swing: 'Swing', four: 'Four on the floor', half: 'Half-time',
+  orchestra: 'Orchestra', combo: 'Combo', machine: 'Machine',
+  romantic: 'Romantic', extended: 'Extended', modal: 'Modal',
+}
+// What changed, in one line, when a gate has been passed.
+const CARD_LINES = {
+  straight: 'the beat runs even again.', drift: 'the beat dissolves.', swing: 'the off-beats lean back.',
+  four: 'a kick on every beat.', half: 'the beat takes twice as long.',
+  orchestra: 'the orchestra returns.', combo: 'vibraphone, electric piano and upright bass.', machine: 'synthesizers take over.',
+  romantic: 'the harmony turns warm again.', extended: 'richer, smokier chords.', modal: 'open, floating chords.',
+}
+// The named styles of wave 1 (docs/design-cards/infinite-score.md).
+export const NAMED_STYLES = [
+  { name: 'symphonic', title: 'Symphonic', pulse: 'straight', band: 'orchestra', dialect: 'romantic' },
+  { name: 'ambient', title: 'Ambient', pulse: 'drift', band: 'machine', dialect: 'modal' },
+  { name: 'jazz', title: 'Jazz', pulse: 'swing', band: 'combo', dialect: 'extended' },
+  { name: 'house', title: 'House', pulse: 'four', band: 'machine', dialect: 'modal' },
+  { name: 'lofi', title: 'Lo-fi', pulse: 'half', band: 'combo', dialect: 'extended' },
+]
+
+// The style's name, or its cards that differ from the plain game.
+export function styleTitle(c) {
+  const named = NAMED_STYLES.find((s) => CARD_KINDS.every((k) => s[k] === c[k]))
+  if (named) return named.title
+  return CARD_KINDS.filter((k) => c[k] !== NAMED_STYLES[0][k]).map((k) => CARD_TITLES[c[k]]).join(' + ')
+}
+
+// The line shown when a phrase arrives with a changed card.
+export function arrivalLine(c, kind) {
+  const named = NAMED_STYLES.find((s) => CARD_KINDS.every((k) => s[k] === c[k]))
+  const value = c[kind]
+  return `${named ? named.title + '. ' : ''}${CARD_TITLES[value]}: ${CARD_LINES[value]}`
+}
+
+// Two gates (a Pulse and a Band) or three: one per kind, never the card that
+// is playing, the least heard first, ties and order from the seeded stream.
+// heard: phrases played so far per card value.
+export function gateOffers(now, heard, count, rng) {
+  const out = CARD_KINDS.slice(0, count).map((kind) => {
+    const pool = CARD_VALUES[kind].filter((v) => v !== now[kind])
+    const least = Math.min(...pool.map((v) => heard[v] || 0))
+    const ties = pool.filter((v) => (heard[v] || 0) === least)
+    return { kind, value: ties[Math.floor(rngNext(rng) * ties.length) % ties.length] }
+  })
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(rngNext(rng) * (i + 1)) % (i + 1)
+    const t = out[i]
+    out[i] = out[j]
+    out[j] = t
+  }
+  return out
+}
+
+// ---------- The leak: a gate's card, heard from its side ----------
+
+// Drum strokes per beat of the bar: [tick, patch, velocity]. Velocities are set
+// so that every card leaks about equally loud (measured per card). Onsets are those
+// of the pulse itself (src/music/pulse.js), checked by tests/gates.test.mjs.
+const LEAK_DRUMS = {
+  four: [0, 1, 2, 3].map(() => [[0, 'kick', 70], [240, 'hat_open', 58]]),
+  swing: [0, 1, 2, 3].map((b) => (b % 2 ? [[0, 'ride', 122], [0, 'hat', 96], [320, 'ride', 94]] : [[0, 'ride', 112]])),
+  half: [[[0, 'kick', 100], [0, 'hat', 66]], [[0, 'hat', 60], [280, 'hat', 50]], [[0, 'snare', 92], [0, 'hat', 66]], [[0, 'hat', 60], [280, 'hat', 50]]],
+}
+const LEAK_CHORD = { orchestra: 'harp', combo: 'epiano', machine: 'synth_pluck' }
+const LEAK_PITCH = { kick: 31, snare: 38, hat: 42, hat_open: 46, ride: 51 }
+// Scale steps above the chord's root for each way of spelling it.
+const LEAK_STEPS = { romantic: [0, 2, 4], extended: [0, 2, 4, 6, 8], modal: [0, 1, 4, 7] }
+export const LEAK_MAX = 8 // notes per beat and gate, at most
+const LEAK_ROLE = ROLES.indexOf('accent')
+const leakPatch = (p) => PATCHES.indexOf(p)
+const LEAK_ART = Object.fromEntries(ARTICULATIONS.map((a, i) => [a, i]))
+
+// Gain per card, measured so that all leak about equally loud (the Colour
+// gate's depends on the instrument that spells it, so on the band).
+export const LEAK_GAIN = {
+  straight: 0.95, drift: 0.74, swing: 1.41, four: 0.72, half: 1.01,
+  orchestra: 1.15, combo: 0.64, machine: 0.77,
+  'dialect/orchestra': 1.16, 'dialect/combo': 0.62, 'dialect/machine': 1.06,
+}
+
+function leakNote(out, n, frame, fpt, seat, level, tick, dur, pitch, patch, vel, art) {
+  const o = n * EVENT_STRIDE
+  out[o] = frame + tick * fpt
+  out[o + 1] = dur * fpt
+  out[o + 2] = pitch
+  out[o + 3] = Math.max(0.5, Math.min(127, vel * level))
+  out[o + 4] = leakPatch(patch)
+  out[o + 5] = LEAK_ROLE
+  out[o + 6] = LEAK_ART[art] + (seat << SEAT_SHIFT)
+  return n + 1
+}
+
+// The n-th note of the key counted in scale steps from the root pitch class,
+// at or above `base`; the chord's own root if it is outside the key.
+function stepPitch(rootPc, step, key, base) {
+  const scale = MODES[key.mode]
+  const i = scale.indexOf(mod(rootPc - key.tonicMidi, 12))
+  if (i < 0) return -1
+  const root = base + mod(rootPc - base, 12)
+  return root + scale[(i + step) % 7] + 12 * Math.floor((i + step) / 7) - scale[i]
+}
+
+// Writes one beat of a gate's leak into `out` (events as in shared/ids.js, in
+// frames) and returns the count. offer: { kind, value }; beat 0..3 of the bar
+// at `frame`; seat 1 left, 2 middle, 3 right; level 0..1 scales
+// the velocity field, which a seated note reads as distance; pcs: the sounding
+// chord, root first; key: the plan's tonicMidi and mode; band: who plays now.
+export function leakBeat(out, offer, beat, frame, fpt, seat, level, pcs, key, band) {
+  let n = 0
+  const root = pcs[0]
+  level *= LEAK_GAIN[offer.kind === 'dialect' ? `dialect/${band}` : offer.value]
+  if (offer.kind === 'pulse') {
+    const drums = LEAK_DRUMS[offer.value]
+    if (drums) {
+      for (const [tick, patch, vel] of drums[beat]) n = leakNote(out, n, frame, fpt, seat, level, tick, 100, LEAK_PITCH[patch], patch, vel, 'marcato')
+    } else if (offer.value === 'drift') {
+      // No beat: two long voices.
+      if (beat === 0) {
+        n = leakNote(out, n, frame, fpt, seat, level, 0, 1800, nearestPcPitch(60, [root]), 'choir_ooh', 30, 'sustain')
+        n = leakNote(out, n, frame, fpt, seat, level, 0, 1800, nearestPcPitch(67, pcs), 'choir_ooh', 27, 'sustain')
+      }
+    } else {
+      // Straight: an even plucked bass and chord.
+      n = leakNote(out, n, frame, fpt, seat, level, 0, 300, beat % 2 ? nearestPcPitch(62, pcs) : nearestPcPitch(43, [root]), 'strings_pizz', beat % 2 ? 56 : 70, 'pizzicato')
+    }
+  } else if (offer.kind === 'band') {
+    const hi = nearestPcPitch(76, pcs)
+    const mid = nearestPcPitch(67, pcs)
+    const low = nearestPcPitch(60, pcs)
+    if (offer.value === 'orchestra') {
+      if (beat % 2 === 0) {
+        n = leakNote(out, n, frame, fpt, seat, level, 0, 920, hi, 'violins', 66, 'legato')
+        n = leakNote(out, n, frame, fpt, seat, level, 0, 920, low, 'horn', 54, 'legato')
+      }
+    } else if (offer.value === 'combo') {
+      if (beat % 2 === 0) {
+        n = leakNote(out, n, frame, fpt, seat, level, 0, 420, low, 'epiano', 66, 'marcato')
+        if (mid !== low) n = leakNote(out, n, frame, fpt, seat, level, 0, 420, mid, 'epiano', 62, 'marcato')
+      } else n = leakNote(out, n, frame, fpt, seat, level, 0, 440, hi, 'vibes', 68, 'legato')
+    } else {
+      if (beat === 0) n = leakNote(out, n, frame, fpt, seat, level, 0, 1800, low, 'synth_pad', 72, 'sustain')
+      for (let k = 0; k < 2; k++) n = leakNote(out, n, frame, fpt, seat, level, k * 240, 200, nearestPcPitch(72 + 7 * ((beat + k) % 3), pcs), 'synth_pluck', 60, 'staccato')
+    }
+  } else if (beat % 2 === 0) {
+    // The chord as this colour spells it, rolled upward by the band that plays now.
+    const steps = LEAK_STEPS[offer.value]
+    for (let k = 0; k < steps.length; k++) {
+      let p = stepPitch(root, steps[k], key, 55)
+      if (p < 0) { if (k >= pcs.length) break; p = nearestPcPitch(58 + 5 * k, [pcs[k]]) }
+      // A flat ninth grates against the root: leave it out.
+      if (steps[k] % 7 === 1 && p >= 0 && mod(p - root, 12) === 1) continue
+      n = leakNote(out, n, frame, fpt, seat, level, k * 40, 880 - k * 40, p, LEAK_CHORD[band] || 'harp', band === 'machine' ? 96 : 62, 'legato')
+    }
+  }
+  return n
+}

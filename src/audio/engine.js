@@ -1,5 +1,5 @@
 import { PATCH_PARAMS } from './patches.js'
-import { EVENT_STRIDE, ROLES, ARTICULATIONS, CONTROL_EXPRESSION, CONTROL_SPACE, CONTROL_PLAYER, CONTROL_PRESENCE, ZONE_STRIDE } from '../shared/ids.js'
+import { EVENT_STRIDE, ROLES, ARTICULATIONS, CONTROL_EXPRESSION, CONTROL_SPACE, CONTROL_PLAYER, CONTROL_PRESENCE, ZONE_STRIDE, SEAT_SHIFT } from '../shared/ids.js'
 
 // Pure DSP core, shared by the AudioWorklet and Node offline rendering.
 // Everything is allocated in createEngine; render paths only index typed arrays.
@@ -38,6 +38,13 @@ const K_ADD = 4
 const K_NOISE = 5
 const K_SAMPLE = 6
 const ART_SUSTAIN = 0
+const ART_MASK = (1 << SEAT_SHIFT) - 1
+// Seats a note can ask for (gate leaks): off to one side, and further away.
+const SEAT_PAN = [0, -0.8, 0, 0.8]
+// and scaled evenly: their velocity is a distance (64 = as near as the player),
+// not a softer touch, so every instrument fades alike.
+const SEAT_REVERB = 0.18
+const SEAT_TOUCH = 0.5
 // Recorded instruments sit about 6 dB above the synthesized ones at equal
 // score velocities (measured on the listening pack); this aligns the two.
 const SAMPLE_LEVEL = 0.45
@@ -224,7 +231,7 @@ function pickZone(set, pitch, vel127, art) {
 
 function startSampled(eng, v, slot, pitch, vel, art) {
   const set = eng.smp[eng.vPatch[v]]
-  const k = pickZone(set, pitch, eng.evVel[slot], art)
+  const k = pickZone(set, pitch, eng.evArt[slot] >> SEAT_SHIFT ? 127 * SEAT_TOUCH : eng.evVel[slot], art)
   if (k < 0) return false
   const z = set.zones
   const o = k * ZONE_STRIDE
@@ -390,11 +397,13 @@ function setUnitPartial(eng, i, fk, phase) {
 function startVoice(eng, v, slot) {
   const sr = eng.sampleRate
   const pitch = eng.evPitch[slot]
-  const vel = Math.max(0.01, Math.min(1, eng.evVel[slot] / 127))
+  const far = eng.evArt[slot] >> SEAT_SHIFT
+  const vel = far > 0 ? SEAT_TOUCH : Math.max(0.01, Math.min(1, eng.evVel[slot] / 127))
+  const near = far > 0 ? eng.evVel[slot] / 64 : 1
   const patch = eng.evPatch[slot] < PATCH_PARAMS.length ? eng.evPatch[slot] : 0
   const P = PATCH_PARAMS[patch]
   const kind = KIND[patch]
-  const art = eng.evArt[slot]
+  const art = eng.evArt[slot] & ART_MASK
   const f = P.fixedHz || 440 * Math.pow(2, (pitch - 69) / 12)
   const nyq = Math.min(0.45 * sr, MAX_PARTIAL_HZ)
   const base = v * HMAX
@@ -430,14 +439,15 @@ function startVoice(eng, v, slot) {
   eng.vRelCoef[v] = Math.exp(-6.9078 / (release * sr))
   const seat = P.panSpread !== undefined
   const pos = Math.max(-1, Math.min(1, (pitch - 64) / 30))
-  const pan = Math.max(-1, Math.min(1, seat ? P.pan + pos * P.panSpread : pos * P.pan))
-  const gain = kind === K_ADD || kind === K_NOISE ? P.gain : P.gain * Math.pow(vel, kind === K_MODAL && !P.harmonicPiano ? 1.3 : 1.5)
+  const pan = far > 0 && far < 4 ? SEAT_PAN[far] : Math.max(-1, Math.min(1, seat ? P.pan + pos * P.panSpread : pos * P.pan))
+  const gain = near * (kind === K_ADD || kind === K_NOISE ? P.gain : P.gain * Math.pow(vel, kind === K_MODAL && !P.harmonicPiano ? 1.3 : 1.5))
   eng.vGainL[v] = gain * Math.cos((pan + 1) * Math.PI * 0.25)
   eng.vGainR[v] = gain * Math.sin((pan + 1) * Math.PI * 0.25)
-  eng.vSend[v] = P.reverb
+  const send = far > 0 ? P.reverb + SEAT_REVERB : P.reverb
+  eng.vSend[v] = send
   if (eng.samplesOn && eng.smp[patch] !== null && startSampled(eng, v, slot, pitch, vel, art)) {
-    eng.vSend[v] = P.reverb * 0.7 // the recordings already contain some room
-    const sg = SAMPLE_LEVEL * SAMPLE_ROLE_GAIN[eng.vRole[v]] * (P.sampleGain === undefined ? 1 : P.sampleGain)
+    eng.vSend[v] = send * 0.7 // the recordings already contain some room
+    const sg = near * SAMPLE_LEVEL * SAMPLE_ROLE_GAIN[eng.vRole[v]] * (P.sampleGain === undefined ? 1 : P.sampleGain)
     eng.vGainL[v] = sg * Math.cos((pan + 1) * Math.PI * 0.25)
     eng.vGainR[v] = sg * Math.sin((pan + 1) * Math.PI * 0.25)
     return

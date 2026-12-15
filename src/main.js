@@ -1,12 +1,13 @@
-import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelIntent, requestTravel, cancelTravel, setMood, setAnswer, setSwell, setPulse, setBand, setDialect, saveJourney, INTENTS } from './music/director.js'
+import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelIntent, requestTravel, cancelTravel, setMood, setAnswer, setSwell, setPulse, setBand, setDialect, chooseGate, saveJourney, INTENTS } from './music/director.js'
 import { PULSES } from './music/pulse.js'
 import { BANDS, PLAYER_VOICES } from './music/band.js'
 import { DIALECTS } from './music/dialect.js'
+import { leakBeat, LEAK_MAX, styleTitle, arrivalLine } from './music/gates.js'
 import { RECIPES, RECIPE_IDS, parseAtlas, atlasJson } from './music/recipes.js'
 import { harmonyVoices, paceFor, responsePitch, echoPitch, flourishNotes, FLOURISH_PATCH_NAMES } from './game/flow.js'
 import { createScheduler, scheduleUntil, soundingAt, soundingInto } from './music/scheduler.js'
 import { chordAt } from './music/score.js'
-import { KIND_GATE, createWorld, updateWorld, writeInstances, unproject, ACTION_STRIDE, ACTION_INTENT, ACTION_CANCEL, ACTION_TRAVEL, ACTION_CANCEL_TRAVEL, ACTION_HARMONY, ACTION_PREVIEW, ACTION_CHOSEN, ACTION_SECTION, ACTION_CUE, ACTION_RESPONSE, ACTION_ECHO, ACTION_MILESTONE, KIND_INTENT, KIND_FOUNDATION, KIND_TEXTURE, KIND_ORNAMENT } from './game/world.js'
+import { KIND_GATE, createWorld, updateWorld, writeInstances, unproject, ACTION_STRIDE, ACTION_INTENT, ACTION_CANCEL, ACTION_TRAVEL, ACTION_CANCEL_TRAVEL, ACTION_HARMONY, ACTION_PREVIEW, ACTION_CHOSEN, ACTION_SECTION, ACTION_CUE, ACTION_RESPONSE, ACTION_ECHO, ACTION_MILESTONE, ACTION_PICK, ACTION_LEAK, KIND_INTENT, KIND_FOUNDATION, KIND_TEXTURE, KIND_ORNAMENT } from './game/world.js'
 import { createRenderer, drawFrame, MAX_SPRITES, SPRITE_FLOATS, MAX_SCENERY, SKY_FLOATS, GRADE_FLOATS, MAX_STARS } from './gpu/renderer.js'
 import { createScenery, updateScenery, writeScenery, SCN_FLOATS, REALMS } from './game/scenery.js'
 import { createGfx, updateGfx, gfxRung, pinGfx } from './game/quality.js'
@@ -34,8 +35,8 @@ const SEED = Number(PARAMS.get('seed')) || 1
 const START_FAMILY = FAMILIES[PARAMS.get('family')] ? PARAMS.get('family') : 'lumen'
 const BASELINE = PARAMS.get('baseline') === '1'
 const ENSEMBLE = PARAMS.get('ensemble') === 'brass' ? 'brass' : 'orchestra'
-// The style cards (docs/design-cards/infinite-score.md). Until gates exist they are
-// chosen here (?pulse=, ?band=, ?colour=) or in the Audition panel, where they change with the next phrase.
+// The style cards (docs/design-cards/infinite-score.md). Gates change them in play;
+// a journey can also start with any of them (?pulse=, ?band=, ?colour=) or in the Audition panel, where they change with the next phrase.
 let pulseNow = PULSES.includes(PARAMS.get('pulse')) ? PARAMS.get('pulse') : 'straight'
 let bandNow = BANDS.includes(PARAMS.get('band')) ? PARAMS.get('band') : 'orchestra'
 let dialectNow = DIALECTS.includes(PARAMS.get('colour')) ? PARAMS.get('colour') : 'romantic'
@@ -105,6 +106,7 @@ let sceneHidden = PARAMS.get('audition') === '1'
 let shownPhrase = -1
 const sampleStatus = { state: 'idle', loaded: 0, total: 0 }
 const accentBatch = new Float64Array(EVENT_STRIDE)
+const leakBatch = new Float64Array(LEAK_MAX * EVENT_STRIDE)
 
 // ---------- WebGPU and the world ----------
 
@@ -160,6 +162,8 @@ const JOURNEY_KEY = 'qualia.journey'
 const ATLAS_OFF = PARAMS.get('atlas') === '0'
 const RECIPE_FORCE = RECIPE_IDS.includes(PARAMS.get('recipe')) ? PARAMS.get('recipe') : null
 let announcedPhrase = -1
+// Review aid: ?fork=1 brings the first gates in the second phrase, ?fork=3 three of them (such a journey is not saved).
+const FORK_SOON = PARAMS.get('fork') === '1' || PARAMS.get('fork') === '3'
 
 function loadAtlas() {
   if (ATLAS_OFF) return []
@@ -174,7 +178,7 @@ function rememberDiscovery(id) {
 }
 
 function saveLastJourney() {
-  if (audio === null || audio.director.baseline || ATLAS_OFF || RECIPE_FORCE) return
+  if (audio === null || audio.director.baseline || ATLAS_OFF || RECIPE_FORCE || FORK_SOON) return
   try { localStorage.setItem(JOURNEY_KEY, JSON.stringify(saveJourney(audio.director))) } catch {}
 }
 
@@ -357,6 +361,17 @@ function playerPatches() {
   return PLAYER_PATCHES[sndAt.phrase.info.band] || PLAYER_PATCHES.orchestra
 }
 
+// One beat of a gate's card from its side of the stereo field (src/music/gates.js).
+function playLeak(offer, frame, level, beat) {
+  const a = audio
+  const pcs = soundingChordPcs(frame)
+  if (!pcs || !sndAt.phrase.info.gates) return
+  const gates = sndAt.phrase.info.gates
+  const seat = offer === 0 ? 1 : offer === gates.length - 1 ? 3 : 2
+  const n = leakBeat(leakBatch, gates[offer], beat, Math.max(frame, a.ctx.currentTime * a.sr + 64), sndAt.fpt, seat, level, pcs, sndAt.phrase.plan, sndAt.phrase.info.band)
+  a.node.port.postMessage({ type: 'events', events: leakBatch, count: n })
+}
+
 // Preview voice per being: what it will bring, sounding before you reach it.
 const PREVIEW = [[PATCHES.indexOf('timpani'), 45, 0.9], [PATCHES.indexOf('harp'), 67, 0.9], [PATCHES.indexOf('celesta'), 84, 0.6], [PATCHES.indexOf('glockenspiel'), 91, 0.8]]
 
@@ -441,6 +456,11 @@ function handleWorldActions(heardSeconds) {
         const pitch = kind === KIND_FOUNDATION ? nearestPcPitch(target, [pcs[0]]) : nearestPcPitch(target, pcs)
         scheduleNote(frame, pitch, patch, acts[o + 3], seconds, ART_MARCATO)
       }
+    } else if (type === ACTION_LEAK) {
+      playLeak(acts[o + 2], acts[o + 1], acts[o + 3], acts[o + 4])
+    } else if (type === ACTION_PICK) {
+      chooseGate(d, acts[o + 1])
+      if (acts[o + 1] >= 0 && navigator.vibrate) navigator.vibrate(8)
     } else if (type === ACTION_CHOSEN) {
       pushOnset(heardSeconds, 1)
       if (navigator.vibrate) navigator.vibrate(20)
@@ -487,6 +507,11 @@ async function startAudio() {
   await ctx.resume()
   const sr = ctx.sampleRate
   const director = BASELINE ? createBaselineDirector({ seed: SEED, family: START_FAMILY, ensemble: ENSEMBLE }) : createDirector({ seed: SEED, family: START_FAMILY, ensemble: ENSEMBLE, atlas: loadAtlas(), recipe: RECIPE_FORCE, pulse: pulseNow, band: bandNow, dialect: dialectNow })
+  if (FORK_SOON && !BASELINE) {
+    director.queue = ['Aq', 'C~']
+    director.turnPhrases = 9
+    if (PARAMS.get('fork') === '3') director.turns = 1
+  }
   const plans = []
   const source = () => {
     const c = nextFrom(director)
@@ -696,7 +721,12 @@ function updateNowPlaying() {
     shownPhrase = info.index
     const fam = FAMILIES[info.family]
     const slotName = { Aq: 'theme', Aa: 'answer', B: 'contrast', R: 'reprise', C: 'breath', Dev: 'development', T: 'crossing', baseline: 'random baseline' }[info.slot.replace('~', '')] || info.slot
-    ui.now.textContent = `${fam.name} · ${slotName}${info.slot.endsWith('~') ? ' (varied)' : ''}`
+    const style = info.pulse ? styleTitle(info) : 'Symphonic'
+    ui.now.textContent = `${fam.name} · ${slotName}${info.slot.endsWith('~') ? ' (varied)' : ''}${style !== 'Symphonic' ? ' · ' + style : ''}`
+    if (info.arrive && tutorial !== null) announce(tutorial, now / audio.sr, arrivalLine(info, info.arrive))
+    // The rest at the end of a turn is the natural place to stop: the journey is saved there.
+    if (info.gates) saveLastJourney()
+    syncCards()
     renderConductor()
     if (!ui.audition.classList.contains('hidden')) renderAudition(snd)
   }
@@ -727,6 +757,15 @@ function renderAudition(snd) {
   } else lines.push('BASELINE: scale-constrained random notes and chords, same instruments')
   lines.push(`seed ${SEED}  ensemble ${ENSEMBLE === 'brass' ? 'brass band' : 'orchestra'}`, `pulse ${pulseNow}  band ${bandNow}  colour ${dialectNow}`)
   ui.auditionInfo.textContent = lines.join('\n')
+}
+
+// The Audition menus follow the cards that gates have changed.
+function syncCards() {
+  const d = audio.director
+  if (d.baseline) return
+  ui.pulse.value = pulseNow = d.pulse
+  ui.band.value = bandNow = d.band
+  ui.colour.value = dialectNow = d.dialect
 }
 
 function buildAuditionControls() {

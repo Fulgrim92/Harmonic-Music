@@ -678,3 +678,22 @@ Details: [review packet](docs/reviews/2026-12-15-bands-and-colours.md), [design 
 **Measured (desktop):** 281 tests; audio check 140 pass, 0 warn, 0 fail; 265,500 bytes minified (259.28 KiB).
 
 **Unverified:** all listening; the Poco. Known: the ii-V split fires in 2% of phrases, and Modal is mild on themes that already use ninths.
+
+## 2026-12-15 — Gates and turns (Infinite Score, increment 3)
+
+Details: [review packet](docs/reviews/2026-12-15-gates.md), [design card](docs/design-cards/gates.md).
+
+**Director:** "Yes, start the gates".
+
+**Decisions**
+
+- A turn ends in the existing connective phrase, which becomes a full rest with a fork of two, later three gates. Each gate swaps one card; passing between changes nothing and leaves the journey bit-identical.
+- Offers: the least heard cards first, from a seeded stream, until leaning exists.
+- Gates are heard before they are reached: two bars of their card from their side. Engine: notes can carry a seat; a seated note is attenuated evenly instead of played softer, because instruments react very differently to soft playing.
+- **Deviation from the parent design:** a Pulse's tempo feel glides over up to three phrases (at most 4% each; more phrases when moving between extremes) instead of ramping inside the transition bar, which would pull the bar grid that cues and previews use.
+- Validator: track limit 22 → 23 for the band handing over.
+- Review aids: `?fork=1`, `?fork=3`.
+
+**Measured (desktop):** 291 tests; audio check on Lumen 156 pass, 0 warn, 0 fail; 277,761 bytes minified (271.25 KiB).
+
+**Unverified:** listening, readability of the signs, play feel, the Poco. **Open:** the audio check's melody pitch reading is unreliable with the recorded orchestra in River and Vault (there before this increment).

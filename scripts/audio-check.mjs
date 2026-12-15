@@ -9,7 +9,7 @@ import { parseArgs } from 'node:util'
 import { ROOT } from './lib/build-html.mjs'
 import { PULSES } from '../src/music/pulse.js'
 import { STYLES } from './lib/styles.mjs'
-import { kitChecks, drumChecks, leadChecks, mixChecks, KIT } from './lib/audio-checks.mjs'
+import { gateChecks, leakLevels, kitChecks, drumChecks, leadChecks, mixChecks, KIT } from './lib/audio-checks.mjs'
 import { spectrogramPng } from './lib/audio-analysis.mjs'
 
 const { values } = parseArgs({ options: { family: { type: 'string', default: 'lumen' }, samples: { type: 'string', default: 'auto' }, seconds: { type: 'string', default: '40' } } })
@@ -68,6 +68,16 @@ for (const { name, pulse, band, dialect } of STYLES) {
   const from = Math.round(beat * 16)
   const to = Math.round(beat * 24)
   if (to < mix.passage.frames) picture(`style-${name}-mix.png`, spectrogramPng(mix.passage.mono, sr, { from, to, marks: Array.from({ length: 9 }, (_, k) => from + k * beat) }), `${name}, full mix, bars 5 and 6`)
+}
+
+// Gates (docs/design-cards/gates.md): one of each kind; Colour comes with the second fork.
+table('Gates: what they leak', leakLevels(opts.samples).rows)
+for (const [kind, fork] of [['pulse', 0], ['band', 0], ['dialect', 1]]) {
+  const g = gateChecks(kind, { ...opts, fork })
+  table(`Gate: ${kind}`, g.rows)
+  const from = Math.round((g.at.from + 4 * g.at.beat) * g.sampleRate)
+  const to = Math.min(g.mono.length, from + Math.round(20 * g.at.beat * g.sampleRate))
+  picture(`gate-${kind}.png`, spectrogramPng(g.mono, g.sampleRate, { from, to, marks: [from + 8 * g.at.beat * g.sampleRate, g.at.to * g.sampleRate] }), `${kind} gate: two bars of leaks, the quiet cadence bar, then the new card (marks: leaks end, new phrase)`)
 }
 
 const count = (s) => all.filter((r) => r.status === s).length

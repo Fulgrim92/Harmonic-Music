@@ -4,6 +4,9 @@
 // Rows are { check, value, expect, status } with status PASS, WARN or FAIL.
 // FAIL = the audio contradicts the score or is defective. WARN = outside the
 // typical range for that kind of sound; a person should listen.
+import { gatePlayer, forkTimes } from './player.mjs'
+import { installPack, packAvailable } from './samples-node.mjs'
+import { CARD_KINDS, CARD_VALUES, leakBeat, LEAK_MAX } from '../../src/music/gates.js'
 import { runOffline } from './offline.mjs'
 import { createEngine, enqueueEvents, renderBlock } from '../../src/audio/engine.js'
 import { PATCHES, ROLES, EVENT_STRIDE } from '../../src/shared/ids.js'
@@ -194,6 +197,64 @@ export function mixChecks(pulse, opts = {}, reference = null) {
     rows.push(row(`${opts.name || pulse}: drums against everything else`, `${fmt(gap)} dB`, 'between -18 and -3 dB', within(gap, -18, -3) ? 'PASS' : 'WARN'))
   }
   return { rows, passage: full, rmsDb: d.rmsDb, level }
+}
+
+// Do all cards leak equally loud? One bar pair each, at the same distance.
+export function leakLevels(samples = 'auto') {
+  const sr = 48000
+  const fpt = (sr * 60) / (72 * 480)
+  const levels = []
+  for (const kind of CARD_KINDS) for (const value of CARD_VALUES[kind]) for (const band of kind === 'dialect' ? CARD_VALUES.band : ['orchestra']) {
+    const eng = createEngine(sr)
+    if (samples !== 'off' && packAvailable()) installPack(eng)
+    const out = new Float64Array(LEAK_MAX * EVENT_STRIDE)
+    for (let b = 0; b < 8; b++) enqueueEvents(eng, out, leakBeat(out, { kind, value }, b % 4, 100 + b * 480 * fpt, fpt, 2, 0.6, [3, 7, 10], { tonicMidi: 63, mode: 'major' }, band))
+    const L = new Float32Array(128)
+    const R = new Float32Array(128)
+    let e = 0
+    let n = 0
+    for (let f = 0; f < 3840 * fpt; f += 128) {
+      renderBlock(eng, f, L, R, 128)
+      for (let i = 0; i < 128; i++) { e += (L[i] ** 2 + R[i] ** 2) / 2; n++ }
+    }
+    levels.push({ name: kind === 'dialect' ? `${value} (${band})` : value, db: 10 * Math.log10(e / n) })
+  }
+  levels.sort((a, b) => a.db - b.db)
+  const [lo, hi] = [levels[0], levels[levels.length - 1]]
+  return { rows: [row('all cards leak equally loud', `${lo.name} ${fmt(lo.db)} to ${hi.name} ${fmt(hi.db)} dBFS`, 'within 4 dB of each other', hi.db - lo.db <= 4 ? 'PASS' : 'WARN')] }
+}
+
+// A gate, heard: the leaks' level under the music, and the passage into the new card.
+export function gateChecks(kind, opts = {}) {
+  const rows = []
+  const run = (leaks, seconds) => runOffline({ seed: opts.seed || 1, family: opts.family || 'lumen', samples: opts.samples || 'off', autoTravel: false, seconds, collect: true, leaks, steer: gatePlayer(kind, opts.fork || 0) })
+  const plan = runOffline({ seed: opts.seed || 1, family: opts.family || 'lumen', autoTravel: false, seconds: opts.fork ? 420 : 180, render: false, steer: gatePlayer(kind, opts.fork || 0) })
+  const at = forkTimes(plan.phrases, opts.fork || 0)
+  const seconds = at.to + 16
+  const on = run(true, seconds)
+  const off = run(false, seconds)
+  const alone = run('only', seconds) // not on minus off: the engine's random phases differ between renders
+  const sr = on.sampleRate
+  const a = Math.round((at.from + 4 * at.beat) * sr)
+  const b = Math.round((at.from + 12 * at.beat) * sr)
+  let music = 0
+  let leak = 0
+  for (let i = a; i < b; i++) {
+    music += off.left[i] ** 2 + off.right[i] ** 2
+    leak += alone.left[i] ** 2 + alone.right[i] ** 2
+  }
+  const gap = 10 * Math.log10(leak / music)
+  rows.push(row(`${kind} gate: leaks against the music, two bars`, `${fmt(gap)} dB`, 'between -18 and -3 dB', within(gap, -18, -3) ? 'PASS' : 'WARN'))
+  const tail = Math.round(Math.max(0, at.from - 2) * sr)
+  const d = defects(on.left.subarray(tail), on.right.subarray(tail), sr)
+  rows.push(row(`${kind} gate: no clipping or clicks through the gate`, `${d.clipped} clipped, peak ${fmt(d.peakDb)} dBFS, largest step ${fmt(d.maxStep, 3)}`, 'none; under -1 dBFS; under 0.5', d.clipped || d.peakDb > -1 || d.maxStep >= 0.5 ? 'FAIL' : 'PASS'))
+  rows.push(row(`${kind} gate: no silence across the change`, `longest ${fmt(d.longestSilence)} s`, 'under 1.5 s', d.longestSilence < 1.5 ? 'PASS' : 'FAIL'))
+  rows.push(row(`${kind} gate: voices and late events`, `at most ${on.stats.maxActive} voices, stolen ${on.stats.stolen}, late ${on.stats.late}`, 'none late', on.stats.late === 0 ? 'PASS' : 'FAIL'))
+  const next = on.phrases[at.index + 1].info
+  rows.push(row(`${kind} gate: the next phrase plays the new card`, `${next.arrive}: ${next[kind]}`, kind, next.arrive === kind ? 'PASS' : 'FAIL'))
+  const mono = new Float32Array(on.frames)
+  for (let i = 0; i < on.frames; i++) mono[i] = (on.left[i] + on.right[i]) * 0.5
+  return { rows, mono, sampleRate: sr, at, stats: on.stats }
 }
 
 export { peakOf }

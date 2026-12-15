@@ -1,6 +1,7 @@
 import { createRng, rngNext } from '../music/rng.js'
 import { PATCHES, ROLES, EVENT_STRIDE } from '../shared/ids.js'
 import { TICKS_PER_BAR } from '../music/transport.js'
+import { CARD_KINDS, CARD_VALUES } from '../music/gates.js'
 import { easeFlow, moodAfterCatch, moodAfterMiss, moodIdle, stepChallenge, moteGap, moteSpread, COUNTER_CHALLENGE } from './flow.js'
 
 // The playable world (design card docs/design-cards/conducting-the-world.md).
@@ -22,6 +23,7 @@ export const KIND_SPARK = 6
 export const KIND_RIPPLE = 7
 export const KIND_TRAIL = 8
 export const KIND_SECTION = 10 // a waiting orchestra section (cue it)
+export const KIND_STYLE = 11 // a style gate at the end of a turn
 export const KIND_INTENT = ['foundation', 'texture', 'ornament']
 
 export const ACTION_INTENT = 1 // [type, kind]
@@ -30,13 +32,16 @@ export const ACTION_TRAVEL = 3 // [type]
 export const ACTION_CANCEL_TRAVEL = 4 // [type]
 export const ACTION_HARMONY = 5 // [type, frame, melodyPitch, accuracy + 2 if met from below, seconds to hold]
 export const ACTION_PREVIEW = 6 // [type, frame, kind, velocity]
-export const ACTION_CHOSEN = 7 // [type, kind] (the being reached the player)
+export const ACTION_CHOSEN = 7 // [type, kind, offer] (the being reached the player)
 // Conducting play (docs/design-cards/conducting-play.md)
 export const ACTION_SECTION = 8 // [type, frame, role, presence]: set a section's presence
 export const ACTION_CUE = 9 // [type, frame, role, accuracy or -1 for the soft self-entry]
 export const ACTION_RESPONSE = 10 // [type, frame, height, frames]: a note the player plays
 export const ACTION_ECHO = 11 // [type, frame, height]: the orchestra answers
 export const ACTION_MILESTONE = 12 // [type, frame, streak, flourish (0..2, or 3 for a new best)]
+// Gates (docs/design-cards/gates.md)
+export const ACTION_PICK = 13 // [type, offer or -1]: the gate the light is steering through
+export const ACTION_LEAK = 14 // [type, frame, offer, level, beat]: one beat of a gate's card, from its side
 export const ACTION_STRIDE = 5
 export const RECIPE_COUNTERPOINT = 0
 export const RECIPE_MIRROR = 1
@@ -66,6 +71,11 @@ const BURST_SECONDS = 0.7
 const LANES = [-0.64, 0, 0.64]
 const KIND_HEIGHT = [-0.55, 0.05, 0.6]
 const GATE_POS = [0, -0.92]
+// Style gates: where two or three of them stand (x, y), left to right, clear of
+// the light's home so an idle player passes between them. They rise on bar 2
+// and are heard for GATE_LEAK_BARS bars.
+export const STYLE_GATES = [[[-0.55, 0.1], [0.55, 0.1]], [[-0.66, 0], [0, 0.5], [0.66, 0]]]
+const GATE_LEAK_BARS = 2
 const TRAIL_N = 10
 const TRAIL_STEP = 0.035 // seconds between trail samples
 const SPARK_N = 48
@@ -118,6 +128,9 @@ export function createWorld({ seed = 1, sampleRate = 48000 } = {}) {
     inGroup: new Uint8Array(MAX_E),
     // The current choice group.
     gBoundary: -1, gArrive: 0, gTarget: -1, gResolved: true, gPreviewFrame: -1, groups: 0,
+    // The fork of the sounding phrase: how many style gates (0 = none), the sign
+    // each shows (card kind * 8 + card), and the bar clock their signs turn with.
+    gates: 0, gateSign: new Uint8Array(3), gateStart: 0, gateBar: 1,
     lastPhraseStart: -1, lastMoteFrame: -Infinity, moteCount: 0,
     // Discovery recipe of the sounding phrase (docs/design-cards/discovery-recipes.md):
     // RECIPE_* or -1, its frames, and the opening's 0..1 (read by the sky).
@@ -276,7 +289,15 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
       for (let e = 0; e < c.eventCount && !hasCounter; e++) if (c.events[e * EVENT_STRIDE + 5] === counterRole && c.events[e * EVENT_STRIDE + 4] < PATCHES.length) hasCounter = true
       if (!hasCounter) counterRole = ROLES.indexOf('arp')
       const altGap = Math.max(0.45, gap * 2.5)
-      const respFrom = startResponse(w, S, boundary, barFrames, bars, deliberate)
+      // At a fork nothing else is asked: no section waits and no bar is given away.
+      w.gates = c.info && c.info.gates ? c.info.gates.length : 0
+      w.gateStart = S
+      w.gateBar = barFrames
+      for (let k = 0; k < w.gates; k++) {
+        const g = c.info.gates[k]
+        w.gateSign[k] = CARD_KINDS.indexOf(g.kind) * 8 + CARD_VALUES[g.kind].indexOf(g.value)
+      }
+      const respFrom = w.gates ? Infinity : startResponse(w, S, boundary, barFrames, bars, deliberate)
       // Breathing form: connective and transition phrases rest (no path); a
       // contrast carries a path only in its first half; the path always ends
       // before the beings arrive, so choosing never competes with gliding.
@@ -304,8 +325,25 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
       startSection(w, c, S, barFrames, bars, fpt)
     }
 
+    // The fork: style gates rise just before bar 2 (so its first beat is heard) and stand in for the beings.
+    if (w.gates && w.gBoundary !== boundary && now >= S + barFrames - 0.25 * sr && boundary - now > (LOCK_SECONDS + 0.4) * sr) {
+      w.gBoundary = boundary
+      w.gArrive = boundary - LOCK_SECONDS * sr
+      w.gTarget = -1
+      w.gResolved = false
+      w.gPreviewFrame = -1
+      w.groups++
+      for (let i = 0; i < MAX_E; i++) w.inGroup[i] = 0
+      const at = STYLE_GATES[w.gates - 2]
+      for (let k = 0; k < w.gates; k++) {
+        const i = spawnEntity(w, KIND_STYLE, at[k][0], at[k][1], now, w.gArrive, k)
+        if (i >= 0) w.inGroup[i] = 1
+      }
+    }
+    if (w.gates && !w.gResolved) leakGates(w, S, barFrames, ahead, deliberate)
+
     // A choice group rises two bars before the boundary.
-    if (w.gBoundary !== boundary && now >= boundary - GROUP_LEAD_BARS * barFrames && boundary - now > (LOCK_SECONDS + 0.4) * sr) {
+    if (!w.gates && w.gBoundary !== boundary && now >= boundary - GROUP_LEAD_BARS * barFrames && boundary - now > (LOCK_SECONDS + 0.4) * sr) {
       w.gBoundary = boundary
       w.gArrive = boundary - LOCK_SECONDS * sr
       w.gTarget = -1
@@ -333,7 +371,7 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
     }
 
     // Previews: each being sounds on every bar line while it approaches.
-    if (!w.gResolved) {
+    if (!w.gates && !w.gResolved) {
       const nextBar = S + Math.ceil((ahead - S) / barFrames) * barFrames
       if (nextBar > ahead && nextBar - ahead < 0.15 * sr && nextBar < w.gArrive && nextBar !== w.gPreviewFrame) {
         w.gPreviewFrame = nextBar
@@ -360,8 +398,9 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
       }
       if (best !== w.gTarget) {
         const prev = w.gTarget
-        if (prev >= 0) emit(w, w.kind[prev] === KIND_GATE ? ACTION_CANCEL_TRAVEL : ACTION_CANCEL, w.kind[prev])
-        if (best >= 0) emit(w, w.kind[best] === KIND_GATE ? ACTION_TRAVEL : ACTION_INTENT, w.kind[best])
+        if (w.gates) emit(w, ACTION_PICK, best >= 0 ? w.pitch[best] : -1)
+        else if (prev >= 0) emit(w, w.kind[prev] === KIND_GATE ? ACTION_CANCEL_TRAVEL : ACTION_CANCEL, w.kind[prev])
+        if (!w.gates && best >= 0) emit(w, w.kind[best] === KIND_GATE ? ACTION_TRAVEL : ACTION_INTENT, w.kind[best])
         w.gTarget = best
       }
     }
@@ -371,7 +410,7 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
         if (!w.inGroup[i] || w.state[i] !== 1) continue
         if (i === w.gTarget) {
           w.state[i] = 2
-          emit(w, ACTION_CHOSEN, w.kind[i])
+          emit(w, ACTION_CHOSEN, w.kind[i], w.pitch[i])
           w.stats.chosen++
           for (let k = 0; k < SPARKS_PER_CHOICE; k++) {
             const j = w.spHead
@@ -527,7 +566,7 @@ function startSection(w, c, S, barFrames, bars, fpt) {
 }
 
 function pickSection(w, c, S, barFrames, bars) {
-  if (bars < 3) return
+  if (bars < 3 || w.gates) return
   for (let k = 0; k < CUE_ROLES.length; k++) {
     const idx = (w.phrases + k) % CUE_ROLES.length
     const role = ROLES.indexOf(CUE_ROLES[idx])
@@ -545,6 +584,22 @@ function pickSection(w, c, S, barFrames, bars) {
     w.secCued = 0
     emit(w, ACTION_SECTION, S, role, 0.25)
     return
+  }
+}
+
+// Each gate sounds its card on every beat of two bars, just ahead of the audio
+// clock. Louder as it nears, and clearest where the player's light is.
+function leakGates(w, S, barFrames, ahead, deliberate) {
+  const beat = barFrames / 4
+  const k = Math.ceil((ahead - S) / beat)
+  const F = S + k * beat
+  if (k < 4 || k >= 4 * (1 + GATE_LEAK_BARS) || F <= ahead || F - ahead >= 0.15 * w.sr || F === w.gPreviewFrame) return
+  w.gPreviewFrame = F
+  for (let i = 0; i < MAX_E; i++) {
+    if (!w.inGroup[i] || w.state[i] !== 1) continue
+    const near = Math.max(0, 1 - Math.hypot(w.cx - w.x[i], w.cy - w.y[i]) / 0.9)
+    const focus = deliberate ? 0.4 + 0.6 * near : 0.6
+    emit(w, ACTION_LEAK, F, w.pitch[i], (w.gates === 3 ? 0.75 : 0.9) * focus * (0.65 + 0.35 * (1 - (w.arrive[i] - F) / w.span[i])), k % 4)
   }
 }
 
@@ -688,7 +743,7 @@ export function writeInstances(w, now, out, maxInstances, palette, time) {
       let d = (w.arrive[i] - now) / w.span[i]
       if ((pass === 0) !== d > 0.4) continue
       const k = w.kind[i]
-      let size = k === KIND_MOTE ? 0.045 : k === KIND_GATE ? 0.3 : 0.2
+      let size = k === KIND_MOTE ? 0.045 : k === KIND_GATE ? 0.3 : k === KIND_STYLE ? 0.21 : 0.2
       let alpha = Math.min(1, (now - w.spawn[i]) / (0.3 * sr)) * Math.min(1, (1 - d) / 0.15)
       let y = w.y[i]
       let grey = 0
@@ -705,12 +760,15 @@ export function writeInstances(w, now, out, maxInstances, palette, time) {
       if (alpha <= 0.002) continue
       const hl = i === w.gTarget && !w.gResolved ? 1 : (w.emphasis >> k) & 1 ? 0.6 : 0
       // Counter-melody lights take the ornament colour.
-      const pk = k === KIND_MOTE && w.alt[i] ? KIND_ORNAMENT : k
+      // A style gate takes the colour of its kind of card; its sign turns with the bar.
+      const sign = k === KIND_STYLE ? w.gateSign[w.pitch[i]] : 0
+      const pk = k === KIND_STYLE ? sign >> 3 : k === KIND_MOTE && w.alt[i] ? KIND_ORNAMENT : k
       const r = palette[pk * 3]
       const g = palette[pk * 3 + 1]
       const b = palette[pk * 3 + 2]
       const lum = 0.3 * r + 0.59 * g + 0.11 * b
-      n = putInstance(out, n, maxInstances, w.x[i], y, d, size, k, r + (lum * 0.6 - r) * grey, g + (lum * 0.6 - g) * grey, b + (lum * 0.6 - b) * grey, alpha, hl, time)
+      n = putInstance(out, n, maxInstances, w.x[i], y, d, size, k, r + (lum * 0.6 - r) * grey, g + (lum * 0.6 - g) * grey, b + (lum * 0.6 - b) * grey, alpha, hl, k === KIND_STYLE ? (((now - w.gateStart) / w.gateBar) % 1 + 1) % 1 : time)
+      if (k === KIND_STYLE && n > 0) out[(n - 1) * 12 + 11] = sign
     }
   }
   // Ripples of touched notes, on their own note frames.
