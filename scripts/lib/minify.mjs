@@ -1,5 +1,6 @@
 // Dev-only minifier for the build (design card docs/design-cards/performance-tiers.md).
-// Node built-ins only. It removes comments and whitespace; it never renames.
+// Node built-ins only. It removes comments and whitespace; it never renames:
+// compact.mjs does, on top of this lexer.
 //   JS:   a small lexer (strings, templates with nested ${}, regex literals,
 //         comments). Tokens are re-joined with a space only where two tokens
 //         would otherwise merge, and a line break is kept wherever automatic
@@ -123,7 +124,8 @@ export function lex(src, start = 0, untilBrace = false) {
         depth--
       }
     }
-    const op = PUNCT.find((o) => src.startsWith(o, i)) || c
+    // a?.5:b is a conditional, not optional chaining.
+    const op = PUNCT.find((o) => src.startsWith(o, i) && !(o === '?.' && /\d/.test(src[i + 2] || ''))) || c
     push({ t: 'punct', v: op })
     i += op.length
   }
@@ -141,7 +143,7 @@ function tokenText(tok) {
   return s + '`'
 }
 
-function needsSpace(a, b) {
+export function needsSpace(a, b) {
   const x = a[a.length - 1]
   const y = b[0]
   if (WORD.test(x) && WORD.test(y)) return true
