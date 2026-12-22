@@ -18,6 +18,17 @@ export function zonesToArray(zones, scale) {
   return out
 }
 
+// The pitch each recorded kettledrum really sounds, by the whole-semitone root
+// the pack gives it. The pack's automatic pitch detection was up to 1.6
+// semitones off: a kettledrum's overtones are not harmonic. Measured from the
+// strongest low partial of each recording (docs/reviews/2026-12-22-timpani.md).
+export const TIMPANI_PITCH = { 42: 41.46, 46: 46.78, 49: 49.5, 52: 52.44, 53: 54.6 }
+
+// A patch's zones from the manifest, with the timpani in tune.
+export function tunedZones(name, zones) {
+  return name === 'timpani' ? zones.map((z) => ({ ...z, root: TIMPANI_PITCH[z.root] ?? z.root })) : zones
+}
+
 export const STORE_RATE = 32000 // decoded samples are kept as 16-bit at this rate to save memory
 
 // Float32 at `from` Hz to Int16 at `to` Hz: a 2-pole low-pass below the new
@@ -91,7 +102,7 @@ export async function loadSamplePack(ctx, port, baseUrl, onProgress, only = null
       const buf = await (await fetch(baseUrl + inst.file, { cache: 'force-cache' })).arrayBuffer()
       const audio = await ctx.decodeAudioData(buf)
       const data = await runSliced(storeSteps(audio.getChannelData(0), ctx.sampleRate, STORE_RATE))
-      const zones = zonesToArray(inst.zones, STORE_RATE / manifest.sampleRate)
+      const zones = zonesToArray(tunedZones(name, inst.zones), STORE_RATE / manifest.sampleRate)
       port.postMessage({ type: 'samples', patch: PATCHES.indexOf(name), data, zones, rate: STORE_RATE }, [data.buffer, zones.buffer])
       loaded++
     } catch (err) {

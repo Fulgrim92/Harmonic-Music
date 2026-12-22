@@ -181,6 +181,8 @@ function assignPitches(src, raw) {
       return m && chart.has(Number(m[1])) ? { ...x, root: chart.get(Number(m[1])) } : null
     }).filter(Boolean)
   }
+  // These roots are only rough; the loader corrects them (TIMPANI_PITCH in
+  // src/audio/sample-loader.js). Change both together.
   if (src.pitch === 'drum') {
     const drums = new Map()
     for (const x of raw) {

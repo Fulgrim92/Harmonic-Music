@@ -1,5 +1,5 @@
 import { TICKS_PER_BAR, PPQ } from './transport.js'
-import { pcAtOrAbove, mod } from './theory.js'
+import { pcAtOrAbove, symbolRoot } from './theory.js'
 
 // Orchestration: turns the arranger's functional lines (lead, counter, pad, arp,
 // bass) into sections of the orchestra, by realm palette and intensity tier.
@@ -315,12 +315,13 @@ export function orchestrate(plan, ctx) {
   const rootAt = (tick) => {
     let c = plan.chords[0]
     for (const ch of plan.chords) if (ch.bar * TICKS_PER_BAR + (ch.beat || 0) * PPQ <= tick) c = ch
-    return mod(c.pitches[0], 12)
+    return symbolRoot(c.symbol)
   }
-  const timp = (tick) => pcAtOrAbove(rootAt(tick), 40) > 55 ? pcAtOrAbove(rootAt(tick), 40) - 12 : pcAtOrAbove(rootAt(tick), 40)
+  // Every stroke asks again, so a roll follows a chord change under it.
+  const timp = (tick) => pcAtOrAbove(rootAt(tick), RANGES.timpani[0])
   if (tier >= 1 && ['R', 'Aa'].includes(ctx.slotBase)) {
     const rollStart = 2 * TICKS_PER_BAR + TICKS_PER_BAR / 2
-    for (let t = rollStart, k = 0; t < 3 * TICKS_PER_BAR; t += 120, k++) perc.push(['timpani', t, 110, timp(rollStart), 40 + k * 6, 'marcato'])
+    for (let t = rollStart, k = 0; t < 3 * TICKS_PER_BAR; t += 120, k++) perc.push(['timpani', t, 110, timp(t), 40 + k * 6, 'marcato'])
     perc.push(['timpani', 3 * TICKS_PER_BAR, 900, timp(3 * TICKS_PER_BAR), 92, 'marcato'])
     if (ctx.familyId === 'vault' && tier === 2) perc.push(['bass_drum', 3 * TICKS_PER_BAR, 900, 36, 64, 'marcato'])
   }
@@ -332,7 +333,7 @@ export function orchestrate(plan, ctx) {
   // Film transition techniques (src/music/emotion.js).
   if (ctx.technique === 'riser') {
     const roll = 3 * TICKS_PER_BAR
-    for (let t = roll, k = 0; t < 4 * TICKS_PER_BAR; t += 120, k++) perc.push(['timpani', t, 110, timp(roll), 34 + k * 5, 'marcato'])
+    for (let t = roll, k = 0; t < 4 * TICKS_PER_BAR; t += 120, k++) perc.push(['timpani', t, 110, timp(t), 34 + k * 5, 'marcato'])
     if (!perc.some((x) => x[0] === 'cymbal')) perc.push(['cymbal', 3 * TICKS_PER_BAR, TICKS_PER_BAR, 60, 70, 'tremolo'])
   }
   if (ctx.technique === 'hit') {

@@ -810,6 +810,24 @@ Details: [review packet](docs/reviews/2026-12-22-the-turn.md) (third pass), [des
 
 **Unverified:** everything on a real phone; listening, comfort, the look.
 
+## 2026-12-22 — The timpani: on the root, and in tune
+
+Details: [review packet](docs/reviews/2026-12-22-timpani.md).
+
+**Director:** yes to fixing "the timpani often don't play the root note of the chord".
+
+**Decisions**
+
+- The root comes from the chord symbol, never from a plan's sorted pitches. The chord timeline now carries it (`root`).
+- A roll follows a chord change under it instead of holding its first note.
+- The recorded drums were also mistuned by 40 to 85 cents in the range used. Corrected when the pack loads, not in the pack: the source recordings are only on the director's machine, and the published files stay valid.
+
+**Measured (desktop):** 352 tests; audio check on Lumen 239 pass, 3 warn, 0 fail; recorded timpani within 5 cents; all other notes identical over 2,160 phrases; 368,677 bytes minified.
+
+**Found, not fixed:** gates leak their bass and colour chord from the wrong root in the same way (`leakBeat`, `src/music/gates.js`).
+
+**Unverified:** listening; cue and preview notes in a browser (taps were checked).
+
 ## 2026-12-22 — Phone speed
 
 Details: [review packet](docs/reviews/2026-12-22-phone-speed.md), [design card](docs/design-cards/phone-speed.md).

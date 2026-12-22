@@ -75,6 +75,7 @@ const PLAYER_PATCHES = Object.fromEntries(BANDS.map((b) => [b, { glide: PLAYER_V
 const voiceBuf = new Float32Array(6) // harmony voices of a catch: [pitch, velocity] x 3
 const flourishBuf = new Float32Array(24) // milestone flourish: [offset s, pitch, velocity] x up to 8
 const FLOURISH_PATCHES = FLOURISH_PATCH_NAMES.map((n) => PATCHES.indexOf(n))
+const PATCH_TIMPANI = PATCHES.indexOf('timpani')
 // Cue accents: the register each waiting section speaks in.
 const CUE_CENTRE = { counter: 72, arp: 67, inner: 60, perc: 45 }
 const MAX_KEPT_PLANS = 2000
@@ -631,7 +632,7 @@ function handleWorldActions(heardSeconds) {
         sendPresence(frame, 0.06, 1.15, role)
         const pcs = soundingChordPcs(frame)
         const patch = rolePatchAt(frame, role)
-        if (pcs && patch >= 0) scheduleNote(frame, nearestPcPitch(CUE_CENTRE[ROLES[role]] || 64, pcs), patch, Math.round(72 + 20 * acc), 0.6, ART_MARCATO)
+        if (pcs && patch >= 0) scheduleNote(frame, accentPitch(CUE_CENTRE[ROLES[role]] || 64, chordAt(sndAt.phrase, sndAt.tick), patch), patch, Math.round(72 + 20 * acc), 0.6, ART_MARCATO)
         pushOnset(frame / audio.sr, 0.6 + 0.3 * acc)
         if (navigator.vibrate) navigator.vibrate(12)
       } else sendPresence(frame, 0.6, 0.7, role)
@@ -664,7 +665,7 @@ function handleWorldActions(heardSeconds) {
       const pcs = soundingChordPcs(frame)
       if (pcs) {
         const [patch, target, seconds] = kind === KIND_LIGHT ? PREVIEW_LIGHT : kind === KIND_DIM ? PREVIEW_DIM : PREVIEW[kind]
-        const pitch = kind === KIND_FOUNDATION ? nearestPcPitch(target, [pcs[0]]) : nearestPcPitch(target, pcs)
+        const pitch = accentPitch(target, chordAt(sndAt.phrase, sndAt.tick), patch)
         scheduleNote(frame, pitch, patch, acts[o + 3], seconds, ART_MARCATO)
       }
     } else if (type === ACTION_LEAK) {
@@ -827,6 +828,11 @@ function scorePulse() {
   return p > 1 ? 1 : p
 }
 
+// A chord tone near `target`; the timpani plays the chord's root, as in the score.
+function accentPitch(target, chord, patch) {
+  return patch === PATCH_TIMPANI ? nearestPcPitch(target, [chord.root]) : nearestPcPitch(target, chord.pcs)
+}
+
 // Immediate, harmonically safe acknowledgement of a tap: a chord tone on the
 // next eighth note (or right away if that is too far), in the intent's voice.
 function playAccent(intent) {
@@ -839,7 +845,7 @@ function playAccent(intent) {
   const eighth = 240
   let start = snd.start + Math.ceil(snd.tick / eighth) * eighth * snd.fpt
   if (start - now > 0.15 * a.sr || start < now) start = now + 0.03 * a.sr
-  const pitch = nearestPcPitch(target, snd.chord.pcs)
+  const pitch = accentPitch(target, snd.chord, patch)
   accentBatch[0] = start
   accentBatch[1] = seconds * a.sr
   accentBatch[2] = pitch
