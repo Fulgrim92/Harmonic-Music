@@ -10,7 +10,7 @@ import { ROOT } from './lib/build-html.mjs'
 import { PULSES } from '../src/music/pulse.js'
 import { STYLES } from './lib/styles.mjs'
 import { gateChecks, leakLevels, kitChecks, drumChecks, leadChecks, mixChecks, KIT } from './lib/audio-checks.mjs'
-import { swayChecks, sweepChecks, stillChecks, turnChecks } from './lib/play-checks.mjs'
+import { swayChecks, sweepChecks, stillChecks, dialChecks, turnChecks } from './lib/play-checks.mjs'
 import { spectrogramPng } from './lib/audio-analysis.mjs'
 
 const { values } = parseArgs({ options: { family: { type: 'string', default: 'lumen' }, samples: { type: 'string', default: 'auto' }, seconds: { type: 'string', default: '40' } } })
@@ -87,6 +87,7 @@ const playPictures = []
 for (const [check, pulse, band] of [
   [swayChecks, 'swing', 'combo'], [swayChecks, 'four', 'machine'], [swayChecks, 'half', 'orchestra'],
   [sweepChecks, 'straight', 'orchestra'], [sweepChecks, 'swing', 'combo'], [sweepChecks, 'four', 'machine'],
+  [dialChecks, 'straight', 'orchestra'], [dialChecks, 'swing', 'combo'], [dialChecks, 'four', 'machine'],
   [stillChecks, 'straight', 'orchestra'], [stillChecks, 'four', 'machine'], [stillChecks, 'swing', 'combo'],
 ]) {
   const r = check(pulse, band, opts)

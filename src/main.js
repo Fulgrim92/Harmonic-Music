@@ -3,7 +3,7 @@ import { PULSES } from './music/pulse.js'
 import { BANDS, PLAYER_VOICES } from './music/band.js'
 import { DIALECTS } from './music/dialect.js'
 import { leakBeat, LEAK_MAX, styleTitle, arrivalLine } from './music/gates.js'
-import { swayBeat, sweepRun, breakdown, pickup, PLAY_MAX } from './music/plays.js'
+import { swayBeat, sweepRun, dialChord, breakdown, pickup, PLAY_MAX } from './music/plays.js'
 import { BREATH_ROLES, breathLevel, addLayer, levelsOf } from './music/build.js'
 import { BLOOMS, BLOOM_IDS, BLOOM_PAIRS, BLOOM_KINDS, bloomClue, parseBlooms } from './music/blooms.js'
 import { makePiece, addPiece, parsePieces } from './game/pieces.js'
@@ -11,7 +11,7 @@ import { RECIPES, RECIPE_IDS, parseAtlas, atlasJson } from './music/recipes.js'
 import { harmonyVoices, paceFor, responsePitch, echoPitch, flourishNotes, FLOURISH_PATCH_NAMES } from './game/flow.js'
 import { createScheduler, scheduleUntil, soundingAt, soundingInto } from './music/scheduler.js'
 import { chordAt } from './music/score.js'
-import { KIND_GATE, createWorld, updateWorld, writeInstances, unproject, ACTION_STRIDE, ACTION_INTENT, ACTION_CANCEL, ACTION_TRAVEL, ACTION_CANCEL_TRAVEL, ACTION_HARMONY, ACTION_PREVIEW, ACTION_CHOSEN, ACTION_SECTION, ACTION_CUE, ACTION_RESPONSE, ACTION_ECHO, ACTION_MILESTONE, ACTION_PICK, ACTION_LEAK, ACTION_SWAY, ACTION_SWEEP, ACTION_STILL, ACTION_RETURN, ACTION_PEAK, KIND_DIM, KIND_LIGHT, KIND_INTENT, KIND_FOUNDATION, KIND_TEXTURE, KIND_ORNAMENT } from './game/world.js'
+import { KIND_GATE, createWorld, updateWorld, writeInstances, unproject, ACTION_STRIDE, ACTION_INTENT, ACTION_CANCEL, ACTION_TRAVEL, ACTION_CANCEL_TRAVEL, ACTION_HARMONY, ACTION_PREVIEW, ACTION_CHOSEN, ACTION_SECTION, ACTION_CUE, ACTION_RESPONSE, ACTION_ECHO, ACTION_MILESTONE, ACTION_PICK, ACTION_LEAK, ACTION_SWAY, ACTION_SWEEP, ACTION_STILL, ACTION_RETURN, ACTION_PEAK, ACTION_DIAL, KIND_DIM, KIND_LIGHT, KIND_INTENT, KIND_FOUNDATION, KIND_TEXTURE, KIND_ORNAMENT } from './game/world.js'
 import { createRenderer, drawFrame, MAX_SPRITES, SPRITE_FLOATS, MAX_SCENERY, GRADE_FLOATS, MAX_STARS } from './gpu/renderer.js'
 import { SKY_FLOATS } from './gpu/common.js'
 import { LOOKS, graceColour } from './game/looks.js'
@@ -22,6 +22,7 @@ import { createAwakening, updateAwakening, awakeStage, AWAKE_STAGES } from './ga
 import { createStarfield, updateStarfield, writeStars } from './game/starfield.js'
 import { createSynesthesia, updateSynesthesia } from './game/synesthesia.js'
 import { createTutorial, updateTutorial, announce, explainRoom, explainFit, KNOWN_ALL } from './game/tutorial.js'
+import { createTilt, tiltEvent, updateTilt, leanOf, LEAN_LOW, LEAN_HIGH, lowGain, highGain } from './game/tilt.js'
 import { createCues, updateCues } from './game/cues.js'
 import { createPerformance, updatePerformance, writePerformance } from './game/performance.js'
 import { FAMILIES, FAMILY_ORDER } from './music/families.js'
@@ -76,7 +77,7 @@ const MAX_KEPT_PLANS = 2000
 
 const $ = (id) => document.getElementById(id)
 const ui = {
-  canvas: $('view'), overlay: $('overlay'), start: $('start'), note: $('note'), update: $('update'), relearn: $('relearn'), pieces: $('pieces'), version: $('version'),
+  canvas: $('view'), overlay: $('overlay'), start: $('start'), note: $('note'), update: $('update'), relearn: $('relearn'), pieces: $('pieces'), tilt: $('tilt'), version: $('version'),
   pause: $('pause'), atlas: $('atlas'), auditionToggle: $('audition-toggle'), diagToggle: $('diag-toggle'),
   conductor: $('conductor'), travel: $('travel'), now: $('now'),
   audition: $('audition'), auditionInfo: $('audition-info'), mutes: $('mutes'), families: $('families'),
@@ -347,9 +348,46 @@ const instances = new Float32Array(MAX_SPRITES * SPRITE_FLOATS)
 const snd = { phrase: null, start: 0, fpt: 0, tick: 0 }
 const sndAt = { phrase: null, start: 0, fpt: 0, tick: 0 }
 const worldPhrase = { compiled: null, start: 0, fpt: 0 }
-const input = { x: 0, y: -0.35, active: false, held: false }
+const input = { x: 0, y: -0.35, active: false, held: false, tilt: false, roll: 0 }
 const tmp2 = new Float64Array(2)
 let world = null
+
+// The phone's rotation. Some browsers, an iPhone's among them, ask
+// for permission once, at Play. ?tilt=1: the A and D keys turn it instead, to try it on a computer.
+const TILT_KEY = 'qualia.tilt'
+const TILT_KEYS = PARAMS.get('tilt') === '1'
+const tilt = createTilt()
+try { tilt.enabled = PARAMS.get('tilt') !== '0' && localStorage.getItem(TILT_KEY) !== 'off' } catch {}
+if (TILT_KEYS) {
+  tilt.on = tilt.enabled = true
+  addEventListener('keydown', (e) => { if (e.key === 'a') tilt.target = -0.6; else if (e.key === 'd') tilt.target = 0.6 })
+  addEventListener('keyup', (e) => { if (e.key === 'a' || e.key === 'd') tilt.target = 0 })
+}
+function listenToTilt() {
+  if (TILT_KEYS || typeof DeviceOrientationEvent === 'undefined') return
+  // Listening does no harm where it is not allowed: nothing arrives. Newer
+  // browsers offer the question too, some answering neither yes nor no.
+  addEventListener('deviceorientation', (e) => tiltEvent(tilt, e.beta, e.gamma, screen.orientation ? screen.orientation.angle : 0))
+  if (typeof DeviceOrientationEvent.requestPermission === 'function') DeviceOrientationEvent.requestPermission().catch(() => {})
+}
+let leanSent = 0
+let leanSentAt = 0
+let leanBlocked = false
+// Leaning tips the balance between low and high. While something else holds the
+// instruments back it keeps out of the way, and speaks again afterwards.
+function sendLean(t) {
+  if (hushedLayer !== null || hushUntil >= 0 || world.still || world.hush > 0.01 || audio.director.baseline) { leanBlocked = true; return }
+  const lean = input.tilt && !world.dial ? leanOf(tilt.roll) : 0
+  if (t - leanSentAt < 80 || (!leanBlocked && (lean === leanSent || (Math.abs(lean - leanSent) < 0.04 && lean !== 0)))) return
+  // Nothing was tipped and nothing is: the levels others set are right.
+  const silent = leanBlocked && lean === 0 && leanSent === 0
+  leanBlocked = false
+  leanSentAt = t
+  leanSent = lean
+  if (silent) return
+  for (const r of LEAN_LOW) sendPresence(0, 0.15, lowGain(lean), ROLES.indexOf(r))
+  for (const r of LEAN_HIGH) sendPresence(0, 0.15, highGain(lean), ROLES.indexOf(r))
+}
 // The visible orchestra: the notes actually playing, as lights (src/game/performance.js).
 const orchestraLights = createPerformance()
 // Awakening: the place starts muted and misty and wakes as the player makes
@@ -583,6 +621,10 @@ function handleWorldActions(heardSeconds) {
       if (soundingInto(audio.sched, acts[o + 1], sndAt)) postPlay(sweepRun(playBatch, sndAt.phrase, sndAt.start, sndAt.fpt, acts[o + 2] * 480, acts[o + 3], acts[o + 4]))
       pushOnset(acts[o + 1] / audio.sr, 0.7)
       if (navigator.vibrate) navigator.vibrate(12)
+    } else if (type === ACTION_DIAL) {
+      if (soundingInto(audio.sched, acts[o + 1] + 1, sndAt)) postPlay(dialChord(playBatch, sndAt.phrase, sndAt.start, sndAt.fpt, acts[o + 4] * 480, acts[o + 2], acts[o + 3]))
+      pushOnset(acts[o + 1] / audio.sr, 0.4 + 0.2 * acts[o + 3])
+      if (navigator.vibrate) navigator.vibrate(6 * acts[o + 3])
     } else if (type === ACTION_STILL) {
       postPlay(breakdown(playBatch, acts[o + 1], true, audio.sr))
     } else if (type === ACTION_RETURN) {
@@ -1023,6 +1065,9 @@ function frame(t) {
     const heard = (a.ctx.currentTime - (a.ctx.outputLatency || 0) - (a.ctx.baseLatency || 0)) * a.sr
     input.active = pointerDown || t - lastMouseMove < 300
     input.held = pointerDown && t - pointerDownAt > 350
+    updateTilt(tilt, Math.min(0.1, frameDt / 1000))
+    input.tilt = tilt.on && tilt.enabled
+    input.roll = input.tilt ? tilt.roll : 0
     const ok = soundingInto(a.sched, ahead, snd)
     worldPhrase.compiled = ok ? snd.phrase : null
     worldPhrase.start = snd.start
@@ -1041,6 +1086,7 @@ function frame(t) {
       // Recipe inputs: an answer of 3+ notes in the quiet bar, and a held swell.
       if (world.respStart >= 0 && world.respCount >= 3) setAnswer(d)
       setSwell(d, world.held || world.dynamics > 0.78)
+      sendLean(t)
     }
     if (starfield !== null) updateStarfield(starfield, world)
     if (tutorial !== null) {
@@ -1161,7 +1207,7 @@ function frame(t) {
     // The horizon leans with the steering and along the path (small: comfort first).
     const steer = world !== null ? world.cx : 0
     leanNow += (-0.09 * steer - leanNow) * (1 - Math.exp(-Math.min(0.1, frameDt / 1000) * 1.6))
-    skyData[27] = leanNow + 0.045 * Math.sin(scenery.travel * 1.7)
+    skyData[27] = leanNow + 0.045 * Math.sin(scenery.travel * 1.7) - 0.14 * leanOf(input.roll) // and with the phone, as through a window
     // The conductor lights what it passes.
     skyData[40] = steer
     skyData[41] = world !== null ? world.cy : 0
@@ -1301,6 +1347,13 @@ ui.relearn.addEventListener('click', () => {
   ui.relearn.textContent = 'Tutorial on next play'
 })
 
+const tiltLabel = () => { ui.tilt.textContent = tilt.enabled ? 'Tilt on' : 'Tilt off' }
+tiltLabel()
+ui.tilt.addEventListener('click', () => {
+  tilt.enabled = !tilt.enabled
+  tiltLabel()
+  try { localStorage.setItem(TILT_KEY, tilt.enabled ? 'on' : 'off') } catch {}
+})
 ui.pieces.hidden = pieces.length === 0 && bloomsFound.length === 0 && PIECE === null
 ui.pieces.addEventListener('click', () => showAtlas(ui.atlas.classList.contains('hidden')))
 if (PIECE !== null) {
@@ -1313,12 +1366,14 @@ if (PIECE !== null) {
 ui.start.addEventListener('click', async () => {
   ui.start.disabled = true
   try {
+    listenToTilt() // first: an iPhone allows asking only straight from the tap
     await startAudio()
     ui.overlay.classList.add('gone')
     showAtlas(false)
     ui.pause.hidden = false
     world = createWorld({ seed: SEED, sampleRate: audio.sr })
     if (PEAK_SOON) world.ring = 1
+    world.dialSoon = PARAMS.get('dial') === '1' // review aid: a dial in every phrase that has room
     starfield = createStarfield({ sampleRate: audio.sr })
     // Buttons remain only as a developer fallback (?buttons=1); play happens in the world.
     if (PARAMS.get('buttons') === '1') {
@@ -1388,6 +1443,7 @@ ui.pause.addEventListener('click', () => {
   audio.paused = !audio.paused
   ui.pause.textContent = audio.paused ? 'Resume' : 'Pause'
   showAtlas(audio.paused)
+  ui.tilt.hidden = !audio.paused || !tilt.on
   if (audio.paused) { saveLastJourney(); suspendFaded() } else resumeFaded()
 })
 

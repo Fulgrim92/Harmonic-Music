@@ -4,7 +4,7 @@ import { runOffline } from './offline.mjs'
 import { swayPlayer, sweepPlayer, restPlayer, turnPlayer } from './player.mjs'
 import { db, rms, onsetFlux, onsetNear, defects } from './audio-analysis.mjs'
 import { ROLES } from '../../src/shared/ids.js'
-import { ACTION_SWAY, ACTION_SWEEP, ACTION_STILL, ACTION_RETURN } from '../../src/game/world.js'
+import { ACTION_SWAY, ACTION_SWEEP, ACTION_STILL, ACTION_RETURN, ACTION_DIAL } from '../../src/game/world.js'
 
 const row = (check, value, expect, status) => ({ check, value, expect, status })
 const mono = (r) => r.left.map((x, i) => (x + r.right[i]) / 2)
@@ -112,6 +112,26 @@ export function stillChecks(pulse, band, opts) {
   rows.push(row(`${name}: the whole after the return`, `${back.toFixed(1)} dB`, 'within 1.5 dB', Math.abs(back) <= 1.5 ? 'PASS' : 'WARN'))
   rows.push(clean(name, mix))
   return { rows, mix, from: Math.round(off.frame), to: Math.round(on.frame) }
+}
+
+// The dial (docs/design-cards/dial.md): are its chords heard over the music, and do three grades differ?
+export function dialChecks(pulse, band, opts) {
+  const run = (plays, off) => runOffline({ family: opts.family, samples: opts.samples, pulse, band, seconds: 100, collect: true, turn: true, plays, steer: (() => { const out = { x: 0, y: -0.35, active: true, held: false, tilt: true, roll: 0 }; return (t, w) => { w.dialSoon = true; let k = 0; while (k < w.dial && w.dialGrade[k] >= 0) k++; out.x = 0.2 * Math.sin(t * 0.6); out.roll = k < w.dial ? w.dialTo[k] + off : 0; return out } })() })
+  const name = `dial, ${pulse}, ${band}`
+  const mix = run(true, 0.02)
+  const plain = run(false, 0.02)
+  const alone = run('only', 0.02)
+  const near = run('only', 0.2)
+  const hits = of(alone, ACTION_DIAL)
+  if (!hits.length) return { rows: [row(name, 'no dial', 'a dial', 'FAIL')], mix }
+  const avg = (r, list) => list.reduce((n, p) => n + level(r, Math.round(p.frame), Math.round(p.frame + 0.6 * r.sampleRate)), 0) / list.length
+  const under = avg(alone, hits) - avg(plain, hits)
+  const less = avg(near, of(near, ACTION_DIAL)) - avg(alone, hits)
+  return { mix, rows: [
+    row(`${name}: the chord against the music`, `${under.toFixed(1)} dB`, 'between -12 and +2 dB', under > -12 && under < 2 ? 'PASS' : 'WARN'),
+    row(`${name}: a near miss against a perfect turn`, `${less.toFixed(1)} dB`, 'softer', less < 0 ? 'PASS' : 'WARN'),
+    clean(name, mix),
+  ] }
 }
 
 // The turn (docs/design-cards/the-turn.md): does it build, does the rhythm hold

@@ -792,3 +792,20 @@ Details: [review packet](docs/reviews/2026-12-22-the-turn.md) (second pass), [de
 **Measured (desktop):** 343 tests; audio check on Lumen 218 pass, 3 warn, 0 fail; 361 KB minified.
 
 **Unverified:** listening, play feel, the look, the Poco. **Open:** the size budget (250 KiB) is exceeded by 41%.
+
+## 2026-12-22 — The dial: turning the phone
+
+Details: [review packet](docs/reviews/2026-12-22-the-turn.md) (third pass), [design card](docs/design-cards/dial.md).
+
+**Director:** "can we add some elements in which we assess the rotation of the phone".
+
+**Decisions**
+
+- Rotation is judged at bar lines (the dial) and felt all the time (leaning tips the balance and the view). It is always extra: no sensor, no switch or no wish to turn costs nothing.
+- Measured from where "up" is, not from the compass or the raw angles, so it works however the phone is held.
+- Marks stay within 30 degrees, below the point where screens usually flip.
+- The dial never shares a phrase with shapes, the light, gates or a sweep.
+
+**Measured (desktop):** 350 tests; audio check on Lumen 227 pass, 3 warn, 0 fail; 368,307 bytes minified.
+
+**Unverified:** everything on a real phone; listening, comfort, the look.

@@ -5,9 +5,9 @@ import { createScheduler, scheduleUntil } from '../../src/music/scheduler.js'
 import { createEngine, enqueueEvents, renderBlock, setRoleMute } from '../../src/audio/engine.js'
 import { BREATH_ROLES, breathLevel } from '../../src/music/build.js'
 import { EVENT_STRIDE, ROLES, CONTROL_PRESENCE } from '../../src/shared/ids.js'
-import { createWorld, updateWorld, ACTION_STRIDE, ACTION_PICK, ACTION_LEAK, ACTION_SWAY, ACTION_SWEEP, ACTION_STILL, ACTION_RETURN, ACTION_INTENT, ACTION_CANCEL, ACTION_CHOSEN, ACTION_PEAK, KIND_DIM } from '../../src/game/world.js'
+import { createWorld, updateWorld, ACTION_STRIDE, ACTION_PICK, ACTION_LEAK, ACTION_SWAY, ACTION_SWEEP, ACTION_STILL, ACTION_RETURN, ACTION_INTENT, ACTION_CANCEL, ACTION_CHOSEN, ACTION_PEAK, ACTION_DIAL, KIND_DIM } from '../../src/game/world.js'
 import { leakBeat, LEAK_MAX } from '../../src/music/gates.js'
-import { swayBeat, sweepRun, breakdown, pickup, PLAY_MAX } from '../../src/music/plays.js'
+import { swayBeat, sweepRun, dialChord, breakdown, pickup, PLAY_MAX } from '../../src/music/plays.js'
 import { soundingInto } from '../../src/music/scheduler.js'
 import { chordAt } from '../../src/music/score.js'
 import { installPack, installSmith, packAvailable } from './samples-node.mjs'
@@ -70,10 +70,11 @@ export function runOffline({
   const played = []
   const play = new Float64Array(PLAY_MAX * EVENT_STRIDE)
   const playAction = (type, frame, a, b, c, e) => {
-    soundingInto(sched, type === ACTION_RETURN || type === ACTION_STILL ? frame : a, snd)
+    soundingInto(sched, type === ACTION_RETURN || type === ACTION_STILL ? frame : type === ACTION_DIAL ? a + 1 : a, snd)
     let n = 0
     if (type === ACTION_SWAY) n = swayBeat(play, snd.phrase, snd.start, snd.fpt, b, c)
     else if (type === ACTION_SWEEP) n = sweepRun(play, snd.phrase, snd.start, snd.fpt, b * 480, c, e)
+    else if (type === ACTION_DIAL) n = dialChord(play, snd.phrase, snd.start, snd.fpt, e * 480, b, c)
     else if (type === ACTION_STILL) n = breakdown(play, a, true, sampleRate)
     else {
       if (b > 0) n = pickup(play, snd.phrase, snd.start, snd.fpt, b, (frame + 64 - snd.start) / snd.fpt)
@@ -109,7 +110,7 @@ export function runOffline({
     for (let i = 0; i < world.actionCount; i++) {
       const [type, a, b, c, e] = world.actions.subarray(i * ACTION_STRIDE, (i + 1) * ACTION_STRIDE)
       if (turn) turnAction(type, frame, a, b)
-      if (plays && type >= ACTION_SWAY && type <= ACTION_RETURN) playAction(type, frame, a, b, c, e)
+      if (plays && ((type >= ACTION_SWAY && type <= ACTION_RETURN) || type === ACTION_DIAL)) playAction(type, frame, a, b, c, e)
       if (type === ACTION_PICK) { chooseGate(director, a); picks.push({ at: frame / sampleRate, offer: a }) } else if (type === ACTION_LEAK) {
         soundingInto(sched, a, snd)
         const gates = snd.phrase.info.gates

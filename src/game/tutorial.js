@@ -42,7 +42,9 @@ const KNOWN_DIM = 8
 const KNOWN_LIGHT = 16
 export const KNOWN_ROOM = 32
 const KNOWN_FIT = 64
-export const KNOWN_ALL = 127
+const KNOWN_DIAL = 128
+export const KNOWN_ALL = 255
+export const DIAL_CAPTION = 'Turn your phone like a dial. Bring the light to each golden mark on the beat.'
 export const FIT_CAPTION = 'The larger gate answers how you just played. The others lead elsewhere.'
 const CAPTION_SECONDS = 4.5
 
@@ -129,6 +131,7 @@ export function updateTutorial(tut, t, w) {
     }
   }
 
+  if (!(tut.known & KNOWN_DIAL) && w.dial > 0 && tut.finished) firstTime(tut, t, KNOWN_DIAL, DIAL_CAPTION)
   if (!(tut.known & KNOWN_LIGHT) && w.light && tut.finished) {
     // It comes with nothing else, so its line does not wait for another.
     for (let i = 0; i < w.kind.length; i++) if (w.kind[i] === KIND_LIGHT && w.state[i] === 1) { firstTime(tut, t, KNOWN_LIGHT, LIGHT_CAPTION); break }

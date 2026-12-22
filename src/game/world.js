@@ -3,7 +3,7 @@ import { PATCHES, ROLES, EVENT_STRIDE } from '../shared/ids.js'
 import { TICKS_PER_BAR } from '../music/transport.js'
 import { CARD_KINDS, CARD_VALUES } from '../music/gates.js'
 import { ROOM, PEAK_SET } from '../music/build.js'
-import { canSway, runStep, SWEEP_N } from '../music/plays.js'
+import { canSway, runStep, SWEEP_N, DIAL_MARKS } from '../music/plays.js'
 import { easeFlow, moodAfterCatch, moodAfterMiss, moodIdle, stepChallenge, moteGap, moteSpread, COUNTER_CHALLENGE } from './flow.js'
 
 // The playable world (design card docs/design-cards/conducting-the-world.md).
@@ -55,6 +55,8 @@ export const ACTION_STILL = 17 // [type, frame]: the breakdown starts
 export const ACTION_RETURN = 18 // [type, frame, bar line's tick]: the band comes back, after a pickup
 // The turn (docs/design-cards/the-turn.md)
 export const ACTION_PEAK = 19 // [type, 1 or 0, frame of the boundary]: the light is being steered into, or left again
+// The dial (docs/design-cards/dial.md)
+export const ACTION_DIAL = 20 // [type, frame, mark, grade 1..3, beat]: the phone stood at the mark on the bar line
 export const ACTION_STRIDE = 5
 export const RECIPE_COUNTERPOINT = 0
 export const RECIPE_MIRROR = 1
@@ -115,6 +117,15 @@ const SWAY_SLOW = 2.6
 export const SWAY_MAX = 3
 // Sweep: every third phrase at most; the rings hang at the player's plane for the second bar.
 const SWEEP_EVERY = 3
+// The dial: marks this far from level (radians), how close counts as perfect,
+// good and near, and how long before the bar line the phone is looked at.
+const DIAL_NEAR = 0.23
+const DIAL_FAR = 0.52
+const DIAL_GRADES = [0.24, 0.15, 0.08]
+const DIAL_Y = 0.1 // the middle of the dial
+const DIAL_LOOK = 0.45 // seconds
+const DIAL_EVERY = 4
+const DIAL_RARE = 12 // phrases, for someone who let two dials pass
 const SWEEP_REACH = 0.15
 const SWEEP_PAUSE = 0.35 // seconds without a new ring end the sweep, once there are two
 // Stillness: two bars without steering, only after STILL_PLAYED of steering; ends by itself.
@@ -131,6 +142,7 @@ const FILL_NOTE = 0.01
 const FILL_CUE = 0.05
 const FILL_ANSWER = 0.08
 const FILL_SWEEP = 0.06
+const FILL_DIAL = 0.01 // per grade
 const RING_BEADS = 24
 const RING_BURST = 2.5 // seconds the ring takes to fly apart at the peak
 
@@ -170,6 +182,9 @@ export function createWorld({ seed = 1, sampleRate = 48000 } = {}) {
     gBoundary: -1, gArrive: 0, gTarget: -1, gResolved: true, gPreviewFrame: -1, groups: 0,
     // The fork of the sounding phrase: how many style gates (0 = none), the sign
     // each shows (card kind * 8 + card), and the bar clock their signs turn with.
+    // The dial: whether a sensor answers, the phone's roll, the marks (radians,
+    // frames of their bar lines), the closest it came and the grade of each.
+    tilt: false, roll: 0, dialSoon: false, dial: 0, dialAt: new Float64Array(DIAL_MARKS), dialTo: new Float32Array(DIAL_MARKS), dialErr: new Float32Array(DIAL_MARKS), dialGrade: new Int8Array(DIAL_MARKS), dialLast: -99, dialMissed: 0,
     ready: false, // these layers would make the peak something new
     gateFit: -1, // the gate that answers how the player just built, or -1
     gates: 0, gateSign: new Uint8Array(3), gateStart: 0, gateBar: 1,
@@ -205,7 +220,7 @@ export function createWorld({ seed = 1, sampleRate = 48000 } = {}) {
     respOff: new Float64Array(RESP_CAP), respY: new Float32Array(RESP_CAP),
     echoBase: -1, echoCount: 0, echoNext: 0,
     record: false, milestoneAt: -Infinity,
-    playStats: { cued: 0, selfEntries: 0, responses: 0, responseNotes: 0, milestones: 0, sways: 0, sweeps: 0, stills: 0 },
+    playStats: { cued: 0, selfEntries: 0, responses: 0, responseNotes: 0, milestones: 0, sways: 0, sweeps: 0, stills: 0, dials: 0 },
     // Sway: the last turn (place and frame), the furthest point since, the way
     // the light is going, the energy 0..1 and the drum layers playing.
     swX: 0, swT: -Infinity, swFar: 0, swFarT: 0, swDir: 0, sway: 0, swayLayers: 0, swayFrame: -1,
@@ -295,6 +310,8 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
   w.lastFrame = now
   w.oldX = w.cx
   w.oldY = w.cy
+  w.tilt = !!input.tilt
+  w.roll = input.roll || 0
 
   // Conductor follows the finger; drifts home when left alone.
   if (input.active) {
@@ -374,7 +391,9 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
       // before the beings arrive, so choosing never competes with gliding.
       const slotBase = c.info ? String(c.info.slot).replace('~', '') : ''
       const pathEnd = slotBase === 'C' || slotBase === 'T' ? S : Math.min(respFrom, boundary - (w.shapes || w.light ? PATH_REST_BARS : 0) * barFrames, slotBase === 'B' ? S + (boundary - S) / 2 : Infinity)
-      startSweep(w, c, S, barFrames, bars, slotBase, respFrom, deliberate)
+      startDial(w, S, barFrames, bars, slotBase, respFrom)
+      if (w.dial) w.rings = 0
+      else startSweep(w, c, S, barFrames, bars, slotBase, respFrom, deliberate)
       const counterOn = w.challenge >= COUNTER_CHALLENGE || w.recipe === RECIPE_COUNTERPOINT
       const phase = c.startBar * 0.7
       for (let e = 0; e < c.eventCount; e++) {
@@ -384,6 +403,8 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
         if (F >= pathEnd) break
         // The bar of a sweep is its own: the path pauses.
         if (w.rings && F >= w.ringW0 - 0.1 * sr && F < w.ringW1) continue
+        // Turning the phone takes both hands' attention: the path waits.
+        if (w.dial && F >= w.dialAt[0] - barFrames && F <= w.dialAt[DIAL_MARKS - 1]) continue
         const p = c.events[o + 2]
         if (role === counterRole && c.events[o + 4] < PATCHES.length && counterOn) {
           if (F - w.lastCounterFrame < altGap * sr || Math.abs(F - w.lastMoteFrame) < 0.2 * sr) continue
@@ -396,7 +417,7 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
         w.lastMoteFrame = F
         spawnPathNote(w, 0, F, p, Math.max(-0.8, Math.min(0.85, (p - 73) / 18)), c.events[o + 1] * fpt, spread, phase)
       }
-      startSection(w, c, S, barFrames, bars, fpt)
+      if (!w.dial) startSection(w, c, S, barFrames, bars, fpt)
     }
 
     playGestures(w, c, S, boundary, barFrames, now, ahead, dt, deliberate, input)
@@ -637,6 +658,7 @@ function startTurnPhrase(w, c, S, barFrames) {
   w.peak = false
   w.light = false
   w.shapes = 7
+  w.dial = 0
   w.ready = !!(c.info && c.info.ready)
   if (!ask) return
   w.peak = !!c.info.peak
@@ -768,6 +790,45 @@ function startSweep(w, c, S, barFrames, bars, slotBase, respFrom, deliberate) {
   }
 }
 
+// The dial: in a phrase that ends with no choice, now and then, only with a
+// sensor. One way, the other way, and home, on three bar lines.
+function startDial(w, S, barFrames, bars, slotBase, respFrom) {
+  w.dial = 0
+  if (!w.tilt || !w.turn || w.teaching || bars < 4 || w.shapes || w.light || w.gates || w.peak || w.still || respFrom !== Infinity || slotBase === 'C' || slotBase === 'T' || (w.phrases < 4 && !w.dialSoon)) return
+  if (!w.dialSoon && w.phrases - w.dialLast < (w.dialMissed >= 2 ? DIAL_RARE : DIAL_EVERY)) return
+  w.dialLast = w.phrases
+  w.dial = DIAL_MARKS
+  const side = rngNext(w.rng) < 0.5 ? -1 : 1
+  for (let k = 0; k < DIAL_MARKS; k++) {
+    w.dialAt[k] = S + (k + 1) * barFrames
+    w.dialTo[k] = k === DIAL_MARKS - 1 ? 0 : side * (k % 2 ? -1 : 1) * (DIAL_NEAR + (DIAL_FAR - DIAL_NEAR) * rngNext(w.rng))
+    w.dialErr[k] = Infinity
+    w.dialGrade[k] = -1
+  }
+}
+
+function playDial(w, S, barFrames, now, ahead) {
+  for (let k = 0; k < w.dial; k++) {
+    if (w.dialGrade[k] >= 0) continue
+    if (now >= w.dialAt[k] - DIAL_LOOK * w.sr) w.dialErr[k] = Math.min(w.dialErr[k], Math.abs(w.roll - w.dialTo[k]))
+    if (w.dialAt[k] - ahead > 0.12 * w.sr) return
+    let g = 0
+    for (const near of DIAL_GRADES) if (w.dialErr[k] <= near) g++
+    // Coming home counts only after going somewhere: a phone at rest is not playing.
+    if (k === DIAL_MARKS - 1) {
+      if (w.dialGrade[0] + w.dialGrade[1] === 0) g = 0
+      w.dialMissed = g || w.dialGrade[0] + w.dialGrade[1] ? 0 : w.dialMissed + 1
+    }
+    w.dialGrade[k] = g
+    if (g === 0 || w.dialAt[k] <= ahead) return
+    w.playStats.dials++
+    fillRing(w, FILL_DIAL * g)
+    w.mood = moodAfterCatch(w.mood, g / 3)
+    emit(w, ACTION_DIAL, w.dialAt[k], k, g, Math.round((w.dialAt[k] - S) / (barFrames / 4)))
+    return
+  }
+}
+
 // The distance from (x, y) to the way the light went since the last update.
 function passed(w, x, y) {
   const dx = w.cx - w.oldX
@@ -828,6 +889,8 @@ function playGestures(w, c, S, boundary, barFrames, now, ahead, dt, deliberate, 
     }
   }
 
+  playDial(w, S, barFrames, now, ahead)
+
   // The sweep: touch rings while they hang there; they answer on the next beat.
   if (w.rings && w.ringFire < 0) {
     if (deliberate && now >= w.ringW0 - 0.35 * sr) {
@@ -866,7 +929,7 @@ function playGestures(w, c, S, boundary, barFrames, now, ahead, dt, deliberate, 
   if (!w.still) {
     // Waiting at a section for its cue, or having just moved onto a being, is playing, not stillness.
     const sec = w.secIdx >= 0 && w.secDone < 2 ? SECTION_POS[w.secIdx] : null
-    const waiting = w.teaching || (w.respStart >= 0 && B > w.respStart - barFrames / 2) || (sec !== null && Math.hypot(w.cx - sec[0], w.cy - sec[1]) < CUE_RADIUS) || (w.gTarget >= 0 && w.gBoundary === boundary && w.restT > w.gRise - barFrames)
+    const waiting = w.teaching || w.dial > 0 || (w.respStart >= 0 && B > w.respStart - barFrames / 2) || (sec !== null && Math.hypot(w.cx - sec[0], w.cy - sec[1]) < CUE_RADIUS) || (w.gTarget >= 0 && w.gBoundary === boundary && w.restT > w.gRise - barFrames)
     if (!waiting && B > ahead && B - ahead < soon && B > w.returnAt && !w.gates && w.played >= STILL_PLAYED && now - w.restT >= STILL_BARS * barFrames) {
       w.still = true
       w.stillFrom = B
@@ -1010,6 +1073,31 @@ export function putInstance(out, n, max, x, y, d, size, kind, r, g, b, a, highli
   return n + 1
 }
 
+// The dial, large and near, around the middle of the picture: a bright light
+// that stays where up is, and the marks to bring it to. The next mark grows until its bar line; a met one flares.
+function writeDial(w, now, out, n, max, time) {
+  // A true circle on the screen, whatever its shape.
+  const radius = Math.min(1, 1 / w.aspect) * 0.7
+  const rx = radius / (perspective(0) * 0.85)
+  const ry = (radius * w.aspect) / (perspective(0) * 0.75)
+  const put = (a, size, kind, r, g, b, alpha, on, t) => putInstance(out, n, max, Math.sin(a) * rx, DIAL_Y + Math.cos(a) * ry, 0, size, kind, r, g, b, alpha, on, t)
+  if (!w.dial || now < w.dialAt[0] - w.gateBar * 0.98 || now > w.dialAt[w.dial - 1] + 0.7 * w.sr) return n
+  for (let k = 0; k < w.dial; k++) {
+    const until = (w.dialAt[k] - now) / w.gateBar
+    const age = (now - w.dialAt[k]) / (0.7 * w.sr)
+    const met = w.dialGrade[k] > 0
+    if (age >= 1 || (age >= 0 && !met) || until > 1) continue
+    const near = 1 - Math.max(0, until)
+    const swell = age >= 0 ? 1 + 0.25 * w.dialGrade[k] * (1 - age) : 0.55 + 0.45 * near
+    const alpha = age >= 0 ? 1 - age : 0.35 + 0.6 * near
+    // Five segments: where the light has to stand.
+    for (let j = -2; j <= 2; j++) n = put(-w.dialTo[k] + j * 0.055, 0.12 * swell, KIND_BEAD, 1, 0.78, 0.36, alpha, age >= 0 ? 1 : near, -w.dialTo[k] + j * 0.055)
+  }
+  // The scale it moves on, faint, a segment every five degrees.
+  for (let j = -7; j <= 7; j++) n = put(j * 0.0873, 0.05, KIND_BEAD, 0.8, 0.85, 1, 0.3, 0.2, j * 0.0873)
+  return put(-w.roll, 0.16, KIND_LIGHT, 1, 0.95, 0.85, 1, 0, time)
+}
+
 // The ring on the horizon: four quarters, one per layer in its colour, lit as
 // far as the player has filled it. At the peak it flies apart.
 function writeRing(w, now, out, n, max, palette, time) {
@@ -1038,6 +1126,7 @@ function writeRing(w, now, out, n, max, palette, time) {
 export function writeInstances(w, now, out, maxInstances, palette, time) {
   const sr = w.sr
   let n = writeRing(w, now, out, 0, maxInstances, palette, time)
+  n = writeDial(w, now, out, n, maxInstances, time)
   // The paths: beads at a steady time step between linked notes, flowing toward
   // the player; brighter along a note's own length (a held note is a bright
   // stretch); the melody path dims while the light is off it.
