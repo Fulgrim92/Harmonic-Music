@@ -61,20 +61,22 @@ fn for_landmark(col: vec3f, x: f32, y: f32) -> vec3f {
   let tx = abs(x - wind);
   // Trunk: flared at the foot, opening like a vase into boughs under the crown.
   let vase = max(ty - 0.11, 0.0);
-  let tw = 0.02 + 0.0016 / (0.03 + max(ty, 0.0)) + 3.4 * vase * vase;
-  var d = max(tx - tw, ty - 0.27);
-  let split = sstep(0.135, 0.2, ty) * 0.36;
+  let tw = 0.013 + 0.0013 / (0.03 + max(ty, 0.0)) + 1.3 * vase * vase;
+  var d = max(tx - tw, ty - 0.33);
+  let split = sstep(0.2, 0.28, ty) * 0.36;
   d = max(d, split * tw - abs(abs(tx / tw - 0.45) - 0.27) * tw * 1.6 - 0.0005);
   // Crown: a wide umbrella with a ragged top and hanging strands.
   let rag = 0.02 * n1(x * 34.0 + 2.0) + 0.012 * n1(x * 95.0 + 5.0);
   let strand = 0.035 * pow(n1(x * 130.0 + 9.0), 3.0);
-  let crown = max(ty - (0.355 - 6.0 * x * x - rag), (0.24 - 1.9 * x * x - strand) - ty);
+  // A broad dome over a clear trunk, so it reads as a tree and not as a hill.
+  let x2 = x * x;
+  let crown = max(ty - (0.43 - 1000.0 * x2 * x2 - rag), (0.335 - 3.0 * x2 - strand) - ty);
   let body = min(d, crown);
   let k = sstep(0.0015, -0.0015, body) * step(0.0, ty) * min(1.0, u.lm.y * 3.0);
   // Upper foliage catches the moon, undersides stay dark.
   let leafy = n2(vec2f(x * 60.0, ty * 95.0));
-  var c = mix(u.ground.rgb * 0.5, fogColour(), 0.12 + 0.2 * leafy * sstep(-0.05, 0.0, crown) * sstep(0.2, 0.36, ty));
-  c += u.glow.rgb * 0.05 * exp(-abs(ty - 0.24 + 1.9 * x * x) * 26.0) * (1.0 + u.pulse);
+  var c = mix(u.ground.rgb * 0.5, fogColour(), 0.12 + 0.2 * leafy * sstep(-0.05, 0.0, crown) * sstep(0.27, 0.42, ty));
+  c += u.glow.rgb * 0.05 * exp(-abs(ty - 0.32 + 3.0 * x * x) * 26.0) * (1.0 + u.pulse);
   // Light runs up the trunk and gathers in the crown.
   let run = 0.5 + 0.5 * sin(ty * 60.0 - u.time * 1.5);
   c += u.glow.rgb * (0.7 * exp(-tx * 420.0) * sstep(0.27, 0.1, ty) + 0.3 * exp(-abs(tx - tw * 0.93) * 260.0) * sstep(0.27, 0.2, ty)) * (0.2 + 0.4 * run + 0.6 * u.pulse);
@@ -214,7 +216,7 @@ function buildForestTree(variant) {
       const el = rnd(-0.5, 0.9)
       const d = [Math.cos(a) * Math.cos(el), Math.sin(el), Math.sin(a) * Math.cos(el)]
       const r = rnd(0.02, 0.2)
-      const L = rnd(0.09, 0.16)
+      const L = rnd(0.07, 0.115)
       const q = [p[0] + d[0] * r * 1.3, p[1] + d[1] * r, p[2] + d[2] * r * 1.3]
       forestLeaf(m, q, [d[0] * L, d[1] * L - 0.03, d[2] * L], [-Math.sin(a), rnd(-0.4, 0.4), Math.cos(a)], rnd(0.022, 0.04), o, rnd() < 0.3 ? rnd(0.5, 0.9) : rnd(0.03, 0.2))
     }

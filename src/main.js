@@ -11,7 +11,7 @@ import { chordAt } from './music/score.js'
 import { KIND_GATE, createWorld, updateWorld, writeInstances, unproject, ACTION_STRIDE, ACTION_INTENT, ACTION_CANCEL, ACTION_TRAVEL, ACTION_CANCEL_TRAVEL, ACTION_HARMONY, ACTION_PREVIEW, ACTION_CHOSEN, ACTION_SECTION, ACTION_CUE, ACTION_RESPONSE, ACTION_ECHO, ACTION_MILESTONE, ACTION_PICK, ACTION_LEAK, ACTION_SWAY, ACTION_SWEEP, ACTION_STILL, ACTION_RETURN, KIND_DIM, KIND_INTENT, KIND_FOUNDATION, KIND_TEXTURE, KIND_ORNAMENT } from './game/world.js'
 import { createRenderer, drawFrame, MAX_SPRITES, SPRITE_FLOATS, MAX_SCENERY, GRADE_FLOATS, MAX_STARS } from './gpu/renderer.js'
 import { SKY_FLOATS } from './gpu/common.js'
-import { LOOKS } from './game/looks.js'
+import { LOOKS, graceColour } from './game/looks.js'
 import { createScenery, updateScenery, writeScenery, SCN_FLOATS, REALMS } from './game/scenery.js'
 import { createGfx, updateGfx, gfxRung, pinGfx } from './game/quality.js'
 import { createBench, updateBench, benchOff, benchLines, parseOff, OFF_NAMES, OFF_SCENERY, OFF_STARS, OFF_BEINGS, OFF_GRADE } from './game/bench.js'
@@ -130,6 +130,8 @@ const OFF_FIXED = parseOff(PARAMS.get('off'))
 const bench = PARAMS.get('bench') === '1' ? createBench() : null
 let gpuSeq = 0
 let leanNow = 0
+let peakNow = 0
+let menuNow = 1 // the menu shows the world awake; it falls asleep when play begins
 const sceneryInst = new Float32Array(MAX_SCENERY * SCN_FLOATS)
 // Realm places: travels with the frame clock, reads the phrase that is heard.
 const scenery = createScenery({ seed: SEED, sampleRate: 1000, growth: PARAMS.has('grow') ? Number(PARAMS.get('grow')) : -1 })
@@ -996,6 +998,7 @@ function frame(t) {
     if (running || audio === null) sceneryMs += Math.min(100, Math.max(0, frameDt))
     updateAwakening(awakening, Math.min(0.1, frameDt / 1000), info, progress, world)
     updateSynesthesia(synesthesia, Math.min(0.1, frameDt / 1000), info !== null ? sndAt.phrase : null, sndAt.tick, awakening.value, ABSTRACT_FIXED)
+    if (scenery.menu !== (audio === null)) { scenery.menu = audio === null; scenery.growthOverride = scenery.menu && !PARAMS.has('grow') ? 0.9 : PARAMS.has('grow') ? Number(PARAMS.get('grow')) : -1; scenery.started = false; scenery.count = 0 }
     // The journey rushes on transitions, and runs faster while the player flows.
     updateScenery(scenery, sceneryMs, info, bpm, world !== null ? world.dynamics : 0.5, 3 * awakening.rush + (world !== null ? paceFor(world.flow) - 0.55 * world.hush : 0))
     const off = OFF_FIXED | (bench !== null ? benchOff(bench) : 0)
@@ -1015,8 +1018,10 @@ function frame(t) {
       skyData[12 + c] = Math.max(0, graded[6 + c])
       skyData[16 + c] = scenery.weights[c]
     }
+    menuNow = audio === null ? 1 : Math.max(0, menuNow - Math.min(0.1, frameDt / 1000) / 4)
+    const awakeShown = Math.max(awakening.value, 0.85 * menuNow)
     // Unawakened, the place is muted: colour drains toward grey (the beings keep theirs).
-    const mistAmt = 1 - Math.max(0, Math.min(1, (awakening.value - 0.12) / 0.48))
+    const mistAmt = 1 - Math.max(0, Math.min(1, (awakeShown - 0.12) / 0.48))
     const sat = 1 - 0.72 * mistAmt
     // The rate of success colours the world: failing greys and dims it, flowing
     // makes it vivid and bright (the same mood the music follows).
@@ -1028,13 +1033,14 @@ function frame(t) {
       for (let c = 0; c < 3; c++) skyData[k + c] = (lum + (skyData[k + c] - lum) * sat * moodSat) * (k === 8 ? moodLight : 1)
     }
     skyData[19] = scenery.travel
-    skyData[24] = awakening.value
+    skyData[24] = awakeShown
     skyData[25] = awakening.rush
     for (let k = 0; k < 3; k++) {
       const o = k * 3
       const lum = 0.3 * synesthesia.colours[o] + 0.59 * synesthesia.colours[o + 1] + 0.11 * synesthesia.colours[o + 2]
       for (let c = 0; c < 3; c++) skyData[28 + k * 4 + c] = Math.max(0, (lum + (synesthesia.colours[o + c] - lum) * moodSat) * moodLight)
     }
+    for (let k = 28; k < 40; k += 4) graceColour(skyData, k)
     skyData[35] = world !== null ? world.flow : 0 // the streak: tunnel pulse (kiai)
     skyData[39] = world !== null ? world.cx : 0 // the tunnel leans as the player steers
     // Opening (recipe): the tunnel opens onto the place for the reprise's last bar.
@@ -1051,6 +1057,10 @@ function frame(t) {
     skyData[40] = steer
     skyData[41] = world !== null ? world.cy : 0
     skyData[42] = world !== null ? 0.35 + 0.65 * world.dynamics : 0
+    // The peak of a turn opens the sky, and it closes slowly over the phrase.
+    const peakTo = info !== null && info.peak ? 1 - 0.75 * progress : 0
+    peakNow += (peakTo - peakNow) * (1 - Math.exp(-Math.min(0.1, frameDt / 1000) * (peakTo > peakNow ? 5 : 1.2)))
+    skyData[43] = peakNow
     gpu.samples = rung.msaa
     let grade = null
     // A milestone flashes the picture briefly, on its frame.

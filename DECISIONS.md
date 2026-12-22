@@ -733,3 +733,5 @@ Details: [review packet](docs/reviews/2026-12-22-luminous-depth.md), [design car
 **Measured (desktop, software GPU):** 302 tests; no shader errors; 325,587 bytes minified (317.96 KiB).
 
 **Unverified:** the look, motion and comfort (director); frame time and the packed HDR format on the Poco.
+
+**Second pass (director: "improve further and also the style"):** gentler chord colours, silk instead of contour loops in the tunnel, an awake start menu, looks for the turn's light, ring and peak. Details in the same review packet.

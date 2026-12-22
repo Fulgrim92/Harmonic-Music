@@ -29,10 +29,17 @@ Design card: [luminous-depth.md](../design-cards/luminous-depth.md). Nothing in 
 - The packed HDR format on a real phone GPU.
 - Comfort of the leaning horizon.
 
-## Known limits
-- The world tree reads more like a hill than a tree in portrait.
-- In landscape, objects near the screen edges look stretched by the wide view.
-- Red and yellow chords make a harsher tunnel than blue and green ones.
+## Known limits (first pass; its three visual ones are fixed in the second pass below)
 
 ## Questions (rubric 5.2)
 1. Do the realms read as places? 2. Is the palette coherent? 3. Do changes land on the music without flashing? 4. Is portrait comfortable with the lean? 5. Would a still work as a screenshot?
+
+## Second pass, same day
+**Director:** "improve further and also the style".
+
+- **Chord colours** lean toward colours of light (yellow to gold, red to rose, green to jade); hue order and pitch mapping stay. The tunnel's closed contour loops became silk fibres along the flight, on night-blue glass.
+- **Start menu:** opens on the awake dawn instead of grey mist, with new type and buttons; the world falls asleep over four seconds when play begins.
+- **The turn (PR 3):** own shapes for its light (sprite kind 14) and ring segments (kind 15), and gold rays over the sky for its peak (`skyData[43]`, from `info.peak`). Without PR 3 they simply never appear.
+- **Chosen beings** thin to an outline as they open, instead of whiting out the view.
+- The world tree reads as a tree; the wide view no longer stretches things at the sides.
+- **Not verified:** the look, motion and comfort (director); the Poco.
