@@ -806,6 +806,6 @@ Details: [review packet](docs/reviews/2026-12-22-the-turn.md) (third pass), [des
 - Marks stay within 30 degrees, below the point where screens usually flip.
 - The dial never shares a phrase with shapes, the light, gates or a sweep.
 
-**Measured (desktop):** 350 tests; audio check on Lumen 227 pass, 3 warn, 0 fail; 368,307 bytes minified.
+**Measured (desktop):** 350 tests; audio check on Lumen 227 pass, 3 warn, 0 fail; 368,311 bytes minified.
 
 **Unverified:** everything on a real phone; listening, comfort, the look.

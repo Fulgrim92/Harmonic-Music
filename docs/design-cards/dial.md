@@ -27,7 +27,7 @@ Only where a sensor answers; without one the game is as before. Nothing is ever 
 `?dial=1`: a dial in every phrase with room. `?tilt=1`: the A and D keys turn the phone. `?tilt=0`: off.
 
 ## Budget
-At most 31 more sprites while a dial is open (cap 192). No shader changes.
+At most 25 more sprites while a dial is open (cap 192). No shader changes.
 
 ## Kill criterion
 If turning and watching the picture at once is uncomfortable, the dial goes and only the leaning stays.

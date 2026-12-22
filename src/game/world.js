@@ -1090,12 +1090,12 @@ function writeDial(w, now, out, n, max, time) {
     const near = 1 - Math.max(0, until)
     const swell = age >= 0 ? 1 + 0.25 * w.dialGrade[k] * (1 - age) : 0.55 + 0.45 * near
     const alpha = age >= 0 ? 1 - age : 0.35 + 0.6 * near
-    // Five segments: where the light has to stand.
-    for (let j = -2; j <= 2; j++) n = put(-w.dialTo[k] + j * 0.055, 0.12 * swell, KIND_BEAD, 1, 0.78, 0.36, alpha, age >= 0 ? 1 : near, -w.dialTo[k] + j * 0.055)
+    // Three segments, deep gold beside the white light: where it has to stand.
+    for (let j = -1; j <= 1; j++) n = put(-w.dialTo[k] + j * 0.085, 0.1 * swell, KIND_BEAD, 1, 0.55, 0.1, alpha * 0.6, age >= 0 ? 1 : near, -w.dialTo[k] + j * 0.085)
   }
   // The scale it moves on, faint, a segment every five degrees.
-  for (let j = -7; j <= 7; j++) n = put(j * 0.0873, 0.05, KIND_BEAD, 0.8, 0.85, 1, 0.3, 0.2, j * 0.0873)
-  return put(-w.roll, 0.16, KIND_LIGHT, 1, 0.95, 0.85, 1, 0, time)
+  for (let j = -7; j <= 7; j++) n = put(j * 0.0873, 0.05, KIND_BEAD, 0.6, 0.7, 1, 0.16, 0.2, j * 0.0873)
+  return put(-w.roll, 0.13, KIND_LIGHT, 0.85, 0.92, 1, 0.5, 0, time)
 }
 
 // The ring on the horizon: four quarters, one per layer in its colour, lit as
