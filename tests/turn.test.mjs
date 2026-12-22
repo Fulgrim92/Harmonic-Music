@@ -7,7 +7,7 @@ import { BANDS } from '../src/music/band.js'
 import { DIALECTS } from '../src/music/dialect.js'
 import { FAMILY_ORDER } from '../src/music/families.js'
 import { EVENT_STRIDE } from '../src/shared/ids.js'
-import { createTutorial, updateTutorial, explainRoom, LIGHT_CAPTION, ROOM_CAPTION, KNOWN_ALL } from '../src/game/tutorial.js'
+import { createTutorial, updateTutorial, explainRoom, ROOM_CAPTION, KNOWN_ALL } from '../src/game/tutorial.js'
 import { createWorld, KIND_LIGHT, writeInstances } from '../src/game/world.js'
 import { runOffline } from '../scripts/lib/offline.mjs'
 import { turnPlayer } from '../scripts/lib/player.mjs'
@@ -170,19 +170,13 @@ test('the ring draws nothing unless the turn is on, and fits the sprite budget',
   assert.equal(writeInstances(w, 0, out, 192, palette, 0) - before, 24)
 })
 
-test('the light and the first replaced layer are explained once', () => {
+test('the first replaced layer is explained once', () => {
   const tut = createTutorial({ active: false, lessons: false, known: 0 })
   const w = createWorld({ seed: 1, sampleRate: 48000 })
   updateTutorial(tut, 0.5, w)
   explainRoom(tut, 1)
   updateTutorial(tut, 1.1, w)
   assert.equal(tut.text, ROOM_CAPTION)
-  w.light = true
-  w.kind[0] = KIND_LIGHT
-  w.state[0] = 1
-  updateTutorial(tut, 1.5, w)
-  updateTutorial(tut, 1.6, w)
-  assert.equal(tut.text, LIGHT_CAPTION)
-  assert.equal(tut.known, 48)
+  assert.equal(tut.known, 32)
   assert.equal(createTutorial({ active: false, known: KNOWN_ALL }).known, 255)
 })

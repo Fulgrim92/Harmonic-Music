@@ -810,6 +810,24 @@ Details: [review packet](docs/reviews/2026-12-22-the-turn.md) (third pass), [des
 
 **Unverified:** everything on a real phone; listening, comfort, the look.
 
+## 2026-12-22 — The first two minutes, without words
+
+Details: [review packet](docs/reviews/2026-12-22-first-two-minutes.md), [design card](docs/design-cards/first-two-minutes.md).
+
+**Director:** "Do all", to a list with "a clear first two minutes: teach the ring, the peak and the dial through play, without text".
+
+**Decisions**
+
+- A guide of light shows the gesture instead of a line of text. This returns to design doc §3, "no text tutorial".
+- One thing at a time: sections, answers, sweeps, breakdowns, the dim being and the travel ring wait until the first rest.
+- The ring's pace in the first turn follows the phrases, so a beginner reaches the light. The music and the director's rules are unchanged; journeys replay as before.
+- The dial stays extra: without a sensor it never comes and nothing waits.
+- The lesson "reach higher to swell" is dropped; reaching for the sun does it.
+
+**Measured (desktop):** 354 tests; a copying beginner sets off the peak at about 1:44; 374 KB minified.
+
+**Unverified:** whether people understand it; the look; the Poco.
+
 ## 2026-12-22 — The timpani: on the root, and in tune
 
 Details: [review packet](docs/reviews/2026-12-22-timpani.md).

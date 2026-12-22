@@ -163,7 +163,7 @@ const CUE_FORCE = PARAMS.get('cue')
 // Landmarks: the current realm's, plus the next realm's rising as a journey nears.
 const landmarks = new Float32Array(3)
 const landmarkTarget = new Float32Array(3)
-// The tutorial is the first minute of play; it runs once unless ?tutorial=1.
+// The tutorial is the first turn of play; it runs once unless ?tutorial=1.
 const TUTORIAL_KEY = 'qualia.tutorialDone'
 let tutorial = null
 let hintId = -1
@@ -327,7 +327,7 @@ function showAtlas(on) {
 }
 
 // The conducting lessons (cue, answer) have their own key, so players who
-// finished the first-minute tutorial before they existed still get them once.
+// finished the first turn before they existed still get them once.
 const LESSONS_KEY = 'qualia.conductingTaught'
 
 // Which of the once-ever captions have been shown.
@@ -1463,13 +1463,14 @@ ui.start.addEventListener('click', async () => {
       ui.conductor.classList.remove('hidden')
       renderConductor()
     }
-    tutorial = createTutorial({ active: !audio.director.baseline && tutorialWanted(), lessons: !audio.director.baseline && tutorialWanted(LESSONS_KEY), known: audio.director.baseline ? 15 : knownCaptions() })
+    tutorial = createTutorial({ active: !audio.director.baseline && PIECE === null && tutorialWanted(), lessons: !audio.director.baseline && tutorialWanted(LESSONS_KEY), known: audio.director.baseline ? 15 : knownCaptions() })
     knownSaved = tutorial.known
     // ?diag=1 and ?bench=1 open the diagnostics once the game runs; before, they would cover the Play button.
     if (PARAMS.get('diag') === '1' || bench !== null) {
       ui.panel.classList.remove('hidden')
       renderDiag()
     }
+    world.first = tutorial.active
   } catch (err) {
     caps.audioError = String(err && err.message ? err.message : err)
     showNote(`Audio could not start: ${caps.audioError}`)
