@@ -1,4 +1,6 @@
 # Tutorial in the world, effects and a fuller environment
+> The tutorial part is replaced by [first-two-minutes.md](first-two-minutes.md): no text before the first peak. The effects and the environment stand.
+
 Milestone: B/C (director: "integrate a tutorial and improve visual quality by effects where you see fit", then "add more environment to make the experience full and whole as a submerged continuation, fully immersed in the world, guided by music")   Status: built; playtest and visual gate pending
 
 ## Player experience: the tutorial
