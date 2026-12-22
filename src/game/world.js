@@ -29,6 +29,7 @@ export const KIND_STYLE = 11 // a style gate at the end of a turn
 export const KIND_RING = 12 // a ring of a sweep
 export const KIND_DIM = 13 // the being that takes a layer away
 export const KIND_LIGHT = 14 // the light of a full ring: steer into it to set off the peak
+export const KIND_BEAD = 15 // one light of the ring; its last sprite value is its angle, not the time
 export const KIND_INTENT = ['foundation', 'texture', 'ornament']
 
 export const ACTION_INTENT = 1 // [type, kind]
@@ -1018,7 +1019,7 @@ function writeRing(w, now, out, n, max, palette, time) {
     const on = Math.max(0, Math.min(1, lit - i))
     const pk = kind >= 0 ? kind : KIND_CONDUCTOR
     const alpha = ((kind >= 0 ? 0.3 : 0.12) + (0.55 + 0.2 * ready) * on) * fade
-    n = putInstance(out, n, max, (Math.sin(a) * 1.15 * reach) / w.aspect, 0.9 + Math.cos(a) * 1.3 * reach, 0.95, 0.09 + 0.07 * on, KIND_TRAIL, palette[pk * 3], palette[pk * 3 + 1], palette[pk * 3 + 2], alpha, 0, time)
+    n = putInstance(out, n, max, (Math.sin(a) * 1.15 * reach) / w.aspect, 0.9 + Math.cos(a) * 1.3 * reach, 0.95, 0.09 + 0.07 * on, KIND_BEAD, palette[pk * 3], palette[pk * 3 + 1], palette[pk * 3 + 2], alpha, on, a)
   }
   return n
 }
@@ -1080,7 +1081,7 @@ export function writeInstances(w, now, out, maxInstances, palette, time) {
       const g = k === KIND_LIGHT ? 0.78 : palette[pk * 3 + 1]
       const b = k === KIND_LIGHT ? 0.36 : palette[pk * 3 + 2]
       const lum = 0.3 * r + 0.59 * g + 0.11 * b
-      n = putInstance(out, n, maxInstances, w.x[i], y, d, size, k === KIND_LIGHT ? KIND_CONDUCTOR : k, r + (lum * 0.6 - r) * grey, g + (lum * 0.6 - g) * grey, b + (lum * 0.6 - b) * grey, alpha, hl, k === KIND_STYLE ? (((now - w.gateStart) / w.gateBar) % 1 + 1) % 1 : time)
+      n = putInstance(out, n, maxInstances, w.x[i], y, d, size, k, r + (lum * 0.6 - r) * grey, g + (lum * 0.6 - g) * grey, b + (lum * 0.6 - b) * grey, alpha, hl, k === KIND_STYLE ? (((now - w.gateStart) / w.gateBar) % 1 + 1) % 1 : time)
       if (k === KIND_STYLE && n > 0) out[(n - 1) * 12 + 11] = sign
     }
   }

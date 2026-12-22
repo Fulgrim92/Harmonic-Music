@@ -755,3 +755,20 @@ Details: [review packet](docs/reviews/2026-12-22-sound-smith.md), [design card](
 **Found, not fixed:** the timpani often plays another chord tone than the root it is meant to (`rootAt` in `src/music/orchestrator.js` reads sorted pitches). Fixing it changes the plain game's sound.
 
 **Unverified:** listening, the Poco. **Next:** the director's ear; then perhaps the drum kit.
+
+## 2026-12-22 — Luminous depth: the visual overhaul
+
+Details: [review packet](docs/reviews/2026-12-22-luminous-depth.md), [design card](docs/design-cards/luminous-depth.md).
+
+**Director:** "improve visual style by moving also to three.js if needed".
+
+**Decisions**
+
+- **No three.js.** What was missing was depth, HDR light and bloom, which the own renderer now has. three.js would add about 840 KiB to a 286 KiB game, and the shaders would still have to be written. Design doc §1 is unchanged.
+- Scenery is real geometry built in code; reflections are a second, mirrored draw; bodies stay visible in the tunnel, edged in the chord's colours.
+- One file per realm (`src/gpu/realm-*.js`): sky, ground, landmark, meshes, material. `LOOKS` moved to `src/game/looks.js` and is read as linear light.
+- Quality rungs gained a sample count: 4x antialiasing on the two high rungs only.
+
+**Measured (desktop, software GPU):** 302 tests; no shader errors; 325,587 bytes minified (317.96 KiB).
+
+**Unverified:** the look, motion and comfort (director); frame time and the packed HDR format on the Poco.

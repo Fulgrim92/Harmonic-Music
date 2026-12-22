@@ -10,7 +10,9 @@ import { harmonyVoices, paceFor, responsePitch, echoPitch, flourishNotes, FLOURI
 import { createScheduler, scheduleUntil, soundingAt, soundingInto } from './music/scheduler.js'
 import { chordAt } from './music/score.js'
 import { KIND_GATE, createWorld, updateWorld, writeInstances, unproject, ACTION_STRIDE, ACTION_INTENT, ACTION_CANCEL, ACTION_TRAVEL, ACTION_CANCEL_TRAVEL, ACTION_HARMONY, ACTION_PREVIEW, ACTION_CHOSEN, ACTION_SECTION, ACTION_CUE, ACTION_RESPONSE, ACTION_ECHO, ACTION_MILESTONE, ACTION_PICK, ACTION_LEAK, ACTION_SWAY, ACTION_SWEEP, ACTION_STILL, ACTION_RETURN, ACTION_PEAK, KIND_DIM, KIND_LIGHT, KIND_INTENT, KIND_FOUNDATION, KIND_TEXTURE, KIND_ORNAMENT } from './game/world.js'
-import { createRenderer, drawFrame, MAX_SPRITES, SPRITE_FLOATS, MAX_SCENERY, SKY_FLOATS, GRADE_FLOATS, MAX_STARS } from './gpu/renderer.js'
+import { createRenderer, drawFrame, MAX_SPRITES, SPRITE_FLOATS, MAX_SCENERY, GRADE_FLOATS, MAX_STARS } from './gpu/renderer.js'
+import { SKY_FLOATS } from './gpu/common.js'
+import { LOOKS } from './game/looks.js'
 import { createScenery, updateScenery, writeScenery, SCN_FLOATS, REALMS } from './game/scenery.js'
 import { createGfx, updateGfx, gfxRung, pinGfx } from './game/quality.js'
 import { createBench, updateBench, benchOff, benchLines, parseOff, OFF_NAMES, OFF_SCENERY, OFF_STARS, OFF_BEINGS, OFF_GRADE } from './game/bench.js'
@@ -114,13 +116,6 @@ const playBatch = new Float64Array(PLAY_MAX * EVENT_STRIDE)
 
 // ---------- WebGPU and the world ----------
 
-// Realm looks: sky top, horizon glow, ground; then sprite colours per kind
-// (foundation, texture, ornament, gate, mote, conductor).
-const LOOKS = {
-  lumen: [0.07, 0.08, 0.18, 1.0, 0.62, 0.38, 0.02, 0.025, 0.04, 1, 0.55, 0.25, 0.55, 0.8, 1, 1, 0.95, 0.7, 0.9, 0.7, 1, 1, 0.85, 0.6, 1, 1, 1],
-  river: [0.015, 0.07, 0.08, 0.3, 0.95, 0.7, 0.01, 0.035, 0.03, 0.95, 0.6, 0.3, 0.4, 0.95, 0.85, 0.85, 1, 0.6, 0.7, 0.8, 1, 0.5, 1, 0.8, 0.9, 1, 0.95],
-  vault: [0.05, 0.03, 0.12, 0.75, 0.62, 1.0, 0.03, 0.02, 0.06, 1, 0.55, 0.35, 0.7, 0.75, 1, 1, 0.9, 1, 0.95, 0.8, 0.5, 0.85, 0.8, 1, 1, 0.95, 1],
-}
 // Emotion tint on the glow: [brightness, r, g, b] multipliers (film emotion system).
 const EMOTION_TINT = {
   serene: [1, 1, 1, 1], wonder: [1.3, 1, 1.05, 1.15], mystery: [0.7, 0.8, 0.95, 1.1],
@@ -136,6 +131,7 @@ const gfx = createGfx({ fixed: PARAMS.has('gfx') ? Number(PARAMS.get('gfx')) : -
 const OFF_FIXED = parseOff(PARAMS.get('off'))
 const bench = PARAMS.get('bench') === '1' ? createBench() : null
 let gpuSeq = 0
+let leanNow = 0
 const sceneryInst = new Float32Array(MAX_SCENERY * SCN_FLOATS)
 // Realm places: travels with the frame clock, reads the phrase that is heard.
 const scenery = createScenery({ seed: SEED, sampleRate: 1000, growth: PARAMS.has('grow') ? Number(PARAMS.get('grow')) : -1 })
@@ -1075,6 +1071,15 @@ function frame(t) {
     for (let c = 0; c < 3; c++) skyData[20 + c] = landmarks[c]
     skyData[23] = rung.detail
     skyData[26] = off & 3 // sky feature bits: colour field, place
+    // The horizon leans with the steering and along the path (small: comfort first).
+    const steer = world !== null ? world.cx : 0
+    leanNow += (-0.09 * steer - leanNow) * (1 - Math.exp(-Math.min(0.1, frameDt / 1000) * 1.6))
+    skyData[27] = leanNow + 0.045 * Math.sin(scenery.travel * 1.7)
+    // The conductor lights what it passes.
+    skyData[40] = steer
+    skyData[41] = world !== null ? world.cy : 0
+    skyData[42] = world !== null ? 0.35 + 0.65 * world.dynamics : 0
+    gpu.samples = rung.msaa
     let grade = null
     // A milestone flashes the picture briefly, on its frame.
     const msAge = running && world !== null ? heardS - world.milestoneAt / audio.sr : 9

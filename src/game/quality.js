@@ -9,14 +9,15 @@
 // followed by a step down soon after, so it cannot flicker.
 
 // Per rung: render scale (of device pixels, DPR capped by main.js), scenery
-// thinning (writeScenery) and sky detail (1 = everything).
+// thinning (writeScenery), sky detail (1 = everything, with reflections) and
+// antialiasing samples.
 export const GFX_RUNGS = [
-  { name: 'low', scale: 0.45, thin: 2, detail: 0 },
-  { name: 'low', scale: 0.5, thin: 2, detail: 0 },
-  { name: 'medium', scale: 0.55, thin: 1, detail: 1 },
-  { name: 'medium', scale: 0.6, thin: 1, detail: 1 },
-  { name: 'high', scale: 0.67, thin: 0, detail: 1 },
-  { name: 'high', scale: 0.75, thin: 0, detail: 1 },
+  { name: 'low', scale: 0.45, thin: 2, detail: 0, msaa: 1 },
+  { name: 'low', scale: 0.5, thin: 2, detail: 0, msaa: 1 },
+  { name: 'medium', scale: 0.55, thin: 1, detail: 1, msaa: 1 },
+  { name: 'medium', scale: 0.6, thin: 1, detail: 1, msaa: 1 },
+  { name: 'high', scale: 0.67, thin: 0, detail: 1, msaa: 4 },
+  { name: 'high', scale: 0.75, thin: 0, detail: 1, msaa: 4 },
 ]
 // ?gfx=0|1|2 pins these rungs (the earlier three levels).
 export const GFX_PINS = [1, 3, 5]

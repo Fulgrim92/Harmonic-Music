@@ -83,20 +83,21 @@ function scnSide(s) {
 function spawnRow(s, r, g, z) {
   const rnd = s.rng
   if (r === 0) {
-    // Genesis: sparse luminous dust anywhere, and, as the theme returns, far filaments of light.
+    // Genesis: sparse luminous dust anywhere, and, as the theme returns, flowers of light on tall stalks.
     const dust = 2 + Math.floor(rngNext(rnd) * 2)
     for (let k = 0; k < dust; k++) scnPush(s, SCN_DUST, (rngNext(rnd) * 2 - 1) * 2.6, -0.7 + rngNext(rnd) * 1.7, z, 0.012 + rngNext(rnd) * 0.02, g)
-    if (rngNext(rnd) < 0.12 + 0.4 * g) {
-      const sz = 0.35 + 0.35 * g * rngNext(rnd)
-      scnPush(s, SCN_FILAMENT, scnSide(s) * (1.4 + rngNext(rnd) * 1.8), -1, z, sz, g)
+    for (let sd = -1; sd <= 1; sd += 2) {
+      if (rngNext(rnd) >= 0.12 + 0.45 * g) continue
+      const sz = 0.2 + 0.12 * g + 0.12 * rngNext(rnd)
+      scnPush(s, SCN_FILAMENT, sd * (1.35 + rngNext(rnd) * 1.9), -1, z, sz, g)
     }
-    // Glowing pebbles at the sides, close to the ground.
-    if (rngNext(rnd) < 0.8) scnPush(s, SCN_TUFT, scnSide(s) * (CLEAR_X + 0.05 + rngNext(rnd) * 1.4), -1, z, 0.1 + 0.06 * rngNext(rnd), g)
+    // Wet stones at the sides, close to the ground.
+    if (rngNext(rnd) < 0.8) scnPush(s, SCN_TUFT, scnSide(s) * (CLEAR_X + 0.05 + rngNext(rnd) * 1.4), -1, z, 0.13 + 0.12 * rngNext(rnd), g)
   } else if (r === 1) {
     // Forest: bioluminescent trees on both banks; more and taller as the motif recurs.
     for (let sd = -1; sd <= 1; sd += 2) {
       if (rngNext(rnd) < 0.35 + 0.55 * g) {
-        const sz = (0.32 + 0.3 * g) * (0.75 + 0.5 * rngNext(rnd))
+        const sz = (0.38 + 0.36 * g) * (0.75 + 0.5 * rngNext(rnd))
         scnPush(s, SCN_TREE, sd * (CLEAR_X + 0.15 + rngNext(rnd) * 1.3), -1, z, sz, Math.min(1, g + 0.25 * rngNext(rnd)))
       }
     }
@@ -109,12 +110,12 @@ function spawnRow(s, r, g, z) {
     scnPush(s, SCN_ARCH, 0, -1, z, 1, g)
     const shards = Math.floor(g * 2.5 * rngNext(rnd) + 0.3)
     for (let k = 0; k < shards; k++) {
-      const sz = 0.12 + 0.1 * rngNext(rnd)
+      const sz = 0.2 + 0.14 * rngNext(rnd)
       scnPush(s, SCN_SHARD, scnSide(s) * (CLEAR_X + 0.1 + rngNext(rnd) * 1.0), -0.1 + rngNext(rnd) * 0.9 - HALF_H[SCN_SHARD] * sz, z, sz, g)
     }
     // Crystals growing from the floor outside the nave; glints of light in the air.
     const crystals = 1 + Math.floor(rngNext(rnd) * 2)
-    for (let k = 0; k < crystals; k++) scnPush(s, SCN_TUFT, scnSide(s) * (1.45 + rngNext(rnd) * 0.9), -1, z, 0.12 + 0.1 * g * rngNext(rnd), g)
+    for (let k = 0; k < crystals; k++) scnPush(s, SCN_TUFT, scnSide(s) * (1.45 + rngNext(rnd) * 0.9), -1, z, 0.2 + 0.16 * g * rngNext(rnd), g)
     const glints = 1 + Math.floor(rngNext(rnd) * 2)
     for (let k = 0; k < glints; k++) scnPush(s, SCN_DUST, (rngNext(rnd) * 2 - 1) * 1.8, -0.5 + rngNext(rnd) * 1.6, z, 0.007 + rngNext(rnd) * 0.008, g)
   }
