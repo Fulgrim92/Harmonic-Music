@@ -1,9 +1,10 @@
 // WebGPU renderer (design card docs/design-cards/luminous-depth.md). Per frame:
 //   0. Field: the tunnel's flow values, small target (src/gpu/tunnel.js).
-//   1. World, linear HDR with depth: the mirrored meshes and beings, then sky and
-//      ground over them (the ground lets the mirror world through where it is
-//      wet or polished), the player's stars, the meshes, light in the air, and
-//      the beings on top.
+//   1. World, linear HDR with depth: the meshes, their mirror images, then sky and
+//      ground around the first and over the second (the ground lets the mirror
+//      world through where it is wet or polished), the player's stars, light in
+//      the air, and the beings on top. The solid things come first so that
+//      nothing is shaded where they will cover it; see DEPTH_* below.
 //   2. Bloom: half-size steps down and up again (src/gpu/post.js).
 //   3. Composite: bloom, tone curve and the score-driven grade, to the canvas.
 // The projection matches src/game/world.js project(). Every GPU object is
@@ -12,9 +13,9 @@
 
 import { HORIZON_CLIP_Y } from '../game/world.js'
 import { SCN_FLOATS, SCN_DUST, SCN_FIREFLY } from '../game/scenery.js'
-import { bakeNoise, toHalfArray, NOISE_SIZE } from './noisetex.js'
+import { bakeNoise, bakeLattice, toHalfArray, NOISE_SIZE, LATTICE_SIZE } from './noisetex.js'
 import { SKY_FLOATS } from './common.js'
-import { MESH_FLOATS, packMeshes } from './meshkit.js'
+import { MESH_BYTES, packMeshes } from './meshkit.js'
 import { REALM_ART, SKY_WGSL, meshWgsl } from './scene.js'
 import { FIELD_WGSL } from './tunnel.js'
 import { AIR_WGSL } from './air.js'
@@ -27,6 +28,14 @@ export const MAX_SCENERY = 96
 export const MAX_STARS = 48
 export const GRADE_FLOATS = 8
 const MESH_KINDS = 8
+
+// Layers of the world pass as slices of the depth range (reversed depth: greater
+// is nearer): mirror images behind everything, then the sky, the real meshes, the
+// beings. Each slice is set with the viewport.
+const DEPTH_MIRROR = [0, 0.5]
+const DEPTH_SKY = [0.5, 0.5]
+const DEPTH_WORLD = [0.5, 1]
+const DEPTH_FRONT = [1, 1]
 
 const ADD_BLEND = { color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' } }
 const OVER_BLEND = { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' } }
@@ -41,9 +50,9 @@ async function createWorldPipelines(device, modules, layouts, format, count) {
     fragment: { module, entryPoint: 'fs', targets: [blend === null ? { format } : { format, blend }], constants: undefined },
     primitive: { topology: 'triangle-list' }, depthStencil, multisample,
   })
-  const sprite = (mirror) => make(modules.sprite, [layouts.instance], ADD_BLEND, depth(false, 'always'), { MIRROR: mirror }, layouts.spritePipe)
+  const sprite = (mirror) => make(modules.sprite, [layouts.instance], ADD_BLEND, depth(false, 'greater-equal'), { MIRROR: mirror }, layouts.spritePipe)
   const [sky, air, sprites, spritesMirror, ...meshes] = await Promise.all([
-    make(modules.sky, [], OVER_BLEND, depth(false, 'always'), {}, layouts.skyPipe),
+    make(modules.sky, [], OVER_BLEND, depth(false, 'greater-equal'), {}, layouts.skyPipe),
     make(modules.air, [layouts.instance], ADD_BLEND, depth(false, 'greater-equal'), {}, layouts.plainPipe),
     sprite(0), sprite(1),
     ...modules.meshes.flatMap((mod) => [0, 1].map((mirror) => make(mod, [layouts.instance, layouts.mesh], null, depth(true, 'greater'), { MIRROR: mirror }, layouts.plainPipe))),
@@ -70,13 +79,13 @@ export async function createRenderer(canvas) {
   const modules = { sky: shader(SKY_WGSL), air: shader(AIR_WGSL), sprite: shader(SPRITE_WGSL), meshes: REALM_ART.map((a) => shader(meshWgsl(a))) }
   const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT
   const plainBgl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: {} }] })
-  const skyBgl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: {} }, { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: {} }, { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: {} }] })
+  const skyBgl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: {} }, { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: {} }, { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: {} }, { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: {} }, { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: {} }] })
   const pipeLayout = (l) => device.createPipelineLayout({ bindGroupLayouts: [l] })
   const vec4s = (first, n) => Array.from({ length: n }, (_, k) => ({ shaderLocation: first + k, offset: k * 16, format: 'float32x4' }))
   const layouts = {
     plainPipe: pipeLayout(plainBgl), spritePipe: pipeLayout(plainBgl), skyPipe: pipeLayout(skyBgl),
     instance: { arrayStride: SCN_FLOATS * 4, stepMode: 'instance', attributes: vec4s(0, 3) },
-    mesh: { arrayStride: MESH_FLOATS * 4, stepMode: 'vertex', attributes: vec4s(3, 3) },
+    mesh: { arrayStride: MESH_BYTES, stepMode: 'vertex', attributes: [0, 1, 2].map((k) => ({ shaderLocation: 3 + k, offset: k * 8, format: 'snorm16x4' })) },
   }
   const post = (code, target, constants = {}, blend = undefined) => {
     const module = shader(code)
@@ -116,6 +125,9 @@ export async function createRenderer(canvas) {
   // Baked noise, computed once (r16float: filterable, precise enough for the contour lines).
   const noiseTex = device.createTexture({ size: [NOISE_SIZE, NOISE_SIZE], format: 'r16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST })
   device.queue.writeTexture({ texture: noiseTex }, toHalfArray(bakeNoise(1)), { bytesPerRow: NOISE_SIZE * 2 }, [NOISE_SIZE, NOISE_SIZE])
+  const latticeTex = device.createTexture({ size: [LATTICE_SIZE, LATTICE_SIZE], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST })
+  // Seed 48 keeps Genesis' hills low in front of the sun.
+  device.queue.writeTexture({ texture: latticeTex }, bakeLattice(48), { bytesPerRow: LATTICE_SIZE * 4 }, [LATTICE_SIZE, LATTICE_SIZE])
   const repeatSamp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' })
   const clampSamp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
   const uniform = (floats) => device.createBuffer({ size: floats * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
@@ -145,10 +157,10 @@ export async function createRenderer(canvas) {
   const depthAtt = { view: null, depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'discard' }
   const r = {
     device, context, hdr, timing, info: null,
-    sets: { 1: null, 4: set4 }, samples: 4,
+    sets: { 1: null, 4: set4 }, samples: 4, mirror: true,
     field, bloomFirst, bloomDown, bloomUp, composite,
     skyUniforms, spriteUniforms, postUniforms: uniform(POST_FLOATS), postData: new Float32Array(POST_FLOATS),
-    skyBgl, clampSamp,
+    skyBgl, clampSamp, repeatSamp, lattice: latticeTex.createView(),
     instances: vertex(MAX_SPRITES * SPRITE_FLOATS), starInstances: vertex(MAX_STARS * SPRITE_FLOATS), sceneryInstances: vertex(MAX_SCENERY * SCN_FLOATS),
     spriteGlobals: new Float32Array([1, 0, HORIZON_CLIP_Y, 0]),
     // Scenery sorted by mesh for drawing: per-mesh counts and first instances.
@@ -196,7 +208,7 @@ function resizeTargets(r, w, h, samples) {
   r.depthAtt.view = target([w, h], 'depth24plus', samples, false)
   const fieldView = target([Math.max(8, Math.ceil(w / 4)), Math.max(8, Math.ceil(h * 0.34))], 'rg16float')
   r.fieldPass.att.view = fieldView
-  r.skyBind = d.createBindGroup({ layout: r.skyBgl, entries: [{ binding: 0, resource: { buffer: r.skyUniforms } }, { binding: 1, resource: fieldView }, { binding: 2, resource: r.clampSamp }] })
+  r.skyBind = d.createBindGroup({ layout: r.skyBgl, entries: [{ binding: 0, resource: { buffer: r.skyUniforms } }, { binding: 1, resource: fieldView }, { binding: 2, resource: r.clampSamp }, { binding: 3, resource: r.lattice }, { binding: 4, resource: r.repeatSamp }] })
   const steps = []
   for (let k = 0; k < BLOOM_LEVELS; k++) steps.push(target([Math.max(1, w >> (k + 1)), Math.max(1, h >> (k + 1))], r.hdr))
   r.downPasses = steps.map((view) => ({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }] }))
@@ -231,11 +243,15 @@ function sortScenery(r, data, count) {
   }
 }
 
+function setDepthSlice(r, pass, slice) {
+  pass.setViewport(0, 0, r.width, r.height, slice[0], slice[1])
+}
+
 function drawMeshes(r, pass, pipes) {
   pass.setBindGroup(0, r.plainBind)
   pass.setVertexBuffer(0, r.sceneryInstances)
   pass.setVertexBuffer(1, r.meshVertices)
-  pass.setIndexBuffer(r.meshIndices, 'uint32')
+  pass.setIndexBuffer(r.meshIndices, 'uint16')
   let realm = -1
   for (let m = 0; m < r.ranges.length; m++) {
     if (r.batchCount[m] === 0) continue
@@ -278,6 +294,7 @@ export function drawFrame(r, skyData, sceneryData, sceneryCount, instanceData, c
   pd[8] = 0.55 // bloom
   pd[9] = 1 // exposure
   pd[10] = 0.012 // grain
+  pd[11] = samples === 1 ? 1 : 0 // edge smoothing in place of antialiasing
   q.writeBuffer(r.postUniforms, 0, pd)
   if (sceneryCount > 0) {
     sortScenery(r, sceneryData, sceneryCount)
@@ -300,25 +317,29 @@ export function drawFrame(r, skyData, sceneryData, sceneryCount, instanceData, c
   if (tm !== null) tm.fieldRan = fieldOn
 
   const pass = enc.beginRenderPass(r.worldPass[which])
+  setDepthSlice(r, pass, DEPTH_WORLD)
+  if (sceneryCount > 0) drawMeshes(r, pass, set.meshes)
   // The mirror world, only where the ground can show it.
-  if (skyData[23] > 0.5 && abstract < 0.97 && (off & 2) === 0) {
-    if (sceneryCount > 0) drawMeshes(r, pass, set.meshesMirror)
-    drawSprites(r, pass, set.spritesMirror, r.instances, count)
+  const mirrored = r.mirror && skyData[23] > 0.5 && abstract < 0.97 && (off & 2) === 0
+  if (mirrored && sceneryCount > 0) {
+    setDepthSlice(r, pass, DEPTH_MIRROR)
+    drawMeshes(r, pass, set.meshesMirror)
   }
+  setDepthSlice(r, pass, DEPTH_SKY)
+  if (mirrored) drawSprites(r, pass, set.spritesMirror, r.instances, count)
   pass.setPipeline(set.sky)
   pass.setBindGroup(0, r.skyBind)
   pass.draw(3)
   drawSprites(r, pass, set.sprites, r.starInstances, starCount)
-  if (sceneryCount > 0) {
-    drawMeshes(r, pass, set.meshes)
-    const air = r.ranges.length
-    if (r.batchCount[air] > 0) {
-      pass.setPipeline(set.air)
-      pass.setBindGroup(0, r.plainBind)
-      pass.setVertexBuffer(0, r.sceneryInstances)
-      pass.draw(6, r.batchCount[air], 0, r.batchFirst[air])
-    }
+  const air = r.ranges.length
+  if (sceneryCount > 0 && r.batchCount[air] > 0) {
+    setDepthSlice(r, pass, DEPTH_WORLD)
+    pass.setPipeline(set.air)
+    pass.setBindGroup(0, r.plainBind)
+    pass.setVertexBuffer(0, r.sceneryInstances)
+    pass.draw(6, r.batchCount[air], 0, r.batchFirst[air])
   }
+  setDepthSlice(r, pass, DEPTH_FRONT)
   drawSprites(r, pass, set.sprites, r.instances, count)
   pass.end()
 

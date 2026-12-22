@@ -14,17 +14,20 @@ fn cat_sky(x: f32, y: f32, detail: bool) -> vec3f {
   let aw = u.fx.x;
   var col = mix(fogColour() * 0.8, u.top.rgb * vec3f(0.16, 0.14, 0.2), sstep(0.0, 0.34, y)) + cat_far(x, y);
   let wake = sstep(0.3, 0.8, aw);
-  if (detail) {
+  if (detail && y > 0.03) {
     // Stars: few bright, many faint.
     let sp = vec2f(x, y) * 42.0;
     let id = floor(sp);
-    let h = h2(id);
-    let at = fract(sp) - 0.5 - 0.6 * (vec2f(h2(id + 7.3), h2(id + 3.1)) - 0.5);
+    let rn = rand4(id);
+    let h = rn.x;
+    let at = fract(sp) - 0.5 - 0.6 * (rn.yz - 0.5);
     let tw = 0.65 + 0.35 * sin(u.time * (0.6 + h * 2.0) + h * 40.0);
-    col += (u.glow.rgb * 0.5 + vec3f(0.5)) * exp(-dot(at, at) * 260.0) * step(0.62, h) * (0.15 + 2.6 * pow(h, 14.0)) * tw * sstep(0.03, 0.22, y);
+    col += (u.glow.rgb * 0.5 + vec3f(0.5)) * exp(-dot(at, at) * 260.0) * step(0.62, h) * (0.15 + 2.6 * p14(h)) * tw * sstep(0.03, 0.22, y);
+  }
+  if (detail && wake > 0.0) {
     // Shafts fanning from the far light.
     let ang = atan2(y + 0.03, x);
-    col += u.glow.rgb * pow(n1(ang * 11.0 + u.time * 0.035), 3.0) * exp(-length(vec2f(x, y)) * 3.6) * (0.35 + 0.35 * u.pulse) * wake;
+    col += u.glow.rgb * p3(n1(ang * 11.0 + u.time * 0.035)) * exp(-length(vec2f(x, y)) * 3.6) * (0.35 + 0.35 * u.pulse) * wake;
   }
   // A huge, slowly turning rose window of stars.
   let rc = vec2f(x, y - 0.36);
@@ -50,6 +53,7 @@ fn cat_sky(x: f32, y: f32, detail: bool) -> vec3f {
 fn cat_landmark(col: vec3f, x: f32, y: f32) -> vec3f {
   let sy = y + (1.0 - u.lm.z) * 0.3;
   let ax = abs(x);
+  if (ax > 0.12 || sy > 0.3) { return col; }
   let main = ax - 0.021 * (1.0 - sy / 0.25);
   let s1 = abs(ax - 0.036) - 0.011 * (1.0 - sy / 0.15);
   let s2 = abs(ax - 0.062) - 0.009 * (1.0 - sy / 0.095);
@@ -58,7 +62,7 @@ fn cat_landmark(col: vec3f, x: f32, y: f32) -> vec3f {
   var c = col + u.glow.rgb * exp(-abs(d) * 500.0) * 0.5 * u.lm.z * sstep(0.27, 0.2, sy);
   c = mix(c, fogColour() * 0.22, sstep(0.0012, -0.0012, d));
   let wc = vec2f(fract(x * 80.0 + 0.5) - 0.5, fract(sy * 34.0) - 0.45);
-  let win = sstep(0.26, 0.1, abs(wc.x) + max(abs(wc.y) - 0.22, 0.0)) * step(d, -0.003) * step(0.35, h2(floor(vec2f(x * 80.0 + 0.5, sy * 34.0))));
+  let win = sstep(0.26, 0.1, abs(wc.x) + max(abs(wc.y) - 0.22, 0.0)) * step(d, -0.003) * step(0.35, rand4(floor(vec2f(x * 80.0 + 0.5, sy * 34.0))).x);
   return c + (u.glow.rgb + vec3f(0.3, 0.15, 0.0)) * win * (0.7 + 0.8 * u.pulse);
 }
 // Dark polished marble with inlaid lines of light.
@@ -75,7 +79,7 @@ fn cat_ground(g: Ground) -> vec4f {
   line += 0.35 * sstep(0.02 + px * 3.0 + pz * 14.0, 0.008, abs(dia - 1.0)) * step(ax, 1.0);
   let q = vec2f(g.X * 2.4, g.Z * 11.0);
   let cloud = n2(q + 1.7 * n2(q * 0.7));
-  let vein = pow(1.0 - abs(cloud * 2.0 - 1.0), 14.0) * g.near;
+  let vein = p14(1.0 - abs(cloud * 2.0 - 1.0)) * g.near;
   let tile = 0.75 + 0.25 * step(1.0, dia);
   var c = u.ground.rgb * (0.12 + 0.35 * cloud) * tile + (u.top.rgb + u.glow.rgb * 0.15) * vein * 0.12;
   c += u.glow.rgb * line * (0.07 + 0.2 * u.pulse) * (0.3 + 0.7 * g.near);

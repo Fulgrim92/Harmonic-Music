@@ -48,19 +48,22 @@ const TUNNEL_FACES = 6.0;
 // high. as1 holds them to the wall, so they sway but never close into loops.
 fn silk(f: f32, as1: f32, n: f32, fine: f32) -> f32 {
   let body = sstep(0.42, 0.9, f);
-  let fibre = pow(0.5 + 0.5 * cos((as1 * n + f * 2.2) * 6.2831853), 10.0);
+  let c1 = 0.5 + 0.5 * cos((as1 * n + f * 2.2) * 6.2831853);
+  let c5 = c1 * c1 * c1 * c1 * c1;
+  let fibre = c5 * c5;
   return body * (0.3 + fine * 1.1 * fibre) + 0.03 * f;
 }
 // Lays the tunnel over base. x, y: screen heights from the vanishing point; laneK:
 // 1 where the beings arrive and must stand out; ab: abstraction 0..1. At low
 // abstraction only faint veils show, high in the air; the glass closes in later.
-fn tunnel(base: vec3f, x: f32, y: f32, laneK: f32, ab: f32) -> vec3f {
+fn tunnel(base: vec3f, x: f32, y: f32, laneK: f32, ab: f32, px: f32) -> vec3f {
   let ang = atan2(y, x) + u.time * 0.03 + u.c2.w * 0.3;
   let a = fract(ang * (TUNNEL_FACES / 6.2831853)) - 0.5;
   let th = a * (6.2831853 / TUNNEL_FACES);
   let r = max(length(vec2f(x, y)), 1e-4);
   // Depth of the wall seen through this pixel; the walls breathe with onsets.
-  let z = 0.16 * (1.0 + 0.04 * u.pulse) / (r * cos(th));
+  let apothem = r * cos(th);
+  let z = 0.16 * (1.0 + 0.04 * u.pulse) / apothem;
   let s = tan(th) / tan(3.14159265 / TUNNEL_FACES);
   let as1 = abs(s);
   let glass = sstep(0.35, 0.92, ab);
@@ -68,10 +71,11 @@ fn tunnel(base: vec3f, x: f32, y: f32, laneK: f32, ab: f32) -> vec3f {
   let rp = z * 1.9 + u.rw.w * 18.3;
   let lp = as1 * 1.5 + 0.5;
   let pane = vec2f(floor(lp), floor(rp));
-  let ph = h2(pane);
+  let rnd = rand4(pane);
+  let ph = rnd.x;
   // Every pane bends the light behind it a little differently.
   let fp = vec2f(fract(lp), fract(rp)) - 0.5;
-  let bend = (vec2f(ph, h2(pane + vec2f(7.0, 3.0))) - 0.5) * 0.3 * glass;
+  let bend = (rnd.xy - 0.5) * 0.3 * glass;
   let zb = max(z * (1.0 + bend.y * 0.6), 0.0);
   let fg = textureSampleLevel(fieldTex, fieldSamp, vec2f(as1 * 0.96 + bend.x, zb / (zb + 1.0)), 0.0).rg;
   // The silk, one per tone of the chord; the third shows between the others.
@@ -94,7 +98,7 @@ fn tunnel(base: vec3f, x: f32, y: f32, laneK: f32, ab: f32) -> vec3f {
     let tint = mix(mix(k0, k1, ph), k2, 0.35 * as1);
     // Dark glass: a faint body colour, a sheen across each pane, and single
     // panes that take the music's onsets.
-    let chosen = sstep(0.72, 1.0, h2(pane + vec2f(3.0, 11.0)));
+    let chosen = sstep(0.72, 1.0, rnd.z);
     let sheen = sstep(-0.55, 0.6, fp.x * (ph - 0.3) * 1.6 + fp.y * 0.8);
     var wall = (u.top.rgb + tint * 0.1) * (0.08 + 0.3 * sheen);
     // A lit pane glows from its rim inward, never as a flat tile.
@@ -102,10 +106,10 @@ fn tunnel(base: vec3f, x: f32, y: f32, laneK: f32, ab: f32) -> vec3f {
     wall += tint * chosen * (0.04 + 0.4 * u.pulse) * (0.12 + 0.88 * rim * rim * rim) * (0.3 + 0.7 * sheen);
     // Ribs: thin, anti-aliased by their width on screen.
     let rd = abs(fract(rp + 0.5) - 0.5);
-    let rw = fwidth(z) * 1.9 + 1e-4;
+    let rw = z * px / apothem * 2.4 + 1e-4;
     let ring = (1.0 - sstep(0.0, rw * 1.4, rd)) + 0.18 * exp(-rd * 22.0);
     let ld = abs(fract(lp + 0.5) - 0.5);
-    let lw = min(3.6 * fwidth(y) / r, 0.12);
+    let lw = min(3.6 * px / r, 0.12);
     let line = 1.0 - sstep(0.0, lw, ld);
     let edge = (1.0 - sstep(0.0, lw * 1.6, 1.0 - as1)) + 0.22 * exp(-(1.0 - as1) * 16.0);
     let far = 1.0 - sstep(0.25, 0.7, rw);

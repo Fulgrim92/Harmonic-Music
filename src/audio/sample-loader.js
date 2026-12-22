@@ -1,4 +1,5 @@
 import { PATCHES, ZONE_STRIDE } from '../shared/ids.js'
+import { runSteps, runSliced } from '../shared/steps.js'
 
 // Browser loader for the recorded-orchestra pack (design doc §1, amended 1.4).
 // Fetches dist/samples/manifest.json and one Ogg Opus file per instrument,
@@ -20,8 +21,15 @@ export function zonesToArray(zones, scale) {
 export const STORE_RATE = 32000 // decoded samples are kept as 16-bit at this rate to save memory
 
 // Float32 at `from` Hz to Int16 at `to` Hz: a 2-pole low-pass below the new
-// Nyquist, then linear interpolation. Runs once per instrument at load time.
+// Nyquist, then linear interpolation. Runs once per instrument at load time; an
+// instrument is minutes of sound, so the game does it in slices.
 export function toStored(src, from, to) {
+  return runSteps(storeSteps(src, from, to))
+}
+
+const STORE_BLOCK = 16384
+
+export function* storeSteps(src, from, to) {
   let data = src
   if (from !== to) {
     const fc = Math.min(0.45 * to, 15000)
@@ -38,7 +46,7 @@ export function toStored(src, from, to) {
     let x2 = 0
     let y1 = 0
     let y2 = 0
-    for (let i = 0; i < src.length; i++) {
+    for (let i = 0; i < src.length; yield) for (const end = Math.min(src.length, i + STORE_BLOCK); i < end; i++) {
       const x = src[i]
       const y = b0 * x + b1 * x1 + b0 * x2 - a1 * y1 - a2 * y2
       x2 = x1
@@ -49,14 +57,16 @@ export function toStored(src, from, to) {
     }
     const ratio = from / to
     data = new Float32Array(Math.floor(src.length / ratio))
-    for (let i = 0; i < data.length; i++) {
+    for (let i = 0; i < data.length; yield) for (const end = Math.min(data.length, i + STORE_BLOCK); i < end; i++) {
       const p = i * ratio
       const k = p | 0
       data[i] = f[k] + ((k + 1 < f.length ? f[k + 1] : 0) - f[k]) * (p - k)
     }
   }
   const out = new Int16Array(data.length)
-  for (let i = 0; i < data.length; i++) out[i] = Math.max(-32767, Math.min(32767, Math.round(data[i] * 32767)))
+  for (let i = 0; i < data.length; yield) for (const end = Math.min(data.length, i + STORE_BLOCK); i < end; i++) {
+    out[i] = Math.max(-32767, Math.min(32767, Math.round(data[i] * 32767)))
+  }
   return out
 }
 
@@ -80,7 +90,7 @@ export async function loadSamplePack(ctx, port, baseUrl, onProgress, only = null
     try {
       const buf = await (await fetch(baseUrl + inst.file, { cache: 'force-cache' })).arrayBuffer()
       const audio = await ctx.decodeAudioData(buf)
-      const data = toStored(audio.getChannelData(0), ctx.sampleRate, STORE_RATE)
+      const data = await runSliced(storeSteps(audio.getChannelData(0), ctx.sampleRate, STORE_RATE))
       const zones = zonesToArray(inst.zones, STORE_RATE / manifest.sampleRate)
       port.postMessage({ type: 'samples', patch: PATCHES.indexOf(name), data, zones, rate: STORE_RATE }, [data.buffer, zones.buffer])
       loaded++

@@ -32,15 +32,18 @@ fn gen_sky(x: f32, y: f32, detail: bool) -> vec3f {
   let aw = u.fx.x;
   // Thin strata, lit from below by the dawn.
   let lit0 = u.glow.rgb * exp(-abs(x - GEN_SUN.x) * 1.8) * exp(-y * 3.6);
-  let strata = sstep(0.52, 0.85, n2(vec2f(x * 2.6 + u.time * 0.006, y * 34.0 + x * 2.0))) * sstep(0.04, 0.1, y) * sstep(0.42, 0.2, y);
+  let band = sstep(0.04, 0.1, y) * sstep(0.42, 0.2, y);
+  var strata = 0.0;
+  if (band > 0.0) { strata = sstep(0.52, 0.85, n2(vec2f(x * 2.6 + u.time * 0.006, y * 34.0 + x * 2.0))) * band; }
   col = mix(col, u.top.rgb * 0.22 + lit0 * 0.75, strata * 0.6);
-  if (detail) {
+  if (detail && y > 0.12) {
     let cell = vec2f(x, y) * 62.0;
     let id = floor(cell);
-    let h = h2(id);
-    let at = fract(cell) - vec2f(0.12 + 0.76 * fract(h * 57.0), 0.12 + 0.76 * fract(h * 91.0));
-    let star = step(0.8, h) * exp(-dot(at, at) * 420.0) * (0.55 + 0.45 * sin(u.time * (0.6 + 2.0 * fract(h * 31.0)) + h * 90.0));
-    col += vec3f(0.75, 0.86, 1.0) * star * (0.6 + 2.2 * fract(h * 13.0)) * sstep(0.12, 0.4, y) * (1.0 - strata) * (0.4 + 0.6 * aw);
+    let rn = rand4(id);
+    let h = rn.x;
+    let at = fract(cell) - 0.12 - 0.76 * rn.yz;
+    let star = step(0.8, h) * exp(-dot(at, at) * 420.0) * (0.55 + 0.45 * sin(u.time * (0.6 + 2.0 * rn.w) + h * 90.0));
+    col += vec3f(0.75, 0.86, 1.0) * star * (0.6 + 2.2 * fract(rn.w * 13.0)) * sstep(0.12, 0.4, y) * (1.0 - strata) * (0.4 + 0.6 * aw);
   }
   // The hills: hazy far, dark near, their crests catching the light.
   let hills = gen_hills(x);

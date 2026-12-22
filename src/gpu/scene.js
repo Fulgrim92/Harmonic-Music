@@ -1,5 +1,6 @@
 // The sky-and-ground shader and the mesh shader, assembled from the realm files.
-import { U_WGSL } from './common.js'
+import { U_WGSL, U_SKY_WGSL } from './common.js'
+import { MESH_RANGE } from './meshkit.js'
 import { GENESIS_WGSL, GENESIS_MESHES } from './realm-genesis.js'
 import { FOREST_WGSL, FOREST_MESHES } from './realm-forest.js'
 import { CATHEDRAL_WGSL, CATHEDRAL_MESHES } from './realm-cathedral.js'
@@ -40,8 +41,8 @@ fn lit(m: Mat, albedo: vec3f, rough: f32) -> vec3f {
 }
 `
 
-export const SKY_WGSL = U_WGSL + REALM_API_WGSL + /* wgsl */ `
-struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
+export const SKY_WGSL = U_SKY_WGSL + REALM_API_WGSL + /* wgsl */ `
+struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) @interpolate(flat) air: vec4f }
 // The low-resolution colour field (f, g) from the field pass, and its sampler.
 @group(0) @binding(1) var fieldTex: texture_2d<f32>;
 @group(0) @binding(2) var fieldSamp: sampler;
@@ -50,11 +51,15 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
   var o: VO;
   o.pos = vec4f(p[i], 0.0, 1.0);
   o.uv = p[i] * 0.5 + 0.5;
+  o.air = vec4f(fogNow(), mistNow());
   return o;
 }
 ` + GENESIS_WGSL + FOREST_WGSL + CATHEDRAL_WGSL + TUNNEL_WGSL + /* wgsl */ `
 // rgb: light; a: 1 covers the mirrored world drawn before, less lets it through.
 @fragment fn fs(v: VO) -> @location(0) vec4f {
+  fogV = v.air.rgb;
+  mistV = v.air.w;
+  let px = fwidth(v.uv.y); // one pixel in screen heights
   let y = v.uv.y - 0.42;
   let persp = max(-2.5 * y, 0.0);
   // Sideways position, with the horizon's lean taken out.
@@ -110,18 +115,19 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
   if (rush > 0.01 && y >= 0.0) {
     col += u.glow.rgb * rush * pow(n1(atan2(y + 0.02, x) * 60.0 + u.time * 0.3), 6.0) * exp(-length(vec2f(x, y)) * 1.5);
   }
-  if (ab > 0.01 && (off & 1u) == 0u) { col = tunnel(col, x, y, laneK, ab); }
+  // Before the glass closes in, only the upper air has any of it.
+  if (ab > 0.01 && (off & 1u) == 0u && (ab > 0.35 || y > 0.06)) { col = tunnel(col, x, y, laneK, ab, px); }
   // The peak: the horizon opens, and long gold rays turn slowly over the whole sky.
   let peak = u.pl.w;
   if (peak > 0.003) {
     let an = atan2(y, x);
     let r = length(vec2f(x, y));
-    let rays = pow(n1((an + u.time * 0.05) * 9.0), 2.0) * 0.7 + pow(n1((an - u.time * 0.03) * 21.0 + 40.0), 3.0) * 0.5;
+    let rays = pow(n1((an + u.time * 0.05) * 9.0), 2.0) * 0.7 + p3(n1((an - u.time * 0.03) * 21.0 + 40.0)) * 0.5;
     let gold = mix(vec3f(1.0, 0.62, 0.22), u.glow.rgb, 0.35);
     col += gold * peak * (rays * exp(-r * 2.2) * select(0.35, 1.0, y >= 0.0) * (0.5 + 0.3 * u.pulse) * (1.0 - 0.75 * laneK) + 0.28 * exp(-r * 11.0));
   }
   // Horizon glow follows the music.
-  col += u.glow.rgb * exp(-abs(y) * 16.0) * exp(-x * x * 5.0) * (0.05 + 0.2 * u.pulse + 0.06 * u.energy + 0.5 * rush) * (1.0 - 0.6 * ab);
+  col += u.glow.rgb * exp(-abs(y) * 16.0 - x * x * 5.0) * (0.05 + 0.2 * u.pulse + 0.06 * u.energy + 0.5 * rush) * (1.0 - 0.6 * ab);
   return vec4f(col, 1.0 - mirror);
 }
 `
@@ -135,7 +141,10 @@ struct MO {
   @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) n: vec3f, @location(2) q: vec3f,
   @location(3) k: vec4f, @location(4) @interpolate(flat) inst: vec4f, @location(5) @interpolate(flat) fade: vec2f,
 }
-@vertex fn vs(@location(0) pos: vec4f, @location(1) ext: vec4f, @location(2) misc: vec4f, @location(3) vp: vec4f, @location(4) vn: vec4f, @location(5) piv: vec4f) -> MO {
+@vertex fn vs(@location(0) pos: vec4f, @location(1) ext: vec4f, @location(2) misc: vec4f, @location(3) vp0: vec4f, @location(4) vn0: vec4f, @location(5) piv0: vec4f) -> MO {
+  let vp = vp0 * ${MESH_RANGE}.0;
+  let vn = vn0 * ${MESH_RANGE}.0;
+  let piv = piv0 * ${MESH_RANGE}.0;
   let kind = i32(ext.z + 0.5);
   let va = misc.x;
   var grow = 1.0;

@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { bundle } from '../scripts/lib/bundle.mjs'
-import { buildHtml } from '../scripts/lib/build-html.mjs'
+import { buildHtml, quoteJs } from '../scripts/lib/build-html.mjs'
 
 function fixture(files) {
   const dir = mkdtempSync(join(tmpdir(), 'qualia-bundle-'))
@@ -35,10 +35,21 @@ test('bundler rejects duplicate top-level names, aliases and default exports', (
 test('the real build is one self-contained HTML file', () => {
   const html = buildHtml()
   assert.match(html, /^<!doctype html>/i)
-  assert.match(html, /const WORKLET_SOURCE = "/)
+  assert.match(html, /const WORKLET_SOURCE = ["'`]/)
   assert.match(html, /registerProcessor\('qualia'/)
   assert.doesNotMatch(html, /<script[^>]+src=/i, 'no external scripts')
   assert.doesNotMatch(html, /<link[^>]+href=/i, 'no external stylesheets')
   assert.doesNotMatch(html, /https?:\/\/(?!localhost)/, 'no network URLs')
   assert.equal((html.match(/<\/script>/gi) || []).length, 1, 'exactly one closing script tag')
+})
+
+test('source text embeds as a literal that reads back exactly', () => {
+  const texts = ['', "a'b", 'a"b', 'a`b${c}\\n\n$d', '\\', '\\"', "\\'", '`\'"\\${', 'x\r\ny', `'"'"'"\n`, '`````"\'\'']
+  for (const s of texts) assert.equal(new Function(`return ${quoteJs(s)}`)(), s)
+  const page = buildHtml({ info: { commit: 'x', date: 'y' } })
+  const at = page.indexOf('const WORKLET_SOURCE = ')
+  const end = page.indexOf(';\nconst BUILD_INFO', at)
+  const source = new Function(`${page.slice(at, end)}\nreturn WORKLET_SOURCE`)()
+  assert.doesNotThrow(() => new Function(source))
+  assert.match(source, /sampleRate/)
 })

@@ -302,13 +302,14 @@ export async function exportAudio({ phrases, workletSource, ctx, samplesUrl = 's
     const port = { postMessage: (msg, transfer) => { if (!over) worker.postMessage({ port: msg }, transfer) } }
     const install = async () => {
       if (SMITH_NAMES.some((name) => used.has(PATCHES.indexOf(name)))) {
-        let calls = 0
-        await new Promise((resolve, reject) => smithInstall(port, (f) => setTimeout(() => {
-          try {
-            if (!over) f()
-            if (over || ++calls > SMITH_NAMES.length) resolve() // its last call only finds the list at its end
-          } catch (err) { reject(err) }
-        }, 0)))
+        let left = SMITH_NAMES.length
+        await new Promise((resolve, reject) => {
+          const counted = { postMessage: (msg, transfer) => { port.postMessage(msg, transfer); if (--left === 0) resolve() } }
+          smithInstall(counted, (f) => setTimeout(() => {
+            if (over) resolve()
+            else try { f() } catch (err) { reject(err) }
+          }, 0))
+        })
       }
       if (loads && !over) {
         await loadSamplePack(ctx, port, samplesUrl, ({ loaded, total }) => {

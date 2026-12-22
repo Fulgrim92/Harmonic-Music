@@ -44,6 +44,17 @@ export function bakeNoise(seed = 1, size = NOISE_SIZE, period = NOISE_PERIOD) {
   return out
 }
 
+// The random numbers behind the world shaders' noise: LATTICE_SIZE squared cells of
+// four independent bytes. n1() and n2() (src/gpu/common.js) let the sampler blend
+// between neighbours, rand4() reads a cell. On a phone one lookup is far cheaper
+// than the sines of a computed hash.
+export const LATTICE_SIZE = 256
+
+export function bakeLattice(seed = 1) {
+  const rng = createRng(seed ^ 0x1a77)
+  return Uint8Array.from({ length: LATTICE_SIZE * LATTICE_SIZE * 4 }, () => Math.floor(rngNext(rng) * 256))
+}
+
 // IEEE half-float bits for values in [0, 1] (no infinities or NaN needed here).
 export function halfBits(x) {
   if (!(x > 0)) return 0
