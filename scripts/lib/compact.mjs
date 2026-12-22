@@ -462,6 +462,12 @@ function parse(tokens) {
     while (eat(',')) assign(noIn)
   }
   function assign(noIn = false) {
+    // Only the bare form, a pause that passes nothing on.
+    if (at('yield')) {
+      p++
+      if (T[p] !== undefined && !T[p].nl && ![';', ')', '}'].some((v) => at(v))) fail('yield with a value is not supported')
+      return
+    }
     for (;;) {
       if (at('async') && T[p + 1] !== undefined && !T[p + 1].nl && !at('function', 1)
         && ((isWord(1) && at('=>', 2)) || (at('(', 1) && isArrow(p + 1)))) { p++; arrow(); return }

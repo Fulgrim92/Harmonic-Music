@@ -36,15 +36,39 @@ test('steady 60 FPS, and a 120 Hz screen, keep the top rung', () => {
   }
 })
 
-test('sustained slow frames step down one rung at a time, with a pause between', () => {
+test('slow frames step down by what they cost, then pause before judging again', () => {
+  // 25 ms: a little too slow, one rung at a time.
   const g = createGfx()
-  const rungs = run(g, 60, () => 33.3)
+  const rungs = run(g, 60, () => 25)
   assert.equal(g.rung, 0)
   assert.equal(g.ups, 0)
-  const firstDrop = rungs.find((x) => x.rung < TOP).t
-  const secondDrop = rungs.find((x) => x.rung < TOP - 1).t
-  assert.ok(firstDrop >= 3000 + 2000 - 40 && firstDrop < 5100, `first drop after warm-up and one window (${firstDrop})`)
-  assert.ok(secondDrop - firstDrop >= 4000 + 2000 - 40, `waits before judging again (${secondDrop - firstDrop})`)
+  const firstDrop = rungs.find((x) => x.rung < TOP)
+  const secondDrop = rungs.find((x) => x.rung < firstDrop.rung)
+  assert.equal(firstDrop.rung, TOP - 1)
+  assert.ok(firstDrop.t >= 3000 + 2000 - 40 && firstDrop.t < 5100, `first drop after warm-up and one window (${firstDrop.t})`)
+  assert.ok(secondDrop.t - firstDrop.t >= 4000 + 2000 - 40, `waits before judging again (${secondDrop.t - firstDrop.t})`)
+})
+
+test('a phone far too slow for the top rung is where it belongs within ten seconds', () => {
+  // The cost follows the pixels: 40 ms at the top rung.
+  const cost = (g) => Math.max(16.7, 40 * (gfxRung(g).scale / GFX_RUNGS[TOP].scale) ** 2)
+  const g = createGfx()
+  const rungs = run(g, 120, () => cost(g))
+  assert.ok(rungs.find((x) => x.rung < TOP).t < 4200, 'the first drop comes early')
+  const settled = rungs.find((x) => x.t >= 10000).rung
+  assert.ok(40 * (GFX_RUNGS[settled].scale / GFX_RUNGS[TOP].scale) ** 2 <= 20, `rung ${settled} holds`)
+  assert.ok(settled > 0, 'and it does not fall further than needed')
+})
+
+test('a session starts where the last one ended, and waits before trying higher', () => {
+  const g = createGfx({ start: 2 })
+  assert.equal(g.rung, 2)
+  const rungs = run(g, 300, () => 16.7)
+  const up = rungs.find((x) => x.rung > 2).t
+  assert.ok(up >= 60000 && up < 70000, `first step up at ${up}`)
+  assert.equal(g.rung, TOP)
+  for (const start of [-1, NaN, 1.5, TOP, 99]) assert.equal(createGfx({ start }).rung, TOP, String(start))
+  assert.equal(createGfx({ fixed: 1, start: 0 }).rung, GFX_PINS[1])
 })
 
 test('it recovers when the frames do, one rung at a time', () => {
@@ -93,4 +117,10 @@ test('a fixed or pinned rung never changes', () => {
   run(g, 30, () => 50)
   assert.equal(g.rung, TOP)
   assert.equal(g.reason, 'bench')
+})
+
+test('frames that are all beyond the spike limit still count', () => {
+  const g = createGfx()
+  run(g, 60, () => 400)
+  assert.equal(g.rung, 0)
 })

@@ -14,7 +14,7 @@ fn cat_sky(x: f32, y: f32, detail: bool) -> vec3f {
   let aw = u.fx.x;
   var col = mix(fogColour() * 0.8, u.top.rgb * vec3f(0.16, 0.14, 0.2), sstep(0.0, 0.34, y)) + cat_far(x, y);
   let wake = sstep(0.3, 0.8, aw);
-  if (detail) {
+  if (detail && y > 0.03) {
     // Stars: few bright, many faint.
     let sp = vec2f(x, y) * 42.0;
     let id = floor(sp);
@@ -22,6 +22,8 @@ fn cat_sky(x: f32, y: f32, detail: bool) -> vec3f {
     let at = fract(sp) - 0.5 - 0.6 * (vec2f(h2(id + 7.3), h2(id + 3.1)) - 0.5);
     let tw = 0.65 + 0.35 * sin(u.time * (0.6 + h * 2.0) + h * 40.0);
     col += (u.glow.rgb * 0.5 + vec3f(0.5)) * exp(-dot(at, at) * 260.0) * step(0.62, h) * (0.15 + 2.6 * pow(h, 14.0)) * tw * sstep(0.03, 0.22, y);
+  }
+  if (detail && wake > 0.0) {
     // Shafts fanning from the far light.
     let ang = atan2(y + 0.03, x);
     col += u.glow.rgb * pow(n1(ang * 11.0 + u.time * 0.035), 3.0) * exp(-length(vec2f(x, y)) * 3.6) * (0.35 + 0.35 * u.pulse) * wake;
@@ -50,6 +52,7 @@ fn cat_sky(x: f32, y: f32, detail: bool) -> vec3f {
 fn cat_landmark(col: vec3f, x: f32, y: f32) -> vec3f {
   let sy = y + (1.0 - u.lm.z) * 0.3;
   let ax = abs(x);
+  if (ax > 0.12 || sy > 0.3) { return col; }
   let main = ax - 0.021 * (1.0 - sy / 0.25);
   let s1 = abs(ax - 0.036) - 0.011 * (1.0 - sy / 0.15);
   let s2 = abs(ax - 0.062) - 0.009 * (1.0 - sy / 0.095);

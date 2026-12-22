@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { MESH_FLOATS, packMeshes } from '../src/gpu/meshkit.js'
+import { MESH_FLOATS, MESH_RANGE, packMeshes } from '../src/gpu/meshkit.js'
 import { REALM_ART } from '../src/gpu/scene.js'
 
 const TRI_BUDGET = 1500 // per mesh: design card luminous-depth.md
@@ -32,5 +32,15 @@ test('mesh building is deterministic and packing keeps every range', () => {
   assert.deepEqual(a, build())
   let first = 0
   for (const r of a.ranges) { assert.equal(r.first, first); first += r.count }
-  assert.equal(first, a.indices.length)
+  assert.ok(a.indices.length - first < 2, 'at most one padding index')
+})
+
+test('the 16-bit copy keeps every vertex value and index', () => {
+  const meshes = REALM_ART.flatMap((a) => a.meshes.flatMap((s) => Array.from({ length: s.variants }, (_, v) => s.build(v))))
+  const p = packMeshes(meshes)
+  meshes.forEach((m, k) => {
+    const from = p.ranges[k].base * MESH_FLOATS
+    m.v.forEach((x, i) => assert.ok(Math.abs((p.vertices[from + i] / 32767) * MESH_RANGE - x) < 1.3e-4, `mesh ${k} value ${i}: ${x}`))
+    assert.deepEqual([...p.indices.subarray(p.ranges[k].first, p.ranges[k].first + m.i.length)], m.i)
+  })
 })

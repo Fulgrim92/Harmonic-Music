@@ -1,3 +1,4 @@
+import { runSteps } from '../shared/steps.js'
 import { createRng, rngNext } from '../music/rng.js'
 import { PATCHES, ZONE_STRIDE, SMITH_ROOT } from '../shared/ids.js'
 import { SMITH_RECIPES } from './smith-recipes.js'
@@ -201,15 +202,21 @@ function smithLayer(l, rng) {
 
 // Renders one sound, peak 0.89. Each layer draws from its own random stream,
 // so changing one leaves the others as they were.
-export function smithRender(name, take = SMITH_RECIPES[name].take || 0) {
+export function smithRender(name, take) {
+  return runSteps(smithSteps(name, take))
+}
+
+function* smithSteps(name, take = SMITH_RECIPES[name].take || 0) {
   const r = SMITH_RECIPES[name]
   const out = new Float32Array(Math.round(r.length * SMITH_RATE))
   for (const l of r.layers) {
     const x = smithLayer(l, createRng(smithSeed(`${name}/${l.role}/${take}`)))
     const from = Math.round((l.at || 0) * SMITH_RATE)
     for (let i = 0; i < x.length && from + i < out.length; i++) out[from + i] += x[i]
+    yield
   }
   smithFilter(out, 28, true)
+  yield
   const n = Math.round(Math.min(0.12, r.length * 0.25) * SMITH_RATE)
   for (let i = 0; i < n; i++) out[out.length - n + i] *= 0.5 + 0.5 * Math.cos((Math.PI * i) / (n - 1))
   // Layers glued as tape does it: only the tip of the peak bends.
@@ -224,7 +231,10 @@ export const SMITH_NAMES = Object.keys(SMITH_RECIPES)
 
 // The same sound as the engine's setSamples wants it: 16-bit, one zone.
 export function smithSample(name) {
-  const x = smithRender(name)
+  return smithPack(name, smithRender(name))
+}
+
+function smithPack(name, x) {
   const start = 4 + Math.ceil(SMITH_LEAD_IN * SMITH_RATE)
   const data = new Int16Array(start + x.length + 4)
   for (let i = 0; i < x.length; i++) data[start + i] = Math.round(x[i] * 32767)
@@ -233,14 +243,23 @@ export function smithSample(name) {
   return { patch: PATCHES.indexOf(name), data, zones, rate: SMITH_RATE }
 }
 
-// Browser: renders one sound at a time between other work, and hands each to
+// Browser: renders one layer of one sound at a time between other work, and hands each to
 // the worklet as soon as it is ready.
 export function smithInstall(port, later = (f) => setTimeout(f, 30)) {
-  const next = (k) => {
-    if (k === SMITH_NAMES.length) return
-    const s = smithSample(SMITH_NAMES[k])
-    port.postMessage({ type: 'samples', ...s }, [s.data.buffer, s.zones.buffer])
-    later(() => next(k + 1))
+  let k = 0
+  let work = null
+  const next = () => {
+    if (work === null) {
+      if (k === SMITH_NAMES.length) return
+      work = smithSteps(SMITH_NAMES[k])
+    }
+    const step = work.next()
+    if (step.done) {
+      const s = smithPack(SMITH_NAMES[k++], step.value)
+      port.postMessage({ type: 'samples', ...s }, [s.data.buffer, s.zones.buffer])
+      work = null
+    }
+    later(next)
   }
-  later(() => next(0))
+  later(next)
 }

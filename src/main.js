@@ -16,8 +16,9 @@ import { createRenderer, drawFrame, MAX_SPRITES, SPRITE_FLOATS, MAX_SCENERY, GRA
 import { SKY_FLOATS } from './gpu/common.js'
 import { LOOKS, graceColour } from './game/looks.js'
 import { createScenery, updateScenery, writeScenery, SCN_FLOATS, REALMS } from './game/scenery.js'
-import { createGfx, updateGfx, gfxRung, pinGfx } from './game/quality.js'
-import { createBench, updateBench, benchOff, benchLines, parseOff, OFF_NAMES, OFF_SCENERY, OFF_STARS, OFF_BEINGS, OFF_GRADE } from './game/bench.js'
+import { createGfx, updateGfx, gfxRung, pinGfx, GFX_RUNGS } from './game/quality.js'
+import { createPacer, paceFrame } from './game/pacer.js'
+import { createBench, updateBench, benchOff, benchLines, parseOff, OFF_NAMES, OFF_SCENERY, OFF_STARS, OFF_BEINGS, OFF_GRADE, OFF_MIRROR, OFF_SMOOTH } from './game/bench.js'
 import { createAwakening, updateAwakening, awakeStage, AWAKE_STAGES } from './game/awakening.js'
 import { createStarfield, updateStarfield, writeStars } from './game/starfield.js'
 import { createSynesthesia, updateSynesthesia } from './game/synesthesia.js'
@@ -127,12 +128,16 @@ const EMOTION_TINT = {
 const look = Float32Array.from(LOOKS.lumen)
 const lookTarget = Float32Array.from(LOOKS.lumen)
 const skyData = new Float32Array(SKY_FLOATS)
-// Graphics rung: automatic from measured frames, or ?gfx=0|1|2.
-const gfx = createGfx({ fixed: PARAMS.has('gfx') ? Number(PARAMS.get('gfx')) : -1 })
-// Feature switches (?off=field,place,scenery,stars,beings,grade) and the
+// Graphics rung: automatic from measured frames, starting where this device
+// ended last time, or ?gfx=0|1|2. The bench always measures the full picture.
+const GFX_KEY = 'qualia.gfx'
+const gfx = createGfx({ fixed: PARAMS.has('gfx') ? Number(PARAMS.get('gfx')) : -1, start: PARAMS.get('bench') === '1' ? -1 : loadGfxRung() })
+// Feature switches (?off=field,place,scenery,stars,beings,grade,mirror,smooth) and the
 // feature benchmark (?bench=1), design card docs/design-cards/lean-colour.md.
 const OFF_FIXED = parseOff(PARAMS.get('off'))
 const bench = PARAMS.get('bench') === '1' ? createBench() : null
+// About 60 pictures a second also on faster screens; ?fps=max draws every refresh.
+const pacer = createPacer({ off: PARAMS.get('fps') === 'max' || bench !== null })
 let gpuSeq = 0
 let leanNow = 0
 let peakNow = 0
@@ -421,6 +426,19 @@ async function initGpu() {
     showNote(`GPU device lost (${lost.reason || 'unknown'}). Reload the page.`)
   })
   return r
+}
+
+function loadGfxRung() {
+  try {
+    const v = localStorage.getItem(GFX_KEY)
+    return v === null ? -1 : Number(v)
+  } catch {
+    return -1
+  }
+}
+
+function saveGfxRung() {
+  try { localStorage.setItem(GFX_KEY, String(gfx.rung)) } catch {}
 }
 
 function resizeCanvas() {
@@ -1038,6 +1056,7 @@ function buildAuditionControls() {
 
 function frame(t) {
   requestAnimationFrame(frame)
+  if (!paceFrame(pacer, t)) return
   if (lastFrameT > 0) {
     const dt = t - lastFrameT
     frameMs[frameHead] = dt
@@ -1050,7 +1069,7 @@ function frame(t) {
   let count = 0
   if (audio !== null && world !== null && audio.ctx.state === 'running') {
     if (!sceneHidden) {
-      updateGfx(gfx, frameDt)
+      if (updateGfx(gfx, frameDt)) saveGfxRung()
       if (bench !== null && !bench.done && gpu !== null) {
         if (gfx.auto) pinGfx(gfx, 'held for the bench')
         const tm = gpu.timing
@@ -1216,7 +1235,8 @@ function frame(t) {
     const peakTo = info !== null && info.peak ? 1 - 0.75 * progress : 0
     peakNow += (peakTo - peakNow) * (1 - Math.exp(-Math.min(0.1, frameDt / 1000) * (peakTo > peakNow ? 5 : 1.2)))
     skyData[43] = peakNow
-    gpu.samples = rung.msaa
+    gpu.samples = (off & OFF_SMOOTH) === 0 ? rung.msaa : 1
+    gpu.mirror = (off & OFF_MIRROR) === 0
     let grade = null
     // A milestone flashes the picture briefly, on its frame.
     const msAge = running && world !== null ? heardS - world.milestoneAt / audio.sr : 9
@@ -1277,6 +1297,7 @@ function renderDiag() {
     lines.push(`frame ms        p50 ${percentile(view, n, 0.5).toFixed(1)}  p95 ${percentile(view, n, 0.95).toFixed(1)}  p99 ${percentile(view, n, 0.99).toFixed(1)}  (last ${n})`)
     lines.push(`long frames     ${longFrames} over ${LONG_FRAME_MS} ms since load`)
   }
+  lines.push(`refresh         ${pacer.refreshMs > 0 ? (1000 / pacer.refreshMs).toFixed(0) + ' Hz' : 'measuring'}, drawing ${pacer.every === 1 ? 'every one' : `1 in ${pacer.every}`}`)
   lines.push(`display         dpr ${window.devicePixelRatio}, css ${innerWidth}x${innerHeight}, render ${ui.canvas.width}x${ui.canvas.height} (scale ${gfxRung(gfx).scale})`)
   lines.push(`awakening       ${AWAKE_STAGES[awakeStage(awakening.value)]} ${awakening.value.toFixed(2)} (target ${awakening.target.toFixed(2)})${awakening.pinned ? ', fixed by ?awake' : ''}; rush ${awakening.rush.toFixed(2)}; stars ${starfield !== null ? starfield.count : 0}; abstraction ${synesthesia.abstract.toFixed(2)}${ABSTRACT_FIXED >= 0 ? ' (fixed)' : ''}`)
   if (world !== null) {
@@ -1290,7 +1311,7 @@ function renderDiag() {
     const recent = dd.log.slice(-4).map((x) => `${x.slot}${x.intent ? ':' + x.intent : ''}`).join(' ')
     lines.push(`recipes         atlas ${dd.unlocked.join(', ') || 'empty'}${ATLAS_OFF ? ' (?atlas=0)' : ''}${RECIPE_FORCE ? `, forced ${RECIPE_FORCE}` : ''}; levels f${dd.levels.foundation} t${dd.levels.texture} o${dd.levels.ornament}; pending ${dd.pending || '-'}; answer ${dd.answer ? 'yes' : 'no'}, swell ${dd.swell ? 'yes' : 'no'}; planned ${recent}; journey ${dd.inputs.length} phrases`)
   }
-  lines.push(`graphics        ${gfxRung(gfx).name} (rung ${gfx.rung} of 0..5, ${gfx.auto ? 'automatic' : 'held'}): ${gfx.reason}; ${gfx.downs} down, ${gfx.ups} up${gfx.auto ? `; last window ${Math.round(gfx.lastShare * 100)}% slow` : ''}`)
+  lines.push(`graphics        ${gfxRung(gfx).name} (rung ${gfx.rung} of 0..${GFX_RUNGS.length - 1}, ${gfx.auto ? 'automatic' : 'held'}): ${gfx.reason}; ${gfx.downs} down, ${gfx.ups} up${gfx.auto ? `; last window ${Math.round(gfx.lastShare * 100)}% slow` : ''}`)
   if (OFF_FIXED !== 0) lines.push(`features off    ${OFF_NAMES.filter((_, i) => OFF_FIXED & (1 << i)).join(', ')}`)
   if (bench !== null) {
     lines.push(`GPU timestamps  ${gpu !== null && gpu.timing !== null ? 'yes' : 'not offered by this browser (frame intervals only)'}`)
@@ -1382,6 +1403,11 @@ ui.start.addEventListener('click', async () => {
     }
     tutorial = createTutorial({ active: !audio.director.baseline && tutorialWanted(), lessons: !audio.director.baseline && tutorialWanted(LESSONS_KEY), known: audio.director.baseline ? 15 : knownCaptions() })
     knownSaved = tutorial.known
+    // ?diag=1 and ?bench=1 open the diagnostics once the game runs; before, they would cover the Play button.
+    if (PARAMS.get('diag') === '1' || bench !== null) {
+      ui.panel.classList.remove('hidden')
+      renderDiag()
+    }
   } catch (err) {
     caps.audioError = String(err && err.message ? err.message : err)
     showNote(`Audio could not start: ${caps.audioError}`)
@@ -1479,7 +1505,7 @@ ui.copy.addEventListener('click', () => {
 
 buildAuditionControls()
 renderAudition(null)
-if (PARAMS.get('diag') !== '1' && bench === null) ui.panel.classList.add('hidden')
+ui.panel.classList.add('hidden')
 
 setInterval(() => {
   updateNowPlaying()

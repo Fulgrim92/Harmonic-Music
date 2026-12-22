@@ -9,6 +9,10 @@
 // up from the ground at 0, z points away from the player.
 
 export const MESH_FLOATS = 12
+// On the GPU every value is a 16-bit fraction of MESH_RANGE: half the memory
+// traffic of floats, in steps of 0.00025 units.
+export const MESH_RANGE = 8
+export const MESH_BYTES = MESH_FLOATS * 2
 
 export function createMesh() {
   return { v: [], i: [] }
@@ -110,17 +114,18 @@ export function addBlob(m, c, r, rows, cols, o = {}, bump = null) {
 }
 
 // Joins meshes into one vertex and one index array, with each mesh's range.
+// Indices count from the mesh's own first vertex (base).
 export function packMeshes(meshes) {
   let nv = 0
   let ni = 0
   for (const m of meshes) { nv += m.v.length; ni += m.i.length }
-  const vertices = new Float32Array(nv)
-  const indices = new Uint32Array(ni)
+  const vertices = new Int16Array(nv)
+  const indices = new Uint16Array(ni + (ni % 2)) // whole 4-byte words, as the upload wants them
   const ranges = []
   let v = 0
   let i = 0
   for (const m of meshes) {
-    vertices.set(m.v, v)
+    for (let k = 0; k < m.v.length; k++) vertices[v + k] = Math.round((m.v[k] / MESH_RANGE) * 32767)
     indices.set(m.i, i)
     ranges.push({ first: i, count: m.i.length, base: v / MESH_FLOATS })
     v += m.v.length

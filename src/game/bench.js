@@ -11,7 +11,9 @@ export const OFF_SCENERY = 4
 export const OFF_STARS = 8
 export const OFF_BEINGS = 16
 export const OFF_GRADE = 32
-export const OFF_NAMES = ['field', 'place', 'scenery', 'stars', 'beings', 'grade']
+export const OFF_MIRROR = 64
+export const OFF_SMOOTH = 128
+export const OFF_NAMES = ['field', 'place', 'scenery', 'stars', 'beings', 'grade', 'mirror', 'smooth']
 
 export function parseOff(text) {
   let bits = 0
@@ -30,6 +32,8 @@ export const BENCH_STEPS = [
   { name: 'no scenery', off: OFF_SCENERY },
   { name: 'no stars', off: OFF_STARS },
   { name: 'no beings', off: OFF_BEINGS },
+  { name: 'no reflections', off: OFF_MIRROR },
+  { name: 'no smoothing', off: OFF_SMOOTH },
   { name: 'all on (again)', off: 0 },
 ]
 
