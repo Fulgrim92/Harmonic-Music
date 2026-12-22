@@ -40,9 +40,9 @@ struct VO { @builtin(position) p: vec4f, @location(0) lp: vec2f, @location(1) @i
   if (i32(v.k.x + 0.5) == 6) {
     // Firefly: warm, blinking, unlike the melody's lights.
     let blink = pow(0.5 + 0.5 * sin(t * 1.7 + v.k.z * 40.0), 3.0);
-    e = vec3f(1.0, 0.6, 0.15) * (exp(-r2 * 14.0) * 6.0 + exp(-r2 * 2.5) * 0.12) * (0.1 + 0.9 * blink);
+    e = vec3f(1.0, 0.6, 0.15) * (exp(-r2 * 26.0) * 5.0 + exp(-r2 * 3.0) * 0.07) * (0.1 + 0.9 * blink);
   } else {
-    e = (u.glow.rgb + vec3f(0.1)) * exp(-r2 * 5.0) * (0.55 + 0.45 * sin(t * 1.3 + v.k.z * 40.0)) * (0.8 + 2.0 * u.fx.y);
+    e = (u.glow.rgb + vec3f(0.1)) * (exp(-r2 * 14.0) + 0.06 * exp(-r2 * 2.5)) * (0.55 + 0.45 * sin(t * 1.3 + v.k.z * 40.0)) * (0.8 + 2.0 * u.fx.y);
   }
   e = mix(e, chordTint(v.k.z) * lum(e) * 1.6, u.c0.w * 0.7) * (0.8 + 0.6 * u.pulse);
   let edge = 1.0 - smoothstep(0.7, 1.0, sqrt(r2) * 0.5);
