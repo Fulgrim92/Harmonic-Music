@@ -1,12 +1,15 @@
-import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelIntent, requestTravel, cancelTravel, setMood, setAnswer, setSwell, setPeak, setPulse, setBand, setDialect, chooseGate, releaseTarget, saveJourney, createReplayDirector, INTENTS, RELEASE } from './music/director.js'
+import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelIntent, requestTravel, cancelTravel, setMood, setAnswer, setSwell, setPeak, setPulse, setBand, setDialect, chooseGate, releaseTarget, saveJourney, replayJourney, createReplayDirector, INTENTS, RELEASE } from './music/director.js'
 import { PULSES } from './music/pulse.js'
 import { BANDS, PLAYER_VOICES } from './music/band.js'
 import { DIALECTS } from './music/dialect.js'
 import { leakBeat, LEAK_MAX, styleTitle, arrivalLine } from './music/gates.js'
 import { swayBeat, sweepRun, dialChord, breakdown, pickup, PLAY_MAX } from './music/plays.js'
 import { BREATH_ROLES, breathLevel, addLayer, levelsOf } from './music/build.js'
-import { BLOOMS, BLOOM_IDS, BLOOM_PAIRS, BLOOM_KINDS, bloomClue, parseBlooms } from './music/blooms.js'
-import { makePiece, addPiece, parsePieces } from './game/pieces.js'
+import { BLOOMS, BLOOM_IDS, BLOOM_PAIRS, BLOOM_KINDS, parseBlooms } from './music/blooms.js'
+import { makePiece, addPiece, parsePieces, pieceTitle } from './game/pieces.js'
+import { drawAtlas } from './game/atlas.js'
+import { SHARE_KEY, encodePiece, decodePiece, scorePrint } from './game/share.js'
+import { exportAudio } from './audio/export.js'
 import { RECIPES, RECIPE_IDS, parseAtlas, atlasJson } from './music/recipes.js'
 import { harmonyVoices, paceFor, responsePitch, echoPitch, flourishNotes, FLOURISH_PATCH_NAMES } from './game/flow.js'
 import { createScheduler, scheduleUntil, soundingAt, soundingInto } from './music/scheduler.js'
@@ -72,6 +75,7 @@ const PLAYER_PATCHES = Object.fromEntries(BANDS.map((b) => [b, { glide: PLAYER_V
 const voiceBuf = new Float32Array(6) // harmony voices of a catch: [pitch, velocity] x 3
 const flourishBuf = new Float32Array(24) // milestone flourish: [offset s, pitch, velocity] x up to 8
 const FLOURISH_PATCHES = FLOURISH_PATCH_NAMES.map((n) => PATCHES.indexOf(n))
+const PATCH_TIMPANI = PATCHES.indexOf('timpani')
 // Cue accents: the register each waiting section speaks in.
 const CUE_CENTRE = { counter: 72, arp: 67, inner: 60, perc: 45 }
 const MAX_KEPT_PLANS = 2000
@@ -159,7 +163,7 @@ const CUE_FORCE = PARAMS.get('cue')
 // Landmarks: the current realm's, plus the next realm's rising as a journey nears.
 const landmarks = new Float32Array(3)
 const landmarkTarget = new Float32Array(3)
-// The tutorial is the first minute of play; it runs once unless ?tutorial=1.
+// The tutorial is the first turn of play; it runs once unless ?tutorial=1.
 const TUTORIAL_KEY = 'qualia.tutorialDone'
 let tutorial = null
 let hintId = -1
@@ -205,15 +209,17 @@ const PIECES_KEY = 'qualia.pieces'
 const load = (key, parse) => { try { return parse(localStorage.getItem(key)) } catch { return [] } }
 let bloomsFound = ATLAS_OFF ? [] : load(BLOOMS_KEY, parseBlooms)
 let pieces = ATLAS_OFF ? [] : load(PIECES_KEY, parsePieces)
-// ?piece=<id>: listening to a finished piece instead of playing.
-const PIECE = pieces.find((p) => String(p.id) === PARAMS.get('piece')) || null
+// #piece=<text>: listening to a piece someone sent; ?piece=<id>: to one of your own.
+const SHARED = location.hash.startsWith(SHARE_KEY)
+const PIECE = SHARED ? openShared(location.hash.slice(SHARE_KEY.length)) : pieces.find((p) => String(p.id) === PARAMS.get('piece')) || null
 let turnFrom = 0
 let readyShown = null
 let turnPeak = null
 
 function rememberBloom(id) {
   if (bloomsFound.includes(id)) return
-  bloomsFound = bloomsFound.concat(id)
+  // Another tab, or the app, may have found some since.
+  bloomsFound = [...new Set([...bloomsFound, ...(ATLAS_OFF ? [] : load(BLOOMS_KEY, parseBlooms)), id])]
   if (!ATLAS_OFF) try { localStorage.setItem(BLOOMS_KEY, JSON.stringify(bloomsFound)) } catch {}
 }
 
@@ -230,66 +236,98 @@ function keepPiece(info) {
   try { localStorage.setItem(PIECES_KEY, JSON.stringify(pieces)) } catch {}
 }
 
+// The phrases of a piece, as they are heard.
+function piecePhrases(p) { return replayJourney(p.journey).slice(p.from, p.to + 1) }
+
+// The piece in a link, named from its own notes; null when it cannot be played.
+function openShared(text) {
+  const p = decodePiece(text)
+  if (p === null) return null
+  try {
+    const phrases = piecePhrases(p)
+    const top = (phrases.find((c) => c.info.peak) || phrases[0]).info
+    return { ...p, shared: true, changed: scorePrint(phrases) !== p.print, title: pieceTitle({ ...top, place: FAMILIES[top.family].name, style: styleTitle(top) }) }
+  } catch { return null }
+}
+
+// id null: back to playing.
 function openPiece(id) {
   const q = new URLSearchParams(location.search)
   if (id === null) q.delete('piece')
   else q.set('piece', String(id))
-  location.search = q.toString()
+  const url = `${location.pathname}?${q}`
+  // The same address without its # would not load again by itself.
+  if (url === location.pathname + (location.search || '?')) { history.replaceState(null, '', url); location.reload() } else location.assign(url)
 }
 
-// The atlas on the pause screen and the menu: finished pieces to hear again,
-// then what has been found, by name, and the rest as clues.
+// Another link opened in the same tab changes only the part after the #.
+addEventListener('hashchange', () => { if (SHARED || location.hash.startsWith(SHARE_KEY)) location.reload() })
+
+async function shareLink(p) {
+  const text = encodePiece(p, scorePrint(piecePhrases(p)))
+  if (text === null) return 'This piece does not fit in a link. The audio file works.'
+  const url = location.origin + location.pathname + SHARE_KEY + text
+  return shareOrElse({ title: 'QUALIA', text: p.title, url }, async () => {
+    try {
+      await navigator.clipboard.writeText(url)
+      return 'Link copied.'
+    } catch { return url }
+  })
+}
+
+// The phone's own share sheet, or what to do without one. Closing it is no failure.
+async function shareOrElse(data, otherwise) {
+  if (navigator.share && (!navigator.canShare || navigator.canShare(data))) {
+    try {
+      await navigator.share(data)
+      return ''
+    } catch (err) { if (err.name === 'AbortError' || err.name === 'InvalidStateError') return '' } // closed, or already open
+  }
+  return otherwise()
+}
+
+// One audio file at a time; leaving the panel stops it, so that it never competes with play.
+let exporting = null
+async function pieceFile(p, onProgress) {
+  if (exporting !== null) exporting.abort()
+  const job = exporting = new AbortController()
+  try {
+    const made = await exportAudio({ phrases: piecePhrases(p), workletSource: WORKLET_SOURCE, ctx: new OfflineAudioContext(1, 1, 48000), sampled: PARAMS.get('samples') !== '0', onProgress, signal: job.signal })
+    return new File([made.blob], `Qualia ${p.title.replaceAll(' · ', ' - ')}.${made.ext}`, { type: made.type.split(';')[0] })
+  } finally { if (exporting === job) exporting = null }
+}
+
+function saveFile(file) {
+  const url = URL.createObjectURL(file)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = file.name
+  document.body.append(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 2000)
+  return 'Saved to your downloads.'
+}
+
 function showAtlas(on) {
   ui.atlas.classList.toggle('hidden', !on)
-  if (!on) return
-  const found = audio !== null && !audio.director.baseline ? audio.director.unlocked : loadAtlas()
-  ui.atlas.replaceChildren()
-  const heading = (text) => {
-    const h = document.createElement('h2')
-    h.textContent = text
-    ui.atlas.append(h)
+  if (!on) {
+    if (exporting !== null) exporting.abort()
+    return
   }
-  const button = (text, act) => {
-    const b = document.createElement('button')
-    b.type = 'button'
-    b.textContent = text
-    b.addEventListener('click', act)
-    ui.atlas.append(b)
-  }
-  // On the menu the panel covers the button that opened it.
-  if (audio === null) button('Close', () => showAtlas(false))
-  if (PIECE !== null) button('Back to playing', () => openPiece(null))
-  if (pieces.length) {
-    heading('Your pieces')
-    for (const p of pieces) button(p.title, () => openPiece(p.id))
-  }
-  heading(`Peaks ${bloomsFound.length} of ${BLOOM_IDS.length}`)
-  for (const id of BLOOM_IDS) {
-    // Clues only for the band that plays; the others wait behind their gates.
-    if (!bloomsFound.includes(id) && !id.startsWith(`${audio !== null && audio.director.band ? audio.director.band : bandNow}-`)) continue
-    const p = document.createElement('p')
-    const known = bloomsFound.includes(id)
-    const b = document.createElement('b')
-    b.textContent = known ? BLOOMS[id].name : '?'
-    p.append(b, ' ', bloomClue(id))
-    if (!known) p.className = 'clue'
-    ui.atlas.append(p)
-  }
-  heading('Discoveries')
-  for (const id of RECIPE_IDS) {
-    const p = document.createElement('p')
-    const known = found.includes(id)
-    const b = document.createElement('b')
-    b.textContent = known ? RECIPES[id].name : '?'
-    p.append(b, ' ', known ? RECIPES[id].how : RECIPES[id].clue)
-    if (!known) p.className = 'clue'
-    ui.atlas.append(p)
-  }
-  ui.atlas.scrollTop = 0
+  const d = audio !== null && !audio.director.baseline ? audio.director : null
+  drawAtlas(ui.atlas, { found: bloomsFound, pieces, bandNow: d !== null ? d.band : bandNow, recipes: d !== null ? d.unlocked : loadAtlas(), listening: PIECE }, {
+    close: audio === null ? () => showAtlas(false) : null, // on the menu the panel covers the button that opened it
+    play: () => openPiece(null),
+    open: (p) => openPiece(p.id),
+    link: shareLink,
+    file: pieceFile,
+    send: (file) => shareOrElse({ files: [file] }, () => saveFile(file)),
+  })
 }
 
 // The conducting lessons (cue, answer) have their own key, so players who
-// finished the first-minute tutorial before they existed still get them once.
+// finished the first turn before they existed still get them once.
 const LESSONS_KEY = 'qualia.conductingTaught'
 
 // Which of the once-ever captions have been shown.
@@ -594,7 +632,7 @@ function handleWorldActions(heardSeconds) {
         sendPresence(frame, 0.06, 1.15, role)
         const pcs = soundingChordPcs(frame)
         const patch = rolePatchAt(frame, role)
-        if (pcs && patch >= 0) scheduleNote(frame, nearestPcPitch(CUE_CENTRE[ROLES[role]] || 64, pcs), patch, Math.round(72 + 20 * acc), 0.6, ART_MARCATO)
+        if (pcs && patch >= 0) scheduleNote(frame, accentPitch(CUE_CENTRE[ROLES[role]] || 64, chordAt(sndAt.phrase, sndAt.tick), patch), patch, Math.round(72 + 20 * acc), 0.6, ART_MARCATO)
         pushOnset(frame / audio.sr, 0.6 + 0.3 * acc)
         if (navigator.vibrate) navigator.vibrate(12)
       } else sendPresence(frame, 0.6, 0.7, role)
@@ -627,7 +665,7 @@ function handleWorldActions(heardSeconds) {
       const pcs = soundingChordPcs(frame)
       if (pcs) {
         const [patch, target, seconds] = kind === KIND_LIGHT ? PREVIEW_LIGHT : kind === KIND_DIM ? PREVIEW_DIM : PREVIEW[kind]
-        const pitch = kind === KIND_FOUNDATION ? nearestPcPitch(target, [pcs[0]]) : nearestPcPitch(target, pcs)
+        const pitch = accentPitch(target, chordAt(sndAt.phrase, sndAt.tick), patch)
         scheduleNote(frame, pitch, patch, acts[o + 3], seconds, ART_MARCATO)
       }
     } else if (type === ACTION_LEAK) {
@@ -790,6 +828,11 @@ function scorePulse() {
   return p > 1 ? 1 : p
 }
 
+// A chord tone near `target`; the timpani plays the chord's root, as in the score.
+function accentPitch(target, chord, patch) {
+  return patch === PATCH_TIMPANI ? nearestPcPitch(target, [chord.root]) : nearestPcPitch(target, chord.pcs)
+}
+
 // Immediate, harmonically safe acknowledgement of a tap: a chord tone on the
 // next eighth note (or right away if that is too far), in the intent's voice.
 function playAccent(intent) {
@@ -802,7 +845,7 @@ function playAccent(intent) {
   const eighth = 240
   let start = snd.start + Math.ceil(snd.tick / eighth) * eighth * snd.fpt
   if (start - now > 0.15 * a.sr || start < now) start = now + 0.03 * a.sr
-  const pitch = nearestPcPitch(target, snd.chord.pcs)
+  const pitch = accentPitch(target, snd.chord, patch)
   accentBatch[0] = start
   accentBatch[1] = seconds * a.sr
   accentBatch[2] = pitch
@@ -942,7 +985,7 @@ function updateNowPlaying() {
     if (info.gates) { saveLastJourney(); keepPiece(info) }
     if (info.gates && info.gates.some((g) => g.fit) && tutorial !== null) explainFit(tutorial, now / audio.sr)
     if (info.bloom && !audio.director.baseline) {
-      if (tutorial !== null) announce(tutorial, now / audio.sr, `${bloomsFound.includes(info.bloom) ? '' : 'Discovered: '}${BLOOMS[info.bloom].line}`)
+      if (tutorial !== null) announce(tutorial, now / audio.sr, `${BLOOMS[info.bloom].line}${bloomsFound.includes(info.bloom) ? '' : ` New: peak ${bloomsFound.length + 1} of ${BLOOM_IDS.length}.`}`)
       rememberBloom(info.bloom)
     }
     if (info.ready && info.ready !== readyShown && !bloomsFound.includes(info.ready) && tutorial !== null) announce(tutorial, now / audio.sr, 'Two layers doubled. The peak will be something new.')
@@ -1350,7 +1393,7 @@ ui.update.addEventListener('click', async () => {
     // Load the new build past every cache: a fresh query string for the page.
     const q = new URLSearchParams(location.search)
     q.set('v', updateTo)
-    location.replace(`${location.pathname}?${q}`)
+    location.replace(`${location.pathname}?${q}${location.hash}`)
     return
   }
   ui.update.disabled = true
@@ -1386,10 +1429,19 @@ ui.tilt.addEventListener('click', () => {
   try { localStorage.setItem(TILT_KEY, tilt.enabled ? 'on' : 'off') } catch {}
 })
 ui.pieces.hidden = pieces.length === 0 && bloomsFound.length === 0 && PIECE === null
-ui.pieces.addEventListener('click', () => showAtlas(ui.atlas.classList.contains('hidden')))
+ui.pieces.addEventListener('click', () => { if (SHARED && PIECE !== null) openPiece(null); else showAtlas(ui.atlas.classList.contains('hidden')) })
+if (bloomsFound.length > 0) ui.pieces.textContent = `Your peaks: ${bloomsFound.length} of ${BLOOM_IDS.length}`
 if (PIECE !== null) {
   ui.start.textContent = 'Listen'
   ui.note.textContent = PIECE.title
+}
+if (SHARED) {
+  ui.note.textContent = PIECE === null ? 'This link is damaged or incomplete, so its piece cannot be played. You can play your own.' : `Someone sent you a piece: ${PIECE.title}.${PIECE.changed ? ' It was made with another version of the game, so it may sound different.' : ''}`
+  if (PIECE !== null) {
+    ui.pieces.hidden = false
+    ui.pieces.textContent = 'Play your own'
+    ui.relearn.hidden = true
+  }
 }
 
 // ---------- Boot ----------
@@ -1411,13 +1463,14 @@ ui.start.addEventListener('click', async () => {
       ui.conductor.classList.remove('hidden')
       renderConductor()
     }
-    tutorial = createTutorial({ active: !audio.director.baseline && tutorialWanted(), lessons: !audio.director.baseline && tutorialWanted(LESSONS_KEY), known: audio.director.baseline ? 15 : knownCaptions() })
+    tutorial = createTutorial({ active: !audio.director.baseline && PIECE === null && tutorialWanted(), lessons: !audio.director.baseline && tutorialWanted(LESSONS_KEY), known: audio.director.baseline ? 15 : knownCaptions() })
     knownSaved = tutorial.known
     // ?diag=1 and ?bench=1 open the diagnostics once the game runs; before, they would cover the Play button.
     if (PARAMS.get('diag') === '1' || bench !== null) {
       ui.panel.classList.remove('hidden')
       renderDiag()
     }
+    world.first = tutorial.active
   } catch (err) {
     caps.audioError = String(err && err.message ? err.message : err)
     showNote(`Audio could not start: ${caps.audioError}`)
@@ -1491,7 +1544,7 @@ document.addEventListener('visibilitychange', () => {
 })
 
 document.addEventListener('keydown', (e) => {
-  if (e.target instanceof HTMLInputElement) return
+  if (e.target instanceof HTMLInputElement || (e.key === ' ' && e.target instanceof HTMLButtonElement)) return
   if (e.key === '1') onIntent('foundation')
   else if (e.key === '2') onIntent('texture')
   else if (e.key === '3') onIntent('ornament')

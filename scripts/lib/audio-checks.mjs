@@ -78,6 +78,46 @@ export function kitChecks() {
   return { rows, hits }
 }
 
+// The recorded kettledrums against the written note, over the range the score
+// uses: the strongest low partial must be the note. Empty without the pack.
+export function timpaniChecks(samples = 'auto') {
+  if (samples === 'off' || !packAvailable()) return { rows: [] }
+  const rows = []
+  for (let pitch = 40; pitch <= 51; pitch++) {
+    const off = [60, 100].map((vel) => {
+      const eng = createEngine(SR)
+      installPack(eng)
+      const ev = new Float64Array(EVENT_STRIDE)
+      ev.set([0, 2 * SR, pitch, vel, PATCHES.indexOf('timpani'), ROLES.indexOf('perc'), 2])
+      enqueueEvents(eng, ev, 1)
+      const n = Math.round(1.5 * SR)
+      const L = new Float32Array(n)
+      renderBlock(eng, 0, L, null, n)
+      // Energy every 5 cents within two semitones of the note, 0.2 to 1.4 s after the stroke.
+      let best = 0
+      let at = 0
+      for (let cents = -200; cents <= 200; cents += 5) {
+        const w = (2 * Math.PI * 440 * Math.pow(2, (pitch + cents / 100 - 69) / 12)) / SR
+        let re = 0
+        let im = 0
+        const from = Math.round(0.2 * SR)
+        const len = Math.round(1.2 * SR)
+        for (let i = 0; i < len; i++) {
+          const v = L[from + i] * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / len))
+          re += v * Math.cos(w * i)
+          im += v * Math.sin(w * i)
+        }
+        const e = re * re + im * im
+        if (e > best) { best = e; at = cents }
+      }
+      return at
+    })
+    const worst = Math.max(...off.map(Math.abs))
+    rows.push(row(`timpani: note ${pitch} in tune`, `${off.join(' and ')} cents (soft and loud)`, 'within 25 cents', worst <= 25 ? 'PASS' : worst <= 50 ? 'WARN' : 'FAIL'))
+  }
+  return { rows }
+}
+
 // A passage rendered by the real director, scheduler and engine, with every
 // scheduled event kept at its absolute sample position.
 export function renderPassage({ family = 'lumen', pulse = 'straight', band = 'orchestra', dialect = 'romantic', seconds = 40, samples = 'off', solo = null, seed = 1 }) {

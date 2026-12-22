@@ -86,6 +86,15 @@ export function resolveChord(spec, tonicPc, mode) {
   return { rootPc, pcs: Array.from(new Set(pcs)), bassPc, symbol, q: spec.q }
 }
 
+const NOTE_PC = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }
+
+// The root of a chord symbol. A plan's chord pitches are sorted, so the lowest
+// of them is not the root.
+export function symbolRoot(symbol) {
+  const shift = symbol[1] === '#' ? 1 : symbol[1] === 'b' ? 11 : 0
+  return (NOTE_PC[symbol[0]] + shift) % 12
+}
+
 // Nearest MIDI pitch to `midi` whose pitch class is in pcs. Ties go downward.
 export function nearestPcPitch(midi, pcs) {
   for (let d = 0; d <= 6; d++) {

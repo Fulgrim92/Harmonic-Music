@@ -9,7 +9,7 @@ import { parseArgs } from 'node:util'
 import { ROOT } from './lib/build-html.mjs'
 import { PULSES } from '../src/music/pulse.js'
 import { STYLES } from './lib/styles.mjs'
-import { gateChecks, leakLevels, kitChecks, drumChecks, leadChecks, mixChecks, KIT } from './lib/audio-checks.mjs'
+import { gateChecks, leakLevels, kitChecks, timpaniChecks, drumChecks, leadChecks, mixChecks, KIT } from './lib/audio-checks.mjs'
 import { swayChecks, sweepChecks, stillChecks, dialChecks, turnChecks } from './lib/play-checks.mjs'
 import { spectrogramPng } from './lib/audio-analysis.mjs'
 
@@ -36,6 +36,9 @@ for (const name of KIT) {
   const h = kit.hits[name]
   picture(`kit-${name}.png`, spectrogramPng(h.mono, h.sr, { to: Math.round(h.sr * (name === 'ride' ? 1.5 : 0.6)), width: 600, height: 300, size: 1024 }), `${name}: ${name === 'ride' ? '1.5' : '0.6'} s, 30 Hz to 16 kHz (log), lines at 100 Hz, 1 kHz, 10 kHz`)
 }
+
+const timpani = timpaniChecks(opts.samples)
+if (timpani.rows.length) table('The timpani, recorded', timpani.rows)
 
 let reference = null
 for (const pulse of PULSES) {

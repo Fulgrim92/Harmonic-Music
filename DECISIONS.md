@@ -810,6 +810,42 @@ Details: [review packet](docs/reviews/2026-12-22-the-turn.md) (third pass), [des
 
 **Unverified:** everything on a real phone; listening, comfort, the look.
 
+## 2026-12-22 — The first two minutes, without words
+
+Details: [review packet](docs/reviews/2026-12-22-first-two-minutes.md), [design card](docs/design-cards/first-two-minutes.md).
+
+**Director:** "Do all", to a list with "a clear first two minutes: teach the ring, the peak and the dial through play, without text".
+
+**Decisions**
+
+- A guide of light shows the gesture instead of a line of text. This returns to design doc §3, "no text tutorial".
+- One thing at a time: sections, answers, sweeps, breakdowns, the dim being and the travel ring wait until the first rest.
+- The ring's pace in the first turn follows the phrases, so a beginner reaches the light. The music and the director's rules are unchanged; journeys replay as before.
+- The dial stays extra: without a sensor it never comes and nothing waits.
+- The lesson "reach higher to swell" is dropped; reaching for the sun does it.
+
+**Measured (desktop):** 354 tests; a copying beginner sets off the peak at about 1:44; 374 KB minified.
+
+**Unverified:** whether people understand it; the look; the Poco.
+
+## 2026-12-22 — The timpani: on the root, and in tune
+
+Details: [review packet](docs/reviews/2026-12-22-timpani.md).
+
+**Director:** yes to fixing "the timpani often don't play the root note of the chord".
+
+**Decisions**
+
+- The root comes from the chord symbol, never from a plan's sorted pitches. The chord timeline now carries it (`root`).
+- A roll follows a chord change under it instead of holding its first note.
+- The recorded drums were also mistuned by 40 to 85 cents in the range used. Corrected when the pack loads, not in the pack: the source recordings are only on the director's machine, and the published files stay valid.
+
+**Measured (desktop):** 352 tests; audio check on Lumen 239 pass, 3 warn, 0 fail; recorded timpani within 5 cents; all other notes identical over 2,160 phrases; 368,677 bytes minified.
+
+**Found, not fixed:** gates leak their bass and colour chord from the wrong root in the same way (`leakBeat`, `src/music/gates.js`).
+
+**Unverified:** listening; cue and preview notes in a browser (taps were checked).
+
 ## 2026-12-22 — Phone speed
 
 Details: [review packet](docs/reviews/2026-12-22-phone-speed.md), [design card](docs/design-cards/phone-speed.md).
@@ -843,3 +879,23 @@ Details: [review packet](docs/reviews/2026-12-22-phone-speed.md) (second pass).
 **Measured (phone, before this pass):** 24.7 to 28.8 ms GPU per picture with everything on, 16.0 without four samples.
 
 **Unverified:** the phone after this pass.
+
+## 2026-12-22 — A collection to finish, a piece to send
+
+Details: [design card](docs/design-cards/collection-and-sharing.md), [review packet](docs/reviews/2026-12-22-collection-and-sharing.md).
+
+**Director:** "Do all", to the list that held "a collection of the nine secret peaks that shows which ones you still have to find, and a way to share a piece you made".
+
+**Decisions**
+
+- No server: a link carries the seed and the choices behind the `#`; the friend's game composes the same notes. A fingerprint tells when a later version composes differently.
+- An audio file is rendered on the phone by the worklet's own source in a Worker, so the engine is not bundled twice.
+- Twelve pieces as before, but the newest piece of each found peak never makes room.
+- The player's mood is recorded in hundredths, one byte in a link. Pieces kept before replay and share exactly.
+- Listening never adds to the discoveries; it could before, from a piece's own phrases.
+
+**Measured (desktop):** 368 tests; causality OK; a ten-phrase piece is a link of 75 characters on localhost; its 110 s audio file takes 5 s (synthesized) and 1.8 MB; 389,629 bytes minified (380.50 KiB), 21 KB more than before.
+
+**Unverified:** everything on a real phone (share sheet, file speed and memory, the recorded instruments in the file); listening; the look. **Open:** the size budget (250 KiB) is exceeded by 52%.
+
+**Merged with the timpani, the first two minutes and phone speed** (director: "Merge"): 399 tests; 299,547 bytes minified (292.53 KiB), 17% over 250 KiB.

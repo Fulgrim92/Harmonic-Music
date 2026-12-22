@@ -98,3 +98,33 @@ export function turnPlayer(want, { light = true, ride = true, sampleRate = 48000
     return out
   }
 }
+
+// A beginner (docs/design-cards/first-two-minutes.md): knows nothing, copies
+// the guide `delay` seconds late, and goes on doing what it has learned.
+// tilt: true if the phone has a sensor; it is turned as the guide's outline shows.
+export function copyPlayer(tut, { delay = 0.8, tilt = false } = {}) {
+  const able = turnPlayer((n) => n % 3)
+  const out = { x: 0, y: -0.35, active: false, held: false, tilt, roll: 0 }
+  const seen = []
+  let phone = 0
+  return (t, w) => {
+    const g = w.guide
+    if (g.alpha > 0.3) seen.push([t + delay, g.x, g.y])
+    const know = able(t, w)
+    const inGroup = !w.gResolved && !w.gates
+    out.active = false
+    while (seen.length && seen[0][0] <= t) {
+      const s = seen.shift()
+      out.active = true
+      out.x = s[1]
+      out.y = s[2]
+    }
+    if (!out.active && (inGroup ? (w.light ? tut.known & 16 : tut.learned & 4) : tut.learned & 2)) Object.assign(out, { x: know.x, y: know.y, active: true })
+    if (tilt) {
+      if (g.phone > 0.3) phone = out.roll + g.turn
+      else if (!w.dial) phone = 0
+      out.roll += (phone - out.roll) * 0.15
+    }
+    return out
+  }
+}

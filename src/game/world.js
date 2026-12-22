@@ -144,6 +144,20 @@ const FILL_ANSWER = 0.08
 const FILL_SWEEP = 0.06
 const FILL_DIAL = 0.01 // per grade
 const RING_BEADS = 24
+// A player's first turn (docs/design-cards/first-two-minutes.md): each deed fills
+// this many times its share of what is missing to the level of the phrase, which
+// passes full in the seventh, just before the light may come.
+const FIRST_FILL = 8
+const firstLevel = (phrase) => Math.min(1.5, (phrase + 1) / 7.2)
+// What fills the ring flies to it: one light per bead.
+const FLIGHT_N = 24
+const FLIGHT_SECONDS = 1.1
+const FLIGHT_APART = 0.07
+const HAIL_SECONDS = 1.6 // the ring glows this long when a shape's lights set off for it
+// The guide: a pale hand of light that shows a gesture (moved by tutorial.js).
+export const GUIDE_TRAIL = 8
+const PHONE_BEADS = 14
+const GUIDE_COLOUR = [0.42, 1, 0.86] // nothing else is this green: it is not the player's light
 const RING_BURST = 2.5 // seconds the ring takes to fly apart at the peak
 
 export const HORIZON_CLIP_Y = -0.16
@@ -238,6 +252,12 @@ export function createWorld({ seed = 1, sampleRate = 48000 } = {}) {
     ring: 0, layers: new Int8Array(ROOM).fill(-1), turn: false, light: false, peak: false, burstAt: -Infinity, aspect: 0.5,
     ansCount: 0, ansOff: new Float64Array(RESP_CAP), ansY: new Float32Array(RESP_CAP), shapes: 7,
     gRise: 0, // when the beings of the current group rose
+    // A player's first turn: one thing at a time. turnPhrase counts from the rest;
+    // ripe: the player knows enough for a dial.
+    first: false, turnPhrase: 0, ripe: false, hailAt: -Infinity,
+    // Lights on their way to the ring (bead >= 0) or out of it.
+    flA: new Float32Array(FLIGHT_N * 3), flB: new Float32Array(FLIGHT_N * 3), flAt: new Float64Array(FLIGHT_N).fill(-Infinity), flBead: new Int8Array(FLIGHT_N).fill(-1), flKind: new Uint8Array(FLIGHT_N), flHead: 0,
+    guide: { alpha: 0, press: 0, x: 0, y: 0, tx: new Float32Array(GUIDE_TRAIL), ty: new Float32Array(GUIDE_TRAIL), n: 0, phone: 0, turn: 0 },
     beatOn: false, // this phrase has a beat to sway to
   }
 }
@@ -252,8 +272,32 @@ function emit(w, type, a = 0, b = 0, c = 0, e = 0) {
   w.actions[o + 4] = e
 }
 
-function fillRing(w, x) {
-  w.ring = Math.min(1, w.ring + x)
+// A deed at (x, y), heard at frame `at`, fills the ring; each bead it lights gets a light from there.
+function fillRing(w, amount, x, y, at, kind) {
+  const before = Math.floor(w.ring * RING_BEADS + 1e-6)
+  if (w.first && w.turn) w.ring = Math.max(w.ring, Math.min(1, w.ring + Math.min(1, FIRST_FILL * amount) * (firstLevel(w.turnPhrase) - w.ring)))
+  else w.ring = Math.min(1, w.ring + amount)
+  if (!w.turn || w.peak || w.gates) return // no ring to be seen
+  const after = Math.floor(w.ring * RING_BEADS + 1e-6)
+  for (let i = before; i < after; i++) {
+    const a = ((i + 0.5) / RING_BEADS) * Math.PI * 2
+    addFlight(w, x, y, 0, (Math.sin(a) * 1.15) / w.aspect, 0.9 + Math.cos(a) * 1.3, 0.95, at + (i - before) * FLIGHT_APART * w.sr, i, kind)
+  }
+  if (kind < 3 || after === RING_BEADS) w.hailAt = at
+}
+
+function addFlight(w, x, y, d, tx, ty, td, at, bead, kind) {
+  const j = w.flHead
+  w.flHead = (j + 1) % FLIGHT_N
+  w.flA[j * 3] = x
+  w.flA[j * 3 + 1] = y
+  w.flA[j * 3 + 2] = d
+  w.flB[j * 3] = tx
+  w.flB[j * 3 + 1] = ty
+  w.flB[j * 3 + 2] = td
+  w.flAt[j] = at
+  w.flBead[j] = bead
+  w.flKind[j] = kind
 }
 
 function freeSlot(w) {
@@ -461,6 +505,12 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
       if (w.light) {
         const i = spawnEntity(w, KIND_LIGHT, LIGHT_POS[0], LIGHT_POS[1], now, w.gArrive, 0)
         if (i >= 0) w.inGroup[i] = 1
+        // The full ring pours into its light.
+        const td = 1 - (FLIGHT_SECONDS * sr) / (w.gArrive - now)
+        for (let b = 0; b < RING_BEADS; b += 3) {
+          const a = ((b + 0.5) / RING_BEADS) * Math.PI * 2
+          addFlight(w, (Math.sin(a) * 1.15) / w.aspect, 0.9 + Math.cos(a) * 1.3, 0.95, LIGHT_POS[0], LIGHT_POS[1], td, now + b * 0.04 * sr, -1, KIND_LIGHT)
+        }
       } else for (let k = 0; k < 3; k++) {
         if (!((w.shapes >> k) & 1)) continue
         // Once a pair is complete, what is offered would break it: keep it out of the
@@ -469,12 +519,12 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
         const i = spawnEntity(w, k, lane, KIND_HEIGHT[k], now, w.gArrive, 0)
         if (i >= 0) w.inGroup[i] = 1
       }
-      if (w.release >= 0 && !w.light) {
+      if (w.release >= 0 && !w.light && !w.first) {
         // The dim being keeps low, clear of the foundation's lane.
         const i = spawnEntity(w, KIND_DIM, LANES[order[0]] < 0 ? LANES[2] : LANES[0], KIND_HEIGHT[0], now, w.gArrive, w.release)
         if (i >= 0) w.inGroup[i] = 1
       }
-      if (offerGate && !w.light) {
+      if (offerGate && !w.light && !w.first) {
         const i = spawnEntity(w, KIND_GATE, GATE_POS[0], GATE_POS[1], now, w.gArrive, 0)
         if (i >= 0) w.inGroup[i] = 1
       }
@@ -524,7 +574,7 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
           w.state[i] = 2
           emit(w, ACTION_CHOSEN, w.kind[i], w.pitch[i])
           w.stats.chosen++
-          if (w.kind[i] < 3) fillRing(w, FILL_SHAPE)
+          if (w.kind[i] < 3) fillRing(w, FILL_SHAPE, w.x[i], w.y[i], now, w.kind[i])
           for (let k = 0; k < SPARKS_PER_CHOICE; k++) {
             const j = w.spHead
             w.spHead = (w.spHead + 1) % SPARK_N
@@ -619,7 +669,7 @@ function catchNote(w, i, radius) {
     w.stats.harmonies++
   }
   w.combo++
-  fillRing(w, FILL_NOTE)
+  fillRing(w, FILL_NOTE, w.x[i], w.y[i], w.arrive[i], KIND_MOTE)
   if (w.combo > w.bestCombo) {
     // Passing the session's best streak (from 8 up): a chime and a golden trail.
     if (w.combo >= MILESTONES[0] && !w.record && w.bestCombo >= MILESTONES[0] - 1) {
@@ -662,6 +712,7 @@ function startTurnPhrase(w, c, S, barFrames) {
   w.ready = !!(c.info && c.info.ready)
   if (!ask) return
   w.peak = !!c.info.peak
+  w.turnPhrase = c.info.gates ? 0 : w.turnPhrase + 1
   for (let k = 0; k < ROOM; k++) w.layers[k] = k < c.info.layers.length ? KIND_INTENT.indexOf(c.info.layers[k]) : -1
   // Never together with shapes: the light waits its turn, so there is always one more chance to build.
   w.light = ask.peak && w.ring >= 1 && !ask.shapes
@@ -679,6 +730,7 @@ function startTurnPhrase(w, c, S, barFrames) {
     }
     w.ansCount = 0
   } else if (w.gates || c.info.gates) w.ring = 0
+  if (w.ring === 0) w.flAt.fill(-Infinity)
 }
 
 // Call and response: at most every third phrase, while the player is playing,
@@ -686,7 +738,7 @@ function startTurnPhrase(w, c, S, barFrames) {
 // returns on the next downbeat. Returns the frame from which no melody lights
 // spawn (the response bar), or Infinity.
 function startResponse(w, S, boundary, barFrames, bars, deliberate) {
-  if (bars < 3 || !deliberate || w.phrases - w.lastRespPhrase < RESP_EVERY || w.phrases < 3) return Infinity
+  if (w.first || bars < 3 || !deliberate || w.phrases - w.lastRespPhrase < RESP_EVERY || w.phrases < 3) return Infinity
   w.lastRespPhrase = w.phrases
   // The last full bar on the phrase's own bar grid (phrases may carry a short tail).
   w.respStart = S + (bars - 1) * barFrames
@@ -713,7 +765,7 @@ function startSection(w, c, S, barFrames, bars, fpt) {
 }
 
 function pickSection(w, c, S, barFrames, bars) {
-  if (bars < 3 || w.gates || w.peak || w.rings || w.still || Math.abs(S - w.returnAt) < w.sr) return
+  if (w.first || bars < 3 || w.gates || w.peak || w.rings || w.still || Math.abs(S - w.returnAt) < w.sr) return
   for (let k = 0; k < CUE_ROLES.length; k++) {
     const idx = (w.phrases + k) % CUE_ROLES.length
     const role = ROLES.indexOf(CUE_ROLES[idx])
@@ -766,7 +818,7 @@ function colourKind(w, i) {
 // and nothing else is asked of that bar.
 function startSweep(w, c, S, barFrames, bars, slotBase, respFrom, deliberate) {
   w.rings = 0
-  if (bars < 3 || w.gates || w.peak || w.still || !deliberate || respFrom !== Infinity || slotBase === 'C' || slotBase === 'T' || w.phrases < 4 || w.phrases - w.lastSweepPhrase < SWEEP_EVERY) return
+  if (w.first || bars < 3 || w.gates || w.peak || w.still || !deliberate || respFrom !== Infinity || slotBase === 'C' || slotBase === 'T' || w.phrases < 4 || w.phrases - w.lastSweepPhrase < SWEEP_EVERY) return
   w.lastSweepPhrase = w.phrases
   w.rings = SWEEP_N
   w.ringCount = 0
@@ -795,7 +847,9 @@ function startSweep(w, c, S, barFrames, bars, slotBase, respFrom, deliberate) {
 function startDial(w, S, barFrames, bars, slotBase, respFrom) {
   w.dial = 0
   if (!w.tilt || !w.turn || w.teaching || bars < 4 || w.shapes || w.light || w.gates || w.peak || w.still || respFrom !== Infinity || slotBase === 'C' || slotBase === 'T' || (w.phrases < 4 && !w.dialSoon)) return
-  if (!w.dialSoon && w.phrases - w.dialLast < (w.dialMissed >= 2 ? DIAL_RARE : DIAL_EVERY)) return
+  // In the first turn it waits until the player steers and chooses, and comes back at once if it was not understood.
+  if (w.first && !w.ripe && !w.dialSoon) return
+  if (!w.dialSoon && w.phrases - w.dialLast < (w.dialMissed >= 2 ? DIAL_RARE : w.first && w.dialMissed ? 2 : DIAL_EVERY)) return
   w.dialLast = w.phrases
   w.dial = DIAL_MARKS
   const side = rngNext(w.rng) < 0.5 ? -1 : 1
@@ -822,7 +876,7 @@ function playDial(w, S, barFrames, now, ahead) {
     w.dialGrade[k] = g
     if (g === 0 || w.dialAt[k] <= ahead) return
     w.playStats.dials++
-    fillRing(w, FILL_DIAL * g)
+    fillRing(w, FILL_DIAL * g, 0, DIAL_Y, w.dialAt[k], KIND_CONDUCTOR)
     w.mood = moodAfterCatch(w.mood, g / 3)
     emit(w, ACTION_DIAL, w.dialAt[k], k, g, Math.round((w.dialAt[k] - S) / (barFrames / 4)))
     return
@@ -912,7 +966,7 @@ function playGestures(w, c, S, boundary, barFrames, now, ahead, dt, deliberate, 
       }
       w.ringFire = S + b * beat
       w.playStats.sweeps++
-      fillRing(w, (FILL_SWEEP * w.ringCount) / w.rings)
+      fillRing(w, (FILL_SWEEP * w.ringCount) / w.rings, w.cx, w.cy, w.ringFire, KIND_MOTE)
       w.mood = moodAfterCatch(w.mood, w.ringCount / w.rings)
       emit(w, ACTION_SWEEP, w.ringFire, b, w.ringCount, ranks)
     } else if (over) w.ringFire = w.ringW1 // not touched: they fade
@@ -929,7 +983,7 @@ function playGestures(w, c, S, boundary, barFrames, now, ahead, dt, deliberate, 
   if (!w.still) {
     // Waiting at a section for its cue, or having just moved onto a being, is playing, not stillness.
     const sec = w.secIdx >= 0 && w.secDone < 2 ? SECTION_POS[w.secIdx] : null
-    const waiting = w.teaching || w.dial > 0 || (w.respStart >= 0 && B > w.respStart - barFrames / 2) || (sec !== null && Math.hypot(w.cx - sec[0], w.cy - sec[1]) < CUE_RADIUS) || (w.gTarget >= 0 && w.gBoundary === boundary && w.restT > w.gRise - barFrames)
+    const waiting = w.first || w.teaching || w.dial > 0 || (w.respStart >= 0 && B > w.respStart - barFrames / 2) || (sec !== null && Math.hypot(w.cx - sec[0], w.cy - sec[1]) < CUE_RADIUS) || (w.gTarget >= 0 && w.gBoundary === boundary && w.restT > w.gRise - barFrames)
     if (!waiting && B > ahead && B - ahead < soon && B > w.returnAt && !w.gates && w.played >= STILL_PLAYED && now - w.restT >= STILL_BARS * barFrames) {
       w.still = true
       w.stillFrom = B
@@ -979,7 +1033,7 @@ function decideConducting(w, now, ahead, deliberate) {
         w.secDone = 2
         w.secCued = 1
         w.playStats.cued++
-        fillRing(w, FILL_CUE)
+        fillRing(w, FILL_CUE, pos[0], pos[1], W, KIND_CONDUCTOR)
         w.mood = moodAfterCatch(w.mood, 0.5 + 0.5 * acc)
         addRipple(w, pos[0], pos[1], W)
         for (let k = 0; k < SPARKS_PER_CHOICE; k++) {
@@ -1019,7 +1073,7 @@ function decideConducting(w, now, ahead, deliberate) {
         // The orchestra answers in the next phrase; a real answer counts as success.
         if (w.respCount >= 3) {
           w.playStats.responses++
-          fillRing(w, FILL_ANSWER)
+          fillRing(w, FILL_ANSWER, w.cx, w.cy, now, KIND_CONDUCTOR)
           w.ansCount = w.respCount
           w.ansOff.set(w.respOff)
           w.ansY.set(w.respY)
@@ -1110,15 +1164,65 @@ function writeRing(w, now, out, n, max, palette, time) {
   const ready = w.ring >= 1 ? 0.5 + 0.5 * Math.sin(time * 3) : 0
   const reach = flying ? 1 + 5 * burst * burst : 1 + 0.04 * ready
   const fade = flying ? 1 - burst : 1
-  const lit = flying ? RING_BEADS : w.ring * RING_BEADS
+  let lit = flying ? RING_BEADS : w.ring * RING_BEADS
+  // A bead lights up when its light gets there.
+  if (!flying) for (let j = 0; j < FLIGHT_N; j++) if (w.flBead[j] >= 0 && now < w.flAt[j] + FLIGHT_SECONDS * w.sr) lit = Math.min(lit, w.flBead[j])
+  const since = (now - w.hailAt) / (HAIL_SECONDS * w.sr)
+  const hail = !flying && since >= 0 && since < 1 ? Math.sin(Math.PI * since) : 0
   for (let i = 0; i < RING_BEADS; i++) {
     const a = ((i + 0.5) / RING_BEADS) * Math.PI * 2
     const kind = w.layers[Math.floor((i * ROOM) / RING_BEADS)]
     const spark = w.ready && !flying ? 0.45 * Math.max(0, Math.sin(time * 2.4 - i * 1.3)) ** 4 : 0
     const on = Math.min(1, Math.max(0, Math.min(1, lit - i)) + spark)
     const pk = kind >= 0 ? kind : KIND_CONDUCTOR
-    const alpha = ((kind >= 0 ? 0.3 : 0.12) + (0.55 + 0.2 * ready) * on) * fade
+    const alpha = Math.min(1, (kind >= 0 ? 0.3 : 0.12) + (0.55 + 0.2 * ready) * on + 0.3 * hail) * fade
     n = putInstance(out, n, max, (Math.sin(a) * 1.15 * reach) / w.aspect, 0.9 + Math.cos(a) * 1.3 * reach, 0.95, 0.09 + 0.07 * on, KIND_BEAD, palette[pk * 3], palette[pk * 3 + 1], palette[pk * 3 + 2], alpha, on, a)
+  }
+  return n
+}
+
+// The lights on their way to the ring, straight on the screen with a small rise.
+function writeFlights(w, now, out, n, max, palette) {
+  for (let j = 0; j < FLIGHT_N; j++) {
+    const u = (now - w.flAt[j]) / (FLIGHT_SECONDS * w.sr)
+    if (!(u >= 0 && u < 1)) continue
+    const e = u * u * (3 - 2 * u)
+    const o = j * 3
+    const pa = perspective(w.flA[o + 2])
+    const pb = perspective(w.flB[o + 2])
+    const p = pa + (pb - pa) * e
+    const x = (w.flA[o] * pa * (1 - e) + w.flB[o] * pb * e) / p
+    const ya = (w.flA[o + 1] * 0.75 - 0.05) * pa
+    const yb = (w.flB[o + 1] * 0.75 - 0.05) * pb
+    const y = ((ya + (yb - ya) * e + 0.12 * Math.sin(Math.PI * u)) / p + 0.05) / 0.75
+    const k = w.flKind[j]
+    const gold = k === KIND_LIGHT
+    n = putInstance(out, n, max, x, y, (1 / p - 0.9) / 6, (0.05 - 0.025 * e) / p, KIND_SPARK, gold ? 1 : palette[k * 3], gold ? 0.78 : palette[k * 3 + 1], gold ? 0.36 : palette[k * 3 + 2], Math.min(1, 6 * u, 4 * (1 - u) + 0.3), 0, u)
+  }
+  return n
+}
+
+// The guide: a hollow light, wide where the finger comes down, and the way it came.
+// For the dial it is the outline of a phone, turned by what is still missing.
+function writeGuide(w, out, n, max, time) {
+  const g = w.guide
+  if (g.alpha > 0.01) {
+    for (let j = g.n - 1; j >= 0; j--) n = putInstance(out, n, max, g.tx[j], g.ty[j], 0, 0.06 * (1 - (0.6 * j) / GUIDE_TRAIL), KIND_TRAIL, GUIDE_COLOUR[0], GUIDE_COLOUR[1], GUIDE_COLOUR[2], g.alpha * 0.8 * (1 - j / GUIDE_TRAIL), 0, time)
+    n = putInstance(out, n, max, g.x, g.y, 0, 0.09 + 0.14 * g.press, KIND_RIPPLE, GUIDE_COLOUR[0], GUIDE_COLOUR[1], GUIDE_COLOUR[2], g.alpha, 0, time)
+  }
+  if (g.phone > 0.01) {
+    const radius = Math.min(1, 1 / w.aspect) * 0.7
+    const rx = radius / (perspective(0) * 0.85)
+    const ry = (radius * w.aspect) / (perspective(0) * 0.75)
+    const c = Math.cos(g.turn)
+    const s = Math.sin(g.turn)
+    for (let j = 0; j < PHONE_BEADS; j++) {
+      // Two short edges of two segments, two long ones of five.
+      const side = j < 4
+      const px = side ? (j % 2 ? 0.12 : -0.12) : j % 2 ? 0.27 : -0.27
+      const py = side ? (j < 2 ? 0.52 : -0.52) : 0.2 * (Math.floor((j - 4) / 2) - 2)
+      n = putInstance(out, n, max, (px * c + py * s) * rx, DIAL_Y + (py * c - px * s) * ry, 0, 0.06, KIND_BEAD, GUIDE_COLOUR[0], GUIDE_COLOUR[1], GUIDE_COLOUR[2], g.phone, 0.12, g.turn + (side ? 0 : Math.PI / 2))
+    }
   }
   return n
 }
@@ -1127,6 +1231,8 @@ export function writeInstances(w, now, out, maxInstances, palette, time) {
   const sr = w.sr
   let n = writeRing(w, now, out, 0, maxInstances, palette, time)
   n = writeDial(w, now, out, n, maxInstances, time)
+  n = writeFlights(w, now, out, n, maxInstances, palette)
+  n = writeGuide(w, out, n, maxInstances, time)
   // The paths: beads at a steady time step between linked notes, flowing toward
   // the player; brighter along a note's own length (a held note is a bright
   // stretch); the melody path dims while the light is off it.

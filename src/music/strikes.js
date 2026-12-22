@@ -1,5 +1,5 @@
 import { TICKS_PER_BAR, PPQ } from './transport.js'
-import { nearestPcPitch } from './theory.js'
+import { nearestPcPitch, symbolRoot } from './theory.js'
 import { tickWarp } from './score.js'
 import { SMITH_ROOT, SMITH_GATHER } from '../shared/ids.js'
 
@@ -8,15 +8,6 @@ import { SMITH_ROOT, SMITH_GATHER } from '../shared/ids.js'
 // into the score like any percussion. Pure, deterministic, no random draws.
 
 export const STRIKE_MATERIAL = { orchestra: 'light', combo: 'wood', machine: 'arc' }
-
-const NOTE_PC = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }
-
-// The root of a chord symbol. A plan's chord pitches are sorted, so the lowest
-// of them is not the root.
-export function symbolRoot(symbol) {
-  const shift = symbol[1] === '#' ? 1 : symbol[1] === 'b' ? 11 : 0
-  return (NOTE_PC[symbol[0]] + shift) % 12
-}
 
 // The chord root sounding at a tick, in the octave the sounds were made in.
 function strikePitch(plan, tick) {

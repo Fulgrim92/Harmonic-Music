@@ -7,7 +7,7 @@ import { createEngine, enqueueEvents, renderBlock, setSamples, setSamplesEnabled
 import { PATCHES, ARTICULATIONS, ZONE_STRIDE } from '../src/shared/ids.js'
 import { parseKey, parseSfz, makeLoop, readWav, attackStart } from '../scripts/lib/pack-tools.mjs'
 import { encodeWav } from '../scripts/lib/wav.mjs'
-import { zonesToArray } from '../src/audio/sample-loader.js'
+import { zonesToArray, tunedZones, TIMPANI_PITCH } from '../src/audio/sample-loader.js'
 
 const SR = 48000
 const VIOLINS = PATCHES.indexOf('violins')
@@ -127,6 +127,13 @@ test('recorded instruments can be switched off: the synthesized patch plays inst
 test('zonesToArray scales frame positions to the playback rate', () => {
   const z = zonesToArray([{ root: 60, lo: 58, hi: 62, velLo: 1, velHi: 127, start: 1000, length: 48000, loopStart: 20000, loopEnd: 40000, gain: 0.8, art: 0 }], 44100 / 48000)
   assert.deepEqual(Array.from(z), [60, 58, 62, 1, 127, 919, 44100, 18375, 36750, 0.8, 0])
+})
+
+test('the recorded timpani is tuned to what it sounds, and nothing else is touched', () => {
+  const zones = [42, 46, 49, 52, 53, 47].map((root) => ({ root, lo: root, hi: root, gain: 1 }))
+  assert.equal(tunedZones('horn', zones), zones)
+  assert.deepEqual(tunedZones('timpani', zones).map((z) => z.root), [...Object.values(TIMPANI_PITCH), 47])
+  assert.deepEqual(zones.map((z) => z.root), [42, 46, 49, 52, 53, 47], 'the manifest is not changed')
 })
 
 test('an alias plays another patch\'s recordings without copying them', async () => {

@@ -1,6 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createDirector, nextCompiled, setIntent } from '../src/music/director.js'
+import { createDirector, nextCompiled, setIntent, INTENTS } from '../src/music/director.js'
+import { FAMILY_ORDER } from '../src/music/families.js'
+import { symbolRoot } from '../src/music/theory.js'
+import { PPQ, TICKS_PER_BAR } from '../src/music/transport.js'
 import { RANGES, tierFor } from '../src/music/orchestrator.js'
 import { compilePhrase, tickWarp } from '../src/music/score.js'
 import { exportSmf } from '../src/music/midi.js'
@@ -206,4 +209,31 @@ test('brass colour inside the orchestra: rare, spaced, structural, in range and 
     assert.ok(coloured >= 8 && coloured <= 40, `seed ${seed}: ${coloured}/120 phrases coloured`)
     assert.equal(d.diagnostics.length, 0)
   }
+})
+
+test('the timpani plays the root of the chord it sounds in, through every roll', () => {
+  let strokes = 0
+  let changes = 0
+  for (const family of FAMILY_ORDER) for (const ensemble of ['orchestra', 'brass']) {
+    const d = createDirector({ seed: 3, family, ensemble })
+    for (let i = 0; i < 80; i++) {
+      if (i % 5 === 0) setIntent(d, INTENTS[(i / 5) % 3])
+      const c = nextCompiled(d)
+      for (const t of c.plan.tracks) if (t.patch === 'timpani') {
+        let last = -1
+        for (const [tick, , pitch] of t.notes) {
+          let chord = c.plan.chords[0]
+          for (const ch of c.plan.chords) if (ch.bar * TICKS_PER_BAR + (ch.beat || 0) * PPQ <= tick) chord = ch
+          assert.equal(pitch % 12, symbolRoot(chord.symbol), `${family}/${ensemble} phrase ${i}, tick ${tick}: ${pitch} in ${chord.symbol}`)
+          assert.ok(pitch >= RANGES.timpani[0] && pitch <= RANGES.timpani[1])
+          if (last >= 0 && last !== pitch) changes++
+          last = pitch
+          strokes++
+        }
+      }
+      // What the taps, cues and previews read.
+      c.chordTimeline.forEach((e) => { assert.equal(e.root, symbolRoot(e.symbol)); assert.ok(e.pcs.includes(e.root), e.symbol) })
+    }
+  }
+  assert.ok(strokes > 100 && changes > 0, `${strokes} strokes, ${changes} changes`)
 })

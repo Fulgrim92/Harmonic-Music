@@ -135,7 +135,8 @@ export function setPeak(d, on) {
 // mood in [-1, 1]: the player's recent success (src/game/flow.js). Read when
 // the next phrase is planned.
 export function setMood(d, mood) {
-  d.mood = clamp(Number(mood) || 0, -1, 1)
+  // In hundredths, so that a shared piece needs one byte for it (src/game/share.js).
+  d.mood = Math.round(clamp(Number(mood) || 0, -1, 1) * 100) / 100 + 0
 }
 
 // The player answered (3+ notes) in the current quiet bar; read, then cleared,
@@ -771,6 +772,7 @@ export function replayJourney(j) {
 // and over. Nothing can be chosen, so nothing is asked.
 export function createReplayDirector(journey, from, to) {
   const phrases = replayJourney({ ...journey, inputs: journey.inputs.slice(0, to + 1) }).slice(from)
+  for (const c of phrases) c.info.discovered = false // found once already, and perhaps by someone else
   for (const c of phrases) if (c.info.ask) Object.assign(c.info, { gates: null, ready: null, ask: { shapes: null, peak: false } })
   return { baseline: true, replay: phrases, at: 0, log: [], diagnostics: [] }
 }
