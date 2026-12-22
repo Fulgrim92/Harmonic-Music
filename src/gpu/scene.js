@@ -1,5 +1,6 @@
 // The sky-and-ground shader and the mesh shader, assembled from the realm files.
 import { U_WGSL } from './common.js'
+import { MESH_RANGE } from './meshkit.js'
 import { GENESIS_WGSL, GENESIS_MESHES } from './realm-genesis.js'
 import { FOREST_WGSL, FOREST_MESHES } from './realm-forest.js'
 import { CATHEDRAL_WGSL, CATHEDRAL_MESHES } from './realm-cathedral.js'
@@ -135,7 +136,10 @@ struct MO {
   @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) n: vec3f, @location(2) q: vec3f,
   @location(3) k: vec4f, @location(4) @interpolate(flat) inst: vec4f, @location(5) @interpolate(flat) fade: vec2f,
 }
-@vertex fn vs(@location(0) pos: vec4f, @location(1) ext: vec4f, @location(2) misc: vec4f, @location(3) vp: vec4f, @location(4) vn: vec4f, @location(5) piv: vec4f) -> MO {
+@vertex fn vs(@location(0) pos: vec4f, @location(1) ext: vec4f, @location(2) misc: vec4f, @location(3) vp0: vec4f, @location(4) vn0: vec4f, @location(5) piv0: vec4f) -> MO {
+  let vp = vp0 * ${MESH_RANGE}.0;
+  let vn = vn0 * ${MESH_RANGE}.0;
+  let piv = piv0 * ${MESH_RANGE}.0;
   let kind = i32(ext.z + 0.5);
   let va = misc.x;
   var grow = 1.0;

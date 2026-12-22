@@ -809,3 +809,21 @@ Details: [review packet](docs/reviews/2026-12-22-the-turn.md) (third pass), [des
 **Measured (desktop):** 350 tests; audio check on Lumen 227 pass, 3 warn, 0 fail; 368,311 bytes minified.
 
 **Unverified:** everything on a real phone; listening, comfort, the look.
+
+## 2026-12-22 — Phone speed
+
+Details: [review packet](docs/reviews/2026-12-22-phone-speed.md), [design card](docs/design-cards/phone-speed.md).
+
+**Director:** "Do all in swarm mode and as many threads as you need" (item 1, phone speed).
+
+**Decisions**
+
+- 60 pictures a second on 120 Hz screens: half the work and heat, so the picture can stay sharper. `?fps=max` undoes it.
+- Solid things are drawn first, the sky last, kept apart by slices of the depth range.
+- Long loading work runs in slices instead of a worker, which the one-file build would need a second script for.
+- The quality ladder jumps by measured cost, remembers its rung per device and has a new lowest rung.
+- The build shortens local names. Property names stay, because saved data and messages use them.
+
+**Measured (desktop):** 372 tests; 277,228 bytes minified (270.73 KiB), 8% over 250 KiB.
+
+**Unverified:** every phone speed; whether 60 feels as good as 120. **Fixed:** the bench could not be started on a phone.

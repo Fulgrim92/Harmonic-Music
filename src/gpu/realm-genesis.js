@@ -32,9 +32,11 @@ fn gen_sky(x: f32, y: f32, detail: bool) -> vec3f {
   let aw = u.fx.x;
   // Thin strata, lit from below by the dawn.
   let lit0 = u.glow.rgb * exp(-abs(x - GEN_SUN.x) * 1.8) * exp(-y * 3.6);
-  let strata = sstep(0.52, 0.85, n2(vec2f(x * 2.6 + u.time * 0.006, y * 34.0 + x * 2.0))) * sstep(0.04, 0.1, y) * sstep(0.42, 0.2, y);
+  let band = sstep(0.04, 0.1, y) * sstep(0.42, 0.2, y);
+  var strata = 0.0;
+  if (band > 0.0) { strata = sstep(0.52, 0.85, n2(vec2f(x * 2.6 + u.time * 0.006, y * 34.0 + x * 2.0))) * band; }
   col = mix(col, u.top.rgb * 0.22 + lit0 * 0.75, strata * 0.6);
-  if (detail) {
+  if (detail && y > 0.12) {
     let cell = vec2f(x, y) * 62.0;
     let id = floor(cell);
     let h = h2(id);

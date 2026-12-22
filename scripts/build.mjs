@@ -18,7 +18,7 @@ const readable = sizeReport(buildHtml({ minify: false }))
 const kib = (n) => (n / 1024).toFixed(2) + ' KiB'
 console.log(`dist/index.html (build ${info.commit}, ${info.date})`)
 console.log(`  unminified ${readable.rawBytes} bytes (${kib(readable.rawBytes)})`)
-console.log(`  minified  ${s.rawBytes} bytes (${kib(s.rawBytes)}) (comments and whitespace removed, no renaming)`)
+console.log(`  minified  ${s.rawBytes} bytes (${kib(s.rawBytes)}) (comments and whitespace removed, local names shortened)`)
 console.log(`  gzip -9   ${s.gzipBytes} bytes (${kib(s.gzipBytes)})`)
 console.log(`  brotli 11 ${s.brotliBytes} bytes (${kib(s.brotliBytes)})`)
 console.log(`  budget    ${kib(BUDGET_BYTES)} minified; this build is ${((s.rawBytes / BUDGET_BYTES) * 100).toFixed(1)}% of it`)

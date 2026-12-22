@@ -32,6 +32,8 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f, @location(1) co
 @fragment fn fs(v: VO) -> @location(0) vec4f {
   let uv = v.uv;
   let r = length(uv);
+  // The corners of the quad are empty (the last lines fade out by here).
+  if (r >= 1.6) { return vec4f(0.0); }
   let k = i32(v.misc.x + 0.5);
   let t = g.time;
   var a = 0.0;

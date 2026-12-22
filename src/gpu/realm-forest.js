@@ -19,7 +19,8 @@ fn for_sky(x: f32, y: f32, detail: bool) -> vec3f {
   var col = mix(fogC, u.top.rgb * 0.16, sstep(0.0, 0.4, y));
   // Aurora: two folded curtains, each a soft lower hem with rays rising from it.
   let auK = sstep(0.25, 0.7, aw) * (0.6 + 0.6 * u.pulse);
-  for (var i = 0; i < 2; i++) {
+  // Nothing of it reaches below y = 0.1.
+  for (var i = select(2, 0, auK > 0.0 && y > 0.1); i < 2; i++) {
     let s = f32(i);
     let fold = x * (3.2 + 1.7 * s) + 0.7 * sin(x * 5.0 + u.time * 0.09 + s * 2.0);
     let hem = 0.2 + 0.13 * s + 0.045 * sin(fold * 1.6 + u.time * 0.11 + s * 4.0);
@@ -33,12 +34,12 @@ fn for_sky(x: f32, y: f32, detail: bool) -> vec3f {
   let mp = vec2f(x + 0.12, y - 0.33);
   let md = length(mp);
   var face = 1.0;
-  if (detail) { face = 0.35 + 0.75 * n2(mp * 60.0 + 3.0); }
+  if (detail && md < 0.031) { face = 0.35 + 0.75 * n2(mp * 60.0 + 3.0); }
   let moonC = vec3f(0.75, 1.0, 0.95);
   // Its reflection (detail off) has a soft edge, so ripples smear it instead of tearing it.
   let disc = select(0.5 * sstep(0.042, 0.012, md), sstep(0.031, 0.0298, md), detail);
   col += moonC * (disc * 0.6 * face + exp(-md * 20.0) * 0.09) * (0.25 + 0.75 * aw);
-  if (detail) {
+  if (detail && y > 0.1) {
     let sc = vec2f(x, y) * 34.0;
     let ic = floor(sc);
     let jit = vec2f(h1(ic.x * 1.7 + ic.y * 57.3), h1(ic.x * 41.9 + ic.y * 2.3));
@@ -73,6 +74,8 @@ fn for_landmark(col: vec3f, x: f32, y: f32) -> vec3f {
   let crown = max(ty - (0.43 - 1000.0 * x2 * x2 - rag), (0.335 - 3.0 * x2 - strand) - ty);
   let body = min(d, crown);
   let k = sstep(0.0015, -0.0015, body) * step(0.0, ty) * min(1.0, u.lm.y * 3.0);
+  let halo = u.glow.rgb * exp(-max(body, 0.0) * 32.0) * 0.09 * u.lm.y * step(0.0, ty);
+  if (k <= 0.0) { return col + halo; }
   // Upper foliage catches the moon, undersides stay dark.
   let leafy = n2(vec2f(x * 60.0, ty * 95.0));
   var c = mix(u.ground.rgb * 0.5, fogColour(), 0.12 + 0.2 * leafy * sstep(-0.05, 0.0, crown) * sstep(0.27, 0.42, ty));
@@ -85,7 +88,6 @@ fn for_landmark(col: vec3f, x: f32, y: f32) -> vec3f {
   let r = h1(ic.x * 3.1 + ic.y * 47.7);
   let q = fract(cell) - 0.3 - 0.4 * vec2f(h1(ic.y + ic.x * 9.0), fract(r * 13.0));
   c += mix(u.glow.rgb, vec3f(0.35, 0.45, 1.0), fract(r * 29.0)) * step(0.72, r) * exp(-dot(q, q) * 45.0) * sstep(0.0, -0.015, crown) * (0.5 + 0.9 * u.pulse);
-  let halo = u.glow.rgb * exp(-max(body, 0.0) * 32.0) * 0.09 * u.lm.y * step(0.0, ty);
   return mix(col + halo, c, k);
 }
 fn for_ground(g: Ground) -> vec4f {
@@ -94,6 +96,7 @@ fn for_ground(g: Ground) -> vec4f {
   let wob = 0.03 * sin(g.Z * 37.0) + 0.02 * sin(g.Z * 91.0);
   let off = g.X - rx;
   let rd = abs(off) - 0.5 - wob;
+  let water = sstep(0.012, -0.012, rd);
   // Moss: soft mounds, brighter where it is damp near the water.
   var tex = n2(vec2f(g.X * 5.0, g.Z * 60.0));
   if (detail) { tex = 0.55 * tex + 0.45 * mix(0.5, n2(vec2f(g.X * 23.0, g.Z * 290.0)), g.near); }
@@ -108,12 +111,12 @@ fn for_ground(g: Ground) -> vec4f {
   }
   // Water: the sky upside down, drawn out by ripples, with lines of light in the current.
   let rip = 0.012 * sin(g.Z * 160.0 + u.time * 1.6 + g.X * 5.0) + 0.008 * sin(g.Z * 310.0 - u.time * 1.1 - g.X * 9.0);
-  var wat = for_sky(g.x + rip * 0.6, abs(-g.y + rip * g.near) + 0.002, false) * 0.55;
+  var wat = vec3f(0.0);
+  if (water > 0.0) { wat = for_sky(g.x + rip * 0.6, abs(-g.y + rip * g.near) + 0.002, false) * 0.55; }
   let along = g.Z * 26.0 + u.time * 0.5;
   let flow = pow(0.5 + 0.5 * sin(off * 26.0 + 2.2 * sin(along) + sin(along * 2.3 + off * 6.0)), 14.0);
   wat += u.glow.rgb * flow * (0.05 + 0.16 * u.pulse) * g.near * (0.4 + 0.6 * sin(along * 0.7) * sin(along * 0.7));
   let edge = exp(-abs(rd) * 26.0);
-  let water = sstep(0.012, -0.012, rd);
   let c = mix(land, wat, water) + u.glow.rgb * edge * (0.14 + 0.3 * u.pulse) * (0.25 + 0.75 * g.near) * (0.5 + 0.5 * u.fx.x);
   return vec4f(c, water * 0.8);
 }
