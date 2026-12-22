@@ -897,3 +897,5 @@ Details: [design card](docs/design-cards/collection-and-sharing.md), [review pac
 **Measured (desktop):** 368 tests; causality OK; a ten-phrase piece is a link of 75 characters on localhost; its 110 s audio file takes 5 s (synthesized) and 1.8 MB; 389,629 bytes minified (380.50 KiB), 21 KB more than before.
 
 **Unverified:** everything on a real phone (share sheet, file speed and memory, the recorded instruments in the file); listening; the look. **Open:** the size budget (250 KiB) is exceeded by 52%.
+
+**Merged with the timpani, the first two minutes and phone speed** (director: "Merge"): 399 tests; 299,547 bytes minified (292.53 KiB), 17% over 250 KiB.
