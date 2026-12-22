@@ -83,15 +83,16 @@ function scnSide(s) {
 function spawnRow(s, r, g, z) {
   const rnd = s.rng
   if (r === 0) {
-    // Genesis: sparse luminous dust anywhere, and, as the theme returns, far filaments of light.
+    // Genesis: sparse luminous dust anywhere, and, as the theme returns, flowers of light on tall stalks.
     const dust = 2 + Math.floor(rngNext(rnd) * 2)
     for (let k = 0; k < dust; k++) scnPush(s, SCN_DUST, (rngNext(rnd) * 2 - 1) * 2.6, -0.7 + rngNext(rnd) * 1.7, z, 0.012 + rngNext(rnd) * 0.02, g)
-    if (rngNext(rnd) < 0.12 + 0.4 * g) {
-      const sz = 0.35 + 0.35 * g * rngNext(rnd)
-      scnPush(s, SCN_FILAMENT, scnSide(s) * (1.4 + rngNext(rnd) * 1.8), -1, z, sz, g)
+    for (let sd = -1; sd <= 1; sd += 2) {
+      if (rngNext(rnd) >= 0.12 + 0.45 * g) continue
+      const sz = 0.2 + 0.12 * g + 0.12 * rngNext(rnd)
+      scnPush(s, SCN_FILAMENT, sd * (1.35 + rngNext(rnd) * 1.9), -1, z, sz, g)
     }
-    // Glowing pebbles at the sides, close to the ground.
-    if (rngNext(rnd) < 0.8) scnPush(s, SCN_TUFT, scnSide(s) * (CLEAR_X + 0.05 + rngNext(rnd) * 1.4), -1, z, 0.1 + 0.06 * rngNext(rnd), g)
+    // Wet stones at the sides, close to the ground.
+    if (rngNext(rnd) < 0.8) scnPush(s, SCN_TUFT, scnSide(s) * (CLEAR_X + 0.05 + rngNext(rnd) * 1.4), -1, z, 0.13 + 0.12 * rngNext(rnd), g)
   } else if (r === 1) {
     // Forest: bioluminescent trees on both banks; more and taller as the motif recurs.
     for (let sd = -1; sd <= 1; sd += 2) {
