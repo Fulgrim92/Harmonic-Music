@@ -1,6 +1,6 @@
 // A scripted player for offline renders: the light stays home until the n-th
 // fork (0 = the first), then flies to the gate of one kind of card.
-import { STYLE_GATES } from '../../src/game/world.js'
+import { STYLE_GATES, KIND_LIGHT } from '../../src/game/world.js'
 import { CARD_KINDS } from '../../src/music/gates.js'
 
 export function gatePlayer(kind, fork = 0) {
@@ -61,4 +61,40 @@ export function forkTimes(phrases, fork = 0) {
     t += len
   }
   return null
+}
+
+// A player of the turn (docs/design-cards/the-turn.md): takes the shape named
+// by `want` (0..2, called with the number of shapes taken so far) when it is
+// offered, otherwise the first there is; rides the melody, answers in the quiet
+// bar, and steers into the light unless `light` is false.
+export function turnPlayer(want, { light = true, ride = true, sampleRate = 48000 } = {}) {
+  const out = { x: 0, y: -0.35, active: true, held: false }
+  let group = -1
+  let target = -1
+  let taken = 0
+  return (t, w) => {
+    const now = t * sampleRate
+    let x = 0.15 * Math.sin(t * 0.7)
+    let y = -0.35
+    if (ride && w.pathOn) { x = w.pathX; y = w.pathY }
+    if (ride && w.respStart >= 0 && now > w.respStart - 0.2 * sampleRate) y = 0.6 * Math.sin(((now - w.respStart) / sampleRate) * 5)
+    if (!w.gResolved) {
+      if (group !== w.gBoundary) {
+        group = w.gBoundary
+        target = -1
+        let first = -1
+        for (let i = 0; i < w.kind.length; i++) {
+          if (!w.inGroup[i] || w.state[i] !== 1) continue
+          if (w.kind[i] === KIND_LIGHT) target = light ? i : -1
+          else if (w.kind[i] < 3) { if (first < 0) first = i; if (w.kind[i] === want(taken)) target = i }
+        }
+        if (target < 0 && first >= 0 && want(taken) >= 0) target = first
+        if (target >= 0 && w.kind[target] < 3) taken++
+      }
+      if (target >= 0 && w.gArrive - now < 2 * sampleRate) { x = w.x[target]; y = w.y[target] }
+    }
+    out.x += (x - out.x) * 0.3
+    out.y += (y - out.y) * 0.3
+    return out
+  }
 }

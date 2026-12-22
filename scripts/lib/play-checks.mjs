@@ -1,7 +1,7 @@
 // What Sway, Sweep, Stillness and the dim being do to the rendered audio
 // (docs/design-cards/sway-sweep-stillness.md). Evidence, not a listening gate.
 import { runOffline } from './offline.mjs'
-import { swayPlayer, sweepPlayer, restPlayer } from './player.mjs'
+import { swayPlayer, sweepPlayer, restPlayer, turnPlayer } from './player.mjs'
 import { db, rms, onsetFlux, onsetNear, defects } from './audio-analysis.mjs'
 import { ROLES } from '../../src/shared/ids.js'
 import { ACTION_SWAY, ACTION_SWEEP, ACTION_STILL, ACTION_RETURN } from '../../src/game/world.js'
@@ -112,4 +112,33 @@ export function stillChecks(pulse, band, opts) {
   rows.push(row(`${name}: the whole after the return`, `${back.toFixed(1)} dB`, 'within 1.5 dB', Math.abs(back) <= 1.5 ? 'PASS' : 'WARN'))
   rows.push(clean(name, mix))
   return { rows, mix, from: Math.round(off.frame), to: Math.round(on.frame) }
+}
+
+// The turn (docs/design-cards/the-turn.md): does it build, does the rhythm hold
+// its breath before the peak, and is the peak its loudest phrase?
+export function turnChecks(pulse, band, opts) {
+  const mix = runOffline({ family: opts.family, samples: opts.samples, pulse, band, seconds: 175, collect: true, turn: true, steer: turnPlayer((n) => n % 3) })
+  const name = `turn, ${pulse}, ${band}`
+  const sr = mix.sampleRate
+  const at = []
+  let t = 0
+  for (const c of mix.phrases) { at.push(Math.round(t * sr)); t += (c.lengthTicks * 60) / (c.bpm * 480) }
+  const p = mix.phrases.findIndex((c) => c.info.peak === 'set')
+  if (p < 3 || (at[p + 1] ?? Infinity) > mix.frames) return { rows: [row(name, 'no peak was set off', 'a peak', 'FAIL')], mix }
+  const beat = (60 / mix.phrases[p - 1].bpm) * sr
+  const of = (i) => level(mix, at[i], at[i + 1])
+  const before = Math.max(...Array.from({ length: p }, (_, i) => of(i)))
+  const breath = level(mix, Math.round(at[p] - 1.5 * beat), Math.round(at[p] - 0.1 * beat)) - of(p - 2)
+  const arrival = level(mix, at[p], Math.round(at[p] + 4 * beat)) - level(mix, Math.round(at[p] - 1.5 * beat), Math.round(at[p] - 0.1 * beat))
+  const grown = of(p - 2) - of(0)
+  return {
+    mix, from: at[p], levels: Array.from({ length: p + 1 }, (_, i) => of(i)),
+    rows: [
+      row(`${name}: from the bare start to the full band`, `${grown.toFixed(1)} dB`, 'louder', grown > 0 ? 'PASS' : 'WARN'),
+      row(`${name}: the breath before the peak`, `${breath.toFixed(1)} dB`, 'quieter than the band', breath < 0 ? 'PASS' : 'WARN'),
+      row(`${name}: the arrival after the breath`, `${arrival.toFixed(1)} dB`, 'at least 3 dB up', arrival >= 3 ? 'PASS' : 'WARN'),
+      row(`${name}: the peak against the loudest phrase before it`, `${(of(p) - before).toFixed(1)} dB`, 'louder', of(p) > before ? 'PASS' : 'WARN'),
+      clean(name, mix),
+    ],
+  }
 }

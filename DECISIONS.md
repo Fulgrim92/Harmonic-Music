@@ -716,3 +716,23 @@ Details: [review packet](docs/reviews/2026-12-15-sway-sweep-stillness.md), [desi
 **Measured (desktop):** 300 tests; audio check on Lumen 196 pass, 0 warn, 0 fail; 292,826 bytes minified (285.96 KiB).
 
 **Unverified:** listening, play feel, the Poco.
+
+## 2026-12-22 — The turn: choices that count, a peak you set off
+
+Details: [review packet](docs/reviews/2026-12-22-the-turn.md), [design card](docs/design-cards/the-turn.md).
+
+**Director:** "Build both together".
+
+**Decisions**
+
+- Room for four layers, two of a kind. A fifth takes the place of the oldest; nothing decays within a turn; the rest clears them.
+- Shapes come every second phrase, and only those that would add something.
+- The reprise and triumph are kept for the peak (except a theme's first statement). The player sets it off by steering into the light of a full ring; otherwise a gentle one comes by itself.
+- Nothing drains the ring, it has no number and it is not saved.
+- Running figures (Alberti, nocturne, additive) belong to the second Ornament; before, they often hid what a pick had changed.
+- A director option, off by default, so older journeys replay exactly. No shader changes, to stay clear of the visual overhaul.
+- Review aids: `?peak=1`, `?turn=0`.
+
+**Measured (desktop):** 312 tests; 99% of scripted picks change what is played; every turn peaks before its rest; audio check on Lumen 219 pass, 2 warn, 0 fail; 302,977 bytes minified (295.88 KiB).
+
+**Unverified:** listening, play feel, the look, the Poco.

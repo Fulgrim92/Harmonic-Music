@@ -13,6 +13,7 @@ import { PULSES, PULSE_TEMPO, stepTempo, pulseArrangement, pulseFunctional, puls
 import { createRng, rngNext } from './rng.js'
 import { resolveChord, diatonicQuality, degreePc, degreeToMidi, mod } from './theory.js'
 import { TICKS_PER_BAR } from './transport.js'
+import { PEAK_SET, PEAK_GENTLE, AUTO_MAX, peakFrom, peakBy, openShapes, addLayer, levelsOf, buildLevels, buildArrangement, buildFunctional, buildVoices } from './build.js'
 import { RECIPES, RECIPE_IDS, triggeredRecipe, repertoireRecipe } from './recipes.js'
 
 // The local musical director (design doc §4.2): form, motif memory, player
@@ -46,6 +47,8 @@ const TURN_MIN = 9
 const TURN_MAX = 12
 
 const EXPOSITION = ['Aq', 'Aa', 'B', 'R']
+// The turn (docs/design-cards/the-turn.md): the reprise belongs to the peak and the breath to the rest after it.
+const BUILD_CYCLE = ['Aq~', 'Aa~', 'Dev', 'B~']
 const CYCLE = ['Aq~', 'Aa~', 'Dev', 'B~', 'R~', 'C~']
 const SLOT_ROLE = { Aq: 'question', Aa: 'answer', B: 'contrast', R: 'reprise', C: 'connective', Dev: 'development', T: 'transition' }
 const SLOT_TENSION = {
@@ -79,21 +82,25 @@ function clamp(x, lo, hi) {
 
 // idioms: null = chosen by style; an array forces those idioms where applicable (showcase, tests).
 // ensemble: 'orchestra' (default) or 'brass' (brass band).
+// build: the rules of the turn (src/music/build.js): room for four layers, a peak, a rest.
 // atlas: ids of recipes discovered in earlier journeys (src/music/recipes.js).
-export function createDirector({ seed = 1, family = 'lumen', autoTravel = true, movementPhrases = 10, idioms = null, ensemble = 'orchestra', atlas = [], recipe = null, pulse = 'straight', band = 'orchestra', dialect = 'romantic' } = {}) {
+export function createDirector({ seed = 1, family = 'lumen', autoTravel = true, movementPhrases = 10, idioms = null, ensemble = 'orchestra', atlas = [], recipe = null, pulse = 'straight', band = 'orchestra', dialect = 'romantic', build = false } = {}) {
   if (!FAMILIES[family]) throw new Error(`Unknown family ${family}`)
   if (!PULSES.includes(pulse)) pulse = 'straight'
   if (!BANDS.includes(band)) band = 'orchestra'
   if (!DIALECTS.includes(dialect)) dialect = 'romantic'
   const startAtlas = atlas.filter((id) => RECIPE_IDS.includes(id))
   return {
-    options: { seed, family, autoTravel, movementPhrases, idioms, ensemble, recipe: RECIPE_IDS.includes(recipe) ? recipe : null, pulse, band, dialect }, pulse, band, dialect, startAtlas, unlocked: startAtlas.slice(), recipeAt: {}, inputs: [], answer: false, swell: false,
+    options: { seed, family, autoTravel, movementPhrases, idioms, ensemble, recipe: RECIPE_IDS.includes(recipe) ? recipe : null, pulse, band, dialect, build: !!build }, pulse, band, dialect, startAtlas, unlocked: startAtlas.slice(), recipeAt: {}, inputs: [], answer: false, swell: false,
     seed, autoTravel, movementPhrases, forcedIdioms: idioms, recentIdioms: [], ensemble, lastColourPhrase: -99, emotion: null, prevEmotion: null, lastLift: -99, lastTriumph: -99, mood: 0,
     familyId: family, phrasesInFamily: 0, visits: { [family]: 1 }, visitedOrder: [family], revisit: false,
     queue: EXPOSITION.slice(), lastSlot: null,
     phraseIndex: 0, startBar: 0, revision: 0,
     pending: null, levels: { foundation: 0, texture: 0, ornament: 0 }, quiet: { foundation: 0, texture: 0, ornament: 0 }, lastInputPhrase: 0,
     travelTarget: null,
+    // The turn: the layers in the order they came, whether the player chose any,
+    // whether the last phrase offered shapes, and the peak they are steering into.
+    build: !!build, layers: [], chose: false, asked: false, peak: false, wasPeak: false,
     // Gates: the turn so far, the offers of the last rest, the gate chosen (or
     // -1), how often each card was heard, the last phrase's cards and tempo feel.
     turnPhrases: 0, turns: 0, offers: null, gate: -1, heard: {}, was: null, tempo: PULSE_TEMPO[pulse],
@@ -115,6 +122,11 @@ export function releaseTarget(d) {
   let top = null
   for (const k of ['ornament', 'texture', 'foundation']) if (d.levels[k] > 0 && (top === null || d.levels[k] > d.levels[top])) top = k
   return top
+}
+
+// The light of a full ring (src/game/world.js): true while the player steers into it.
+export function setPeak(d, on) {
+  d.peak = !!on
 }
 
 // mood in [-1, 1]: the player's recent success (src/game/flow.js). Read when
@@ -234,6 +246,15 @@ function transitionSkeleton(from, to, prevLead) {
   }
 }
 
+// The next slot under the rules of the turn.
+function turnSlot(d) {
+  if (d.wasPeak) return 'C~'
+  if (d.peak && d.turnPhrases >= peakFrom(d.turns)) return 'R~'
+  if (d.travelTarget || (d.autoTravel && d.lastSlot === 'C~' && d.phrasesInFamily >= d.movementPhrases)) return 'T'
+  if (d.turnPhrases >= peakBy(d.turns)) return 'R~'
+  return d.queue[0] || BUILD_CYCLE[0]
+}
+
 function arrangementFor(d, fam, slotBase, idx) {
   const delta = SLOT_ARR[slotBase] || {}
   const arr = {
@@ -276,6 +297,8 @@ const COLOUR_RULES = [
   { slots: ['Dev'], colour: 'low', p: 0.45, minTier: 2 },
   { slots: ['Aq', 'Aa', 'B'], colour: 'solo', p: 0.2, variationsOnly: true },
 ]
+// The idioms that write an arpeggio of their own.
+const FIGURE_IDIOMS = ['alberti', 'nocturne', 'additive']
 const INTENT_COLOUR = { foundation: 'low', texture: 'chorale', ornament: 'solo' }
 
 function chooseColour(d, fam, slot, slotBase, tension, idx, rng, intent) {
@@ -335,6 +358,10 @@ function chooseIdioms(d, fam, slot, slotBase, rng, intent) {
 function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
   let slot
   if (fallbackSlot) slot = fallbackSlot
+  else if (d.build) {
+    if (!d.queue.length) d.queue = BUILD_CYCLE.slice()
+    slot = turnSlot(d)
+  }
   else if (d.travelTarget || (d.autoTravel && d.phrasesInFamily >= d.movementPhrases && ['R', 'R~', 'C'].includes(d.lastSlot))) slot = 'T'
   else if (d.turnPhrases >= TURN_MAX && ['R', 'R~'].includes(d.lastSlot)) slot = 'C~'
   else {
@@ -342,6 +369,8 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
     slot = d.queue[0]
   }
   const slotBase = slot.replace('~', '')
+  // The peak of the turn: set off by the player, or gently by itself.
+  const peak = d.build && slot === 'R~' ? (d.peak ? PEAK_SET : PEAK_GENTLE) : null
   // A discovery recipe: the one the player's acts complete, else (development
   // phrases) one from the repertoire, drawn from its own seeded stream.
   let recipe = null
@@ -377,13 +406,15 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
       if (intent) forced.push(INTENT_TRANSFORM[intent])
       if (recipe && RECIPES[recipe].transform) forced.push(RECIPES[recipe].transform)
       if (slot === 'R~' && d.revisit) forced.push('reharmonize')
-      const variations = slot.endsWith('~') || slotBase === 'Dev' ? chooseVariations(d, slotBase, rng, forced) : []
+      const variations = peak ? [] : slot.endsWith('~') || slotBase === 'Dev' ? chooseVariations(d, slotBase, rng, forced) : []
       const color = d.levels.texture > 0
       for (const t of [...new Set([...forced, ...variations])]) applyTransform(sk, t, rng, { color })
       repairLead(sk)
     }
   }
   let idioms = fallbackSlot || sparse ? [] : chooseIdioms(d, fam, slot, slotBase, rng, intent)
+  // Running figures belong to the player's second Ornament; a discovery may still bring its own.
+  if (d.build && d.levels.ornament < 2) idioms = idioms.filter((n) => !FIGURE_IDIOMS.includes(n))
   if (recipe && RECIPES[recipe].idiom) {
     const name = RECIPES[recipe].idiom
     idioms = idioms.filter((n) => IDIOMS[n].category !== IDIOMS[name].category).concat(name)
@@ -406,10 +437,19 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
     // The mediant lift is a rare effect: never on a theme's first statement, at most once in six phrases.
     const firstStatement = !slot.endsWith('~') && slotBase !== 'Dev'
     if (technique === 'lift' && (firstStatement || idx - d.lastLift < 6)) technique = null
+    if (peak) {
+      emotion = peak === PEAK_SET ? 'triumph' : 'wonder'
+      technique = peak === PEAK_SET ? 'hit' : null
+    } else if (d.build) {
+      // Triumph is kept for the peak, and nothing announces it falsely.
+      if (emotion === 'triumph') emotion = 'tension'
+      if (technique === 'riser' || technique === 'hit') technique = null
+    }
     if (slot !== 'T') applyEmotionToSkeleton(sk, emotion, technique, fam.mode, rng)
   }
   const tension = shapeTension((SLOT_TENSION[slotBase] || SLOT_TENSION.C).map((t) => clamp(t + 0.08 * d.levels.foundation, 0, 1)), emotion, technique)
-  let arr = arrangementFor(d, fam, slotBase, idx)
+  const levels = d.build ? buildLevels(d.levels, peak) : d.levels
+  let arr = d.build ? buildArrangement(levels, d.pulse, slotBase, recipe === 'counterpoint') : arrangementFor(d, fam, slotBase, idx)
   if (sparse) arr = { bass: Math.min(arr.bass, 1), pad: 1, arp: 0, counter: 0 }
   const { pulse, band, dialect } = d
   const prev = structuredClone(d.prev)
@@ -429,7 +469,7 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
     // choices for the rest of the journey whatever the style.
     const own = createRng(rng[0])
     realize(sk, fam, arr, rctx(rng, structuredClone(d.prev)))
-    arr = pulseArrangement(pulse, arr)
+    if (!d.build) arr = pulseArrangement(pulse, arr)
     sk = speak(sk, dialect)
     functional = realize(sk, fam, arr, rctx(own, prev))
   }
@@ -441,6 +481,7 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
   // A layer that was taken away stays away, whoever would write it.
   const gone = (t) => (t.role === 'bass' && d.quiet.foundation > 0) || (t.role === 'arp' && d.quiet.ornament > 0) || (t.role === 'counter' && d.quiet.texture > 0)
   if (functional.tracks.some(gone)) functional.tracks = functional.tracks.filter((t) => !gone(t))
+  const lines = d.build && !sparse ? buildFunctional(functional, pulse, levels) : null
   if (pulse !== 'straight') pulseFunctional(functional, pulse)
   const tempo = stepTempo(d.tempo, pulse)
   if (tempo !== 1) functional.bpm = Math.round(functional.bpm * tempo * 10) / 10
@@ -450,17 +491,18 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
   const plan = band === 'orchestra'
     ? orchestrate(functional, { familyId: fam.id, slotBase, arr, ensemble: d.ensemble, colour, technique })
     : bandArrange(functional, band, { slotBase, technique, pulse })
+  if (lines) buildVoices(plan, lines, { levels, pulse, band, ensemble: d.ensemble, peak })
   const arrive = d.was === null ? null : CARD_KINDS.find((k) => d.was[k] !== d[k]) || null
   if (arrive !== null && d.was.band !== band) handOver(plan, functional, d.was.band)
   // The pulse draws from its own stream, so 'straight' leaves every other draw as it was.
-  if (pulse !== 'straight') pulseFinish(plan, pulse, { rng: createRng(phraseSeed(d.seed, idx) ^ 0x9015e), slotBase, technique, tension, arrive: arrive !== null && d.was.pulse !== pulse, thin: d.quiet.foundation > 0 })
+  if (pulse !== 'straight') pulseFinish(plan, pulse, { rng: createRng(phraseSeed(d.seed, idx) ^ 0x9015e), slotBase, technique, tension, arrive: arrive !== null && d.was.pulse !== pulse, thin: d.quiet.foundation > 0 || (d.build && levels.foundation === 0) })
   // A recipe counts only where its technique actually changed the phrase.
   if (recipe) {
     const r = RECIPES[recipe]
     const took = r.idiom ? applied.includes(r.idiom) : sk.transforms.includes(r.transform)
     if (!took) { recipe = null; discovered = false }
   }
-  return { slot, slotBase, fam, sk, plan, prev, arr, idioms: applied, colour, emotion, technique, recipe, discovered, pulse, band, dialect, tempo, arrive }
+  return { slot, slotBase, fam, sk, plan, prev, arr, idioms: applied, colour, emotion, technique, recipe, discovered, pulse, band, dialect, tempo, arrive, peak }
 }
 
 // Plans, validates and compiles the next phrase. Commits any pending intent.
@@ -470,21 +512,44 @@ export function nextCompiled(d) {
   d.gate = -1
   d.offers = null
   // Every input the plan depends on, for saving and replaying the journey.
-  d.inputs.push({ pending: d.pending, travel: d.travelTarget, mood: d.mood, answer: d.answer, swell: d.swell, pulse: d.pulse, band: d.band, dialect: d.dialect })
+  d.inputs.push({ pending: d.pending, travel: d.travelTarget, mood: d.mood, answer: d.answer, swell: d.swell, pulse: d.pulse, band: d.band, dialect: d.dialect, ...(d.build ? { peak: d.peak } : {}) })
   let intent = null
   let released = null
+  let dropped = null
+  let auto = null
+  if (d.build && turnSlot(d) === 'C~') {
+    // The rest: the layers fall away.
+    d.layers = []
+    d.chose = false
+    d.pending = null
+    d.asked = false
+    d.levels = levelsOf(d.layers)
+  }
   if (d.pending === RELEASE) {
     d.pending = null
     released = releaseTarget(d) || 'ornament'
     d.levels[released] = 0
+    if (d.build) { d.layers = d.layers.filter((l) => l.kind !== released); d.chose = true }
     d.quiet[released] = QUIET_PHRASES
     d.lastInputPhrase = idx
   } else if (d.pending) {
     intent = d.pending
     d.pending = null
     d.quiet[intent] = 0
-    d.levels[intent] = Math.min(2, d.levels[intent] + 1)
+    if (d.build) {
+      d.chose = true
+      dropped = addLayer(d.layers, intent)
+      d.levels = levelsOf(d.layers)
+    } else d.levels[intent] = Math.min(2, d.levels[intent] + 1)
     d.lastInputPhrase = idx
+  } else if (d.build) {
+    // Nobody has chosen in this turn: the composer adds a layer or two.
+    const open = openShapes(d.layers, INTENTS)
+    if (d.asked && !d.chose && d.layers.length < AUTO_MAX) {
+      auto = open[Math.floor(rngNext(createRng(phraseSeed(d.seed, idx) ^ 0xa070)) * open.length) % open.length]
+      addLayer(d.layers, auto, true)
+      d.levels = levelsOf(d.layers)
+    }
   } else if (idx - d.lastInputPhrase >= INTENT_DECAY_PHRASES) {
     const top = INTENTS.reduce((a, b) => (d.levels[b] > d.levels[a] ? b : a))
     if (d.levels[top] > 0) d.levels[top]--
@@ -525,10 +590,11 @@ export function nextCompiled(d) {
     d.revisit = d.visits[to] > 1
     d.visitedOrder.push(to)
     d.phrasesInFamily = 0
-    d.queue = d.revisit ? CYCLE.slice() : EXPOSITION.slice()
+    d.queue = d.revisit ? (d.build ? BUILD_CYCLE : CYCLE).slice() : EXPOSITION.slice()
     d.travelTarget = null
   } else {
     if (d.queue[0] === slot) d.queue.shift()
+    if (d.build && slot === 'C~') d.queue = BUILD_CYCLE.slice()
     d.phrasesInFamily++
     const base = built.slotBase
     d.recent[base] = (d.recent[base] || []).concat(built.sk.transforms.filter((t) => t !== 'fragmentation')).slice(-3)
@@ -551,12 +617,26 @@ export function nextCompiled(d) {
     discovered: !!built.discovered,
     released, // the layer a dim being took away with this phrase, or null
     arrive: built.arrive, // the kind of card that is new with this phrase, or null
+    peak: built.peak, // the peak of the turn: set off by the player, come by itself, or null
+    layers: d.build ? d.layers.map((l) => l.kind) : null, // the band so far, in order
+    dropped, // the layer that made room for a new one, or null
+    auto, // the layer the composer added, or null
     gates: null, // what the gates offer at the end of this phrase
   }
   d.was = { pulse: built.pulse, band: built.band, dialect: built.dialect }
   d.tempo = built.tempo
   for (const k of CARD_KINDS) d.heard[d.was[k]] = (d.heard[d.was[k]] || 0) + 1
-  if (built.slotBase === 'C' && d.turnPhrases >= TURN_MIN) {
+  if (d.build) {
+    // What comes at the end of this phrase: shapes every second phrase, and
+    // the light once the turn is long enough and the ring is full.
+    const quiet = built.slotBase === 'C' || built.peak !== null
+    const shapes = !quiet && d.turnPhrases % 2 === 0 ? openShapes(d.layers, INTENTS) : null
+    compiled.info.ask = { shapes, peak: !quiet && d.turnPhrases + 1 >= peakFrom(d.turns) }
+    d.asked = shapes !== null
+    d.wasPeak = built.peak !== null
+    d.peak = false
+  }
+  if (built.slotBase === 'C' && (d.build || d.turnPhrases >= TURN_MIN)) {
     d.offers = gateOffers(d.was, d.heard, d.turns === 0 ? 2 : 3, createRng(phraseSeed(d.seed, idx) ^ 0x6a7e))
     compiled.info.gates = d.offers
     d.turns++
@@ -622,9 +702,9 @@ export function nextBaselineCompiled(d) {
 export const JOURNEY_VERSION = 1
 export const JOURNEY_MAX_PHRASES = 400
 export function saveJourney(d) {
-  const { seed, family, autoTravel, movementPhrases, idioms, ensemble, recipe, pulse, band, dialect } = d.options
+  const { seed, family, autoTravel, movementPhrases, idioms, ensemble, recipe, pulse, band, dialect, build } = d.options
   return {
-    v: JOURNEY_VERSION, seed, family, autoTravel, movementPhrases, idioms, ensemble, recipe, pulse, band, dialect,
+    v: JOURNEY_VERSION, seed, family, autoTravel, movementPhrases, idioms, ensemble, recipe, pulse, band, dialect, build,
     atlas: d.startAtlas.slice(),
     inputs: d.inputs.slice(-JOURNEY_MAX_PHRASES).map((x) => ({ ...x })),
     // Kept whole only while it fits; a trimmed journey cannot replay from the start.
@@ -646,6 +726,7 @@ export function journeyError(j) {
     if (!x || (x.pending !== null && x.pending !== RELEASE && !INTENTS.includes(x.pending))) return 'intent'
     if (x.travel !== null && !FAMILIES[x.travel]) return 'travel'
     if (typeof x.mood !== 'number' || !(Math.abs(x.mood) <= 1)) return 'mood'
+    if (x.peak !== undefined && typeof x.peak !== 'boolean') return 'peak'
     if (typeof x.answer !== 'boolean' || typeof x.swell !== 'boolean') return 'flags'
     // Journeys saved before the style cards existed have none: they replay as the plain game.
     if (x.pulse !== undefined && !PULSES.includes(x.pulse)) return 'pulse'
@@ -659,7 +740,7 @@ export function journeyError(j) {
 export function replayJourney(j) {
   const err = journeyError(j)
   if (err) throw new Error(`Journey cannot be replayed: ${err}`)
-  const d = createDirector({ seed: j.seed, family: j.family, autoTravel: j.autoTravel, movementPhrases: j.movementPhrases, idioms: j.idioms, ensemble: j.ensemble, atlas: j.atlas, recipe: j.recipe, pulse: j.pulse, band: j.band, dialect: j.dialect })
+  const d = createDirector({ seed: j.seed, family: j.family, autoTravel: j.autoTravel, movementPhrases: j.movementPhrases, idioms: j.idioms, ensemble: j.ensemble, atlas: j.atlas, recipe: j.recipe, pulse: j.pulse, band: j.band, dialect: j.dialect, build: j.build === true })
   const out = []
   for (const x of j.inputs) {
     d.pending = x.pending
@@ -670,6 +751,7 @@ export function replayJourney(j) {
     d.pulse = x.pulse || 'straight'
     d.band = x.band || 'orchestra'
     d.dialect = x.dialect || 'romantic'
+    d.peak = x.peak === true
     out.push(nextCompiled(d))
   }
   return out

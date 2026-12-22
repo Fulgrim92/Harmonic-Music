@@ -10,7 +10,7 @@ import { ROOT } from './lib/build-html.mjs'
 import { PULSES } from '../src/music/pulse.js'
 import { STYLES } from './lib/styles.mjs'
 import { gateChecks, leakLevels, kitChecks, drumChecks, leadChecks, mixChecks, KIT } from './lib/audio-checks.mjs'
-import { swayChecks, sweepChecks, stillChecks } from './lib/play-checks.mjs'
+import { swayChecks, sweepChecks, stillChecks, turnChecks } from './lib/play-checks.mjs'
 import { spectrogramPng } from './lib/audio-analysis.mjs'
 
 const { values } = parseArgs({ options: { family: { type: 'string', default: 'lumen' }, samples: { type: 'string', default: 'auto' }, seconds: { type: 'string', default: '40' } } })
@@ -98,6 +98,13 @@ for (const [check, pulse, band] of [
 }
 table('Sway, Sweep and Stillness', playRows)
 for (const p of playPictures) picture(...p)
+
+// The turn (docs/design-cards/the-turn.md).
+table('The turn', [['straight', 'orchestra'], ['swing', 'combo'], ['four', 'machine'], ['drift', 'orchestra'], ['half', 'combo']].flatMap(([pulse, band]) => {
+  const r = turnChecks(pulse, band, opts)
+  if (r.levels) lines.push(`${pulse}, ${band}, dBFS RMS phrase by phrase to the peak: ${r.levels.map((x) => x.toFixed(1)).join(', ')}`, '')
+  return r.rows
+}))
 
 const count = (s) => all.filter((r) => r.status === s).length
 lines.splice(6, 0, `**Result: ${count('PASS')} pass, ${count('WARN')} warn, ${count('FAIL')} fail.**`, '')

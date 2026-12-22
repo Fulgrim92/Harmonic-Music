@@ -1,4 +1,4 @@
-import { ACTION_CHOSEN, ACTION_STRIDE, KIND_GATE, KIND_STYLE, KIND_DIM, KIND_SECTION, KIND_CONDUCTOR } from './world.js'
+import { ACTION_CHOSEN, ACTION_STRIDE, KIND_GATE, KIND_STYLE, KIND_DIM, KIND_SECTION, KIND_CONDUCTOR, KIND_LIGHT } from './world.js'
 
 // The tutorial is the first minute of play (design card
 // docs/design-cards/tutorial-and-effects.md). Pure: reads the world, never
@@ -33,10 +33,15 @@ export const SWEEP_CAPTION = 'A string of rings. Draw your light through them: t
 export const SWAY_CAPTION = 'This music has a beat. Sway from side to side, and more drums join in.'
 export const STILL_CAPTION = 'You rest, and the rhythm rests with you. Move, and it comes back.'
 export const DIM_CAPTION = 'A hollow being: it takes a layer away again.'
+export const LIGHT_CAPTION = 'The ring is full. Steer into the light, and everything you built plays at once.'
+export const ROOM_CAPTION = 'The band has room for four. A new layer takes the place of the oldest.'
 const KNOWN_SWEEP = 1
 const KNOWN_SWAY = 2
 const KNOWN_STILL = 4
 const KNOWN_DIM = 8
+const KNOWN_LIGHT = 16
+export const KNOWN_ROOM = 32
+export const KNOWN_ALL = 63
 const CAPTION_SECONDS = 4.5
 
 // Conducting lessons (docs/design-cards/conducting-lessons.md): the first time a
@@ -122,7 +127,10 @@ export function updateTutorial(tut, t, w) {
     }
   }
 
-  if (tut.finished && t >= tut.captionUntil && tut.lesson === LESSON_NONE) {
+  if (!(tut.known & KNOWN_LIGHT) && w.light && tut.finished) {
+    // It comes with nothing else, so its line does not wait for another.
+    for (let i = 0; i < w.kind.length; i++) if (w.kind[i] === KIND_LIGHT && w.state[i] === 1) { firstTime(tut, t, KNOWN_LIGHT, LIGHT_CAPTION); break }
+  } else if (tut.finished && t >= tut.captionUntil && tut.lesson === LESSON_NONE) {
     if (!(tut.known & KNOWN_SWEEP) && w.rings > 0 && w.ringFire < 0 && w.lastFrame < w.ringW0) firstTime(tut, t, KNOWN_SWEEP, SWEEP_CAPTION)
     else if (!(tut.known & KNOWN_STILL) && w.still) firstTime(tut, t, KNOWN_STILL, STILL_CAPTION)
     else if (!(tut.known & KNOWN_SWAY) && w.beatOn && w.swayLayers === 0 && !w.gates && !w.rings) firstTime(tut, t, KNOWN_SWAY, SWAY_CAPTION)
@@ -163,6 +171,11 @@ export function updateTutorial(tut, t, w) {
   else if (t < tut.captionUntil) setText(tut, tut.caption)
   else if (t < tut.feedbackUntil) setText(tut, tut.feedback)
   else setText(tut, tut.finished ? null : TUTORIAL_LINES[tut.step])
+}
+
+// The band was full and a layer made room, for the first time.
+export function explainRoom(tut, t) {
+  if (!(tut.known & KNOWN_ROOM)) firstTime(tut, t, KNOWN_ROOM, ROOM_CAPTION)
 }
 
 function firstTime(tut, t, bit, text) {

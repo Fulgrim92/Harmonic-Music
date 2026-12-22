@@ -1,14 +1,15 @@
-import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelIntent, requestTravel, cancelTravel, setMood, setAnswer, setSwell, setPulse, setBand, setDialect, chooseGate, releaseTarget, saveJourney, INTENTS, RELEASE } from './music/director.js'
+import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelIntent, requestTravel, cancelTravel, setMood, setAnswer, setSwell, setPeak, setPulse, setBand, setDialect, chooseGate, releaseTarget, saveJourney, INTENTS, RELEASE } from './music/director.js'
 import { PULSES } from './music/pulse.js'
 import { BANDS, PLAYER_VOICES } from './music/band.js'
 import { DIALECTS } from './music/dialect.js'
 import { leakBeat, LEAK_MAX, styleTitle, arrivalLine } from './music/gates.js'
 import { swayBeat, sweepRun, breakdown, pickup, PLAY_MAX } from './music/plays.js'
+import { BREATH_ROLES, BREATH_LEVEL, addLayer, levelsOf } from './music/build.js'
 import { RECIPES, RECIPE_IDS, parseAtlas, atlasJson } from './music/recipes.js'
 import { harmonyVoices, paceFor, responsePitch, echoPitch, flourishNotes, FLOURISH_PATCH_NAMES } from './game/flow.js'
 import { createScheduler, scheduleUntil, soundingAt, soundingInto } from './music/scheduler.js'
 import { chordAt } from './music/score.js'
-import { KIND_GATE, createWorld, updateWorld, writeInstances, unproject, ACTION_STRIDE, ACTION_INTENT, ACTION_CANCEL, ACTION_TRAVEL, ACTION_CANCEL_TRAVEL, ACTION_HARMONY, ACTION_PREVIEW, ACTION_CHOSEN, ACTION_SECTION, ACTION_CUE, ACTION_RESPONSE, ACTION_ECHO, ACTION_MILESTONE, ACTION_PICK, ACTION_LEAK, ACTION_SWAY, ACTION_SWEEP, ACTION_STILL, ACTION_RETURN, KIND_DIM, KIND_INTENT, KIND_FOUNDATION, KIND_TEXTURE, KIND_ORNAMENT } from './game/world.js'
+import { KIND_GATE, createWorld, updateWorld, writeInstances, unproject, ACTION_STRIDE, ACTION_INTENT, ACTION_CANCEL, ACTION_TRAVEL, ACTION_CANCEL_TRAVEL, ACTION_HARMONY, ACTION_PREVIEW, ACTION_CHOSEN, ACTION_SECTION, ACTION_CUE, ACTION_RESPONSE, ACTION_ECHO, ACTION_MILESTONE, ACTION_PICK, ACTION_LEAK, ACTION_SWAY, ACTION_SWEEP, ACTION_STILL, ACTION_RETURN, ACTION_PEAK, KIND_DIM, KIND_LIGHT, KIND_INTENT, KIND_FOUNDATION, KIND_TEXTURE, KIND_ORNAMENT } from './game/world.js'
 import { createRenderer, drawFrame, MAX_SPRITES, SPRITE_FLOATS, MAX_SCENERY, SKY_FLOATS, GRADE_FLOATS, MAX_STARS } from './gpu/renderer.js'
 import { createScenery, updateScenery, writeScenery, SCN_FLOATS, REALMS } from './game/scenery.js'
 import { createGfx, updateGfx, gfxRung, pinGfx } from './game/quality.js'
@@ -16,7 +17,7 @@ import { createBench, updateBench, benchOff, benchLines, parseOff, OFF_NAMES, OF
 import { createAwakening, updateAwakening, awakeStage, AWAKE_STAGES } from './game/awakening.js'
 import { createStarfield, updateStarfield, writeStars } from './game/starfield.js'
 import { createSynesthesia, updateSynesthesia } from './game/synesthesia.js'
-import { createTutorial, updateTutorial, announce } from './game/tutorial.js'
+import { createTutorial, updateTutorial, announce, explainRoom, KNOWN_ALL } from './game/tutorial.js'
 import { createCues, updateCues } from './game/cues.js'
 import { createPerformance, updatePerformance, writePerformance } from './game/performance.js'
 import { FAMILIES, FAMILY_ORDER } from './music/families.js'
@@ -165,8 +166,10 @@ const JOURNEY_KEY = 'qualia.journey'
 const ATLAS_OFF = PARAMS.get('atlas') === '0'
 const RECIPE_FORCE = RECIPE_IDS.includes(PARAMS.get('recipe')) ? PARAMS.get('recipe') : null
 let announcedPhrase = -1
-// Review aid: ?fork=1 brings the first gates in the second phrase, ?fork=3 three of them (such a journey is not saved).
+// Review aid: ?fork=1 brings the first gates in the third phrase, ?fork=3 three of them (such a journey is not saved).
 const FORK_SOON = PARAMS.get('fork') === '1' || PARAMS.get('fork') === '3'
+// Review aid: ?peak=1 starts with four layers and a full ring, so the light comes at once (not saved either). ?turn=0 plays by the rules before the turn.
+const PEAK_SOON = PARAMS.get('peak') === '1'
 
 function loadAtlas() {
   if (ATLAS_OFF) return []
@@ -181,7 +184,7 @@ function rememberDiscovery(id) {
 }
 
 function saveLastJourney() {
-  if (audio === null || audio.director.baseline || ATLAS_OFF || RECIPE_FORCE || FORK_SOON) return
+  if (audio === null || audio.director.baseline || ATLAS_OFF || RECIPE_FORCE || FORK_SOON || PEAK_SOON) return
   try { localStorage.setItem(JOURNEY_KEY, JSON.stringify(saveJourney(audio.director))) } catch {}
 }
 
@@ -213,7 +216,7 @@ const LESSONS_KEY = 'qualia.conductingTaught'
 const KNOWN_KEY = 'qualia.known'
 function knownCaptions() {
   if (PARAMS.get('tutorial') === '1') return 0
-  if (PARAMS.get('tutorial') === '0') return 15
+  if (PARAMS.get('tutorial') === '0') return KNOWN_ALL
   try { return Number(localStorage.getItem(KNOWN_KEY)) || 0 } catch { return 0 }
 }
 
@@ -405,6 +408,10 @@ function hushLayer(frame, layer) {
   if (layer !== null) for (const r of LAYER_ROLES[layer]) sendPresence(frame, 0.3, 0.2, ROLES.indexOf(r))
 }
 
+// Before the peak: the engine's numbers for the roles that hold their breath, and the boundary where they return (-1: they sound).
+const HUSH_ROLES = BREATH_ROLES.map((r) => ROLES.indexOf(r))
+let hushUntil = -1
+const PREVIEW_LIGHT = [PATCHES.indexOf('celesta'), 88, 1.6]
 const PREVIEW_DIM = [PATCHES.indexOf('choir_ooh'), 57, 1.1]
 
 function handleWorldActions(heardSeconds) {
@@ -488,7 +495,7 @@ function handleWorldActions(heardSeconds) {
       const kind = acts[o + 2]
       const pcs = soundingChordPcs(frame)
       if (pcs) {
-        const [patch, target, seconds] = kind === KIND_DIM ? PREVIEW_DIM : PREVIEW[kind]
+        const [patch, target, seconds] = kind === KIND_LIGHT ? PREVIEW_LIGHT : kind === KIND_DIM ? PREVIEW_DIM : PREVIEW[kind]
         const pitch = kind === KIND_FOUNDATION ? nearestPcPitch(target, [pcs[0]]) : nearestPcPitch(target, pcs)
         scheduleNote(frame, pitch, patch, acts[o + 3], seconds, ART_MARCATO)
       }
@@ -511,7 +518,18 @@ function handleWorldActions(heardSeconds) {
       if (acts[o + 2] > 0 && soundingInto(audio.sched, now, sndAt)) postPlay(pickup(playBatch, sndAt.phrase, sndAt.start, sndAt.fpt, acts[o + 2], (now + 64 - sndAt.start) / sndAt.fpt))
       postPlay(breakdown(playBatch, acts[o + 1], false, audio.sr))
       pushOnset(acts[o + 1] / audio.sr, 0.8)
+    } else if (type === ACTION_PEAK) {
+      // Steering into the light: the rhythm holds its breath until the peak.
+      const on = acts[o + 1] === 1
+      setPeak(d, on)
+      for (const r of HUSH_ROLES) sendPresence(0, on ? 0.4 : 0.1, on ? BREATH_LEVEL : 1, r)
+      hushUntil = on ? acts[o + 2] : -1
+      if (on && navigator.vibrate) navigator.vibrate(8)
     } else if (type === ACTION_CHOSEN) {
+      if (hushUntil >= 0) {
+        for (const r of HUSH_ROLES) sendPresence(hushUntil, 0.02, 1, r)
+        hushUntil = -1
+      }
       // The hushed layer is gone from the next phrase on, so its roles open again there.
       if (hushedLayer !== null) hushLayer(world.gBoundary, null)
       pushOnset(heardSeconds, 1)
@@ -558,11 +576,17 @@ async function startAudio() {
   }
   await ctx.resume()
   const sr = ctx.sampleRate
-  const director = BASELINE ? createBaselineDirector({ seed: SEED, family: START_FAMILY, ensemble: ENSEMBLE }) : createDirector({ seed: SEED, family: START_FAMILY, ensemble: ENSEMBLE, atlas: loadAtlas(), recipe: RECIPE_FORCE, pulse: pulseNow, band: bandNow, dialect: dialectNow })
+  const director = BASELINE ? createBaselineDirector({ seed: SEED, family: START_FAMILY, ensemble: ENSEMBLE }) : createDirector({ seed: SEED, family: START_FAMILY, ensemble: ENSEMBLE, atlas: loadAtlas(), recipe: RECIPE_FORCE, pulse: pulseNow, band: bandNow, dialect: dialectNow, build: PARAMS.get('turn') !== '0' })
   if (FORK_SOON && !BASELINE) {
     director.queue = ['Aq', 'C~']
     director.turnPhrases = 9
     if (PARAMS.get('fork') === '3') director.turns = 1
+  }
+  if (PEAK_SOON && director.build) {
+    for (const kind of ['foundation', 'texture', 'ornament', 'ornament']) addLayer(director.layers, kind)
+    director.levels = levelsOf(director.layers)
+    director.chose = true
+    director.turnPhrases = 6
   }
   const plans = []
   const source = () => {
@@ -776,6 +800,7 @@ function updateNowPlaying() {
     const style = info.pulse ? styleTitle(info) : 'Symphonic'
     ui.now.textContent = `${fam.name} · ${slotName}${info.slot.endsWith('~') ? ' (varied)' : ''}${style !== 'Symphonic' ? ' · ' + style : ''}`
     if (info.arrive && tutorial !== null) announce(tutorial, now / audio.sr, arrivalLine(info, info.arrive))
+    if (info.dropped && tutorial !== null) explainRoom(tutorial, now / audio.sr)
     // The rest at the end of a turn is the natural place to stop: the journey is saved there.
     if (info.gates) saveLastJourney()
     syncCards()
@@ -925,6 +950,7 @@ function frame(t) {
     const offerGate = !d.baseline && d.phrasesInFamily >= 6 && !d.travelTarget
     const layer = d.baseline ? null : releaseTarget(d)
     world.release = layer === null ? -1 : INTENTS.indexOf(layer)
+    world.aspect = ui.canvas.width / Math.max(1, ui.canvas.height)
     updateWorld(world, heard, ahead, ok ? worldPhrase : null, offerGate, input)
     if (ok) updatePerformance(orchestraLights, worldPhrase, ahead, a.sr)
     if (!d.baseline) {
@@ -1186,6 +1212,7 @@ ui.start.addEventListener('click', async () => {
     ui.overlay.classList.add('gone')
     ui.pause.hidden = false
     world = createWorld({ seed: SEED, sampleRate: audio.sr })
+    if (PEAK_SOON) world.ring = 1
     starfield = createStarfield({ sampleRate: audio.sr })
     // Buttons remain only as a developer fallback (?buttons=1); play happens in the world.
     if (PARAMS.get('buttons') === '1') {
