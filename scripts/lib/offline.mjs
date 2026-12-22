@@ -3,7 +3,7 @@
 import { createDirector, createBaselineDirector, nextFrom, setIntent, setPulse, setBand, setDialect, chooseGate, requestTravel, setPeak, cancelIntent, INTENTS } from '../../src/music/director.js'
 import { createScheduler, scheduleUntil } from '../../src/music/scheduler.js'
 import { createEngine, enqueueEvents, renderBlock, setRoleMute } from '../../src/audio/engine.js'
-import { BREATH_ROLES, BREATH_LEVEL } from '../../src/music/build.js'
+import { BREATH_ROLES, breathLevel } from '../../src/music/build.js'
 import { EVENT_STRIDE, ROLES, CONTROL_PRESENCE } from '../../src/shared/ids.js'
 import { createWorld, updateWorld, ACTION_STRIDE, ACTION_PICK, ACTION_LEAK, ACTION_SWAY, ACTION_SWEEP, ACTION_STILL, ACTION_RETURN, ACTION_INTENT, ACTION_CANCEL, ACTION_CHOSEN, ACTION_PEAK, KIND_DIM } from '../../src/game/world.js'
 import { leakBeat, LEAK_MAX } from '../../src/music/gates.js'
@@ -86,9 +86,9 @@ export function runOffline({
     played.push({ type, at: frame, frame: a, b, c, events, phrase: snd.phrase.info.index })
   }
   let hushed = -1
-  const hush = (frame, seconds, value) => {
+  const hush = (frame, seconds, on) => {
     const e = new Float64Array(BREATH_ROLES.length * EVENT_STRIDE)
-    BREATH_ROLES.forEach((r, k) => e.set([frame, seconds * sampleRate, value, 0, CONTROL_PRESENCE, ROLES.indexOf(r)], k * EVENT_STRIDE))
+    BREATH_ROLES.forEach((r, k) => e.set([frame, seconds * sampleRate, on ? breathLevel(r) : 1, 0, CONTROL_PRESENCE, ROLES.indexOf(r)], k * EVENT_STRIDE))
     enqueueEvents(eng, e, BREATH_ROLES.length)
   }
   const turnAction = (type, frame, a, b) => {
@@ -96,9 +96,9 @@ export function runOffline({
     else if (type === ACTION_CANCEL) cancelIntent(director)
     else if (type === ACTION_PEAK) {
       setPeak(director, a === 1)
-      hush(frame + 64, a ? 0.4 : 0.1, a ? BREATH_LEVEL : 1)
+      hush(frame + 64, a ? 0.4 : 0.1, a === 1)
       hushed = a ? b : -1
-    } else if (type === ACTION_CHOSEN && hushed >= 0) { hush(hushed, 0.02, 1); hushed = -1 }
+    } else if (type === ACTION_CHOSEN && hushed >= 0) { hush(hushed, 0.02, false); hushed = -1 }
   }
   const stepWorld = (frame) => {
     const ok = soundingInto(sched, frame, snd)

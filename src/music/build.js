@@ -15,8 +15,9 @@ export const peakFrom = (turns) => PEAK_FROM[turns === 0 ? 0 : 1]
 export const peakBy = (turns) => PEAK_BY[turns === 0 ? 0 : 1]
 
 // The roles that hold their breath while the player steers into the light.
-export const BREATH_ROLES = ['bass', 'perc', 'arp', 'counter', 'inner']
-export const BREATH_LEVEL = 0.12
+// The melody only steps back, so that the peak also arrives where it is loud.
+export const BREATH_ROLES = ['bass', 'perc', 'arp', 'counter', 'inner', 'lead']
+export const breathLevel = (role) => (role === 'lead' ? 0.5 : 0.12)
 
 export const PEAK_SET = 'set' // the player set it off
 export const PEAK_GENTLE = 'gentle' // it came by itself

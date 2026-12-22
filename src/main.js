@@ -4,7 +4,7 @@ import { BANDS, PLAYER_VOICES } from './music/band.js'
 import { DIALECTS } from './music/dialect.js'
 import { leakBeat, LEAK_MAX, styleTitle, arrivalLine } from './music/gates.js'
 import { swayBeat, sweepRun, breakdown, pickup, PLAY_MAX } from './music/plays.js'
-import { BREATH_ROLES, BREATH_LEVEL, addLayer, levelsOf } from './music/build.js'
+import { BREATH_ROLES, breathLevel, addLayer, levelsOf } from './music/build.js'
 import { BLOOMS, BLOOM_IDS, BLOOM_PAIRS, BLOOM_KINDS, bloomClue, parseBlooms } from './music/blooms.js'
 import { makePiece, addPiece, parsePieces } from './game/pieces.js'
 import { RECIPES, RECIPE_IDS, parseAtlas, atlasJson } from './music/recipes.js'
@@ -594,7 +594,7 @@ function handleWorldActions(heardSeconds) {
       // Steering into the light: the rhythm holds its breath until the peak.
       const on = acts[o + 1] === 1
       setPeak(d, on)
-      for (const r of HUSH_ROLES) sendPresence(0, on ? 0.4 : 0.1, on ? BREATH_LEVEL : 1, r)
+      for (const r of HUSH_ROLES) sendPresence(0, on ? 0.4 : 0.1, on ? breathLevel(ROLES[r]) : 1, r)
       hushUntil = on ? acts[o + 2] : -1
       if (on && navigator.vibrate) navigator.vibrate(8)
     } else if (type === ACTION_CHOSEN) {
