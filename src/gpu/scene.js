@@ -112,7 +112,7 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
   }
   if (ab > 0.01 && (off & 1u) == 0u) { col = tunnel(col, x, y, laneK, ab); }
   // Horizon glow follows the music.
-  col += u.glow.rgb * exp(-abs(y) * 16.0) * exp(-x * x * 5.0) * (0.05 + 0.2 * u.pulse + 0.06 * u.energy + 0.5 * rush);
+  col += u.glow.rgb * exp(-abs(y) * 16.0) * exp(-x * x * 5.0) * (0.05 + 0.2 * u.pulse + 0.06 * u.energy + 0.5 * rush) * (1.0 - 0.6 * ab);
   return vec4f(col, 1.0 - mirror);
 }
 `
@@ -158,7 +158,8 @@ struct MO {
   o.q = vec3f(vx * u.aspect, (pos.y + l.y * pos.w) * 0.75 - 0.05, w);
   o.k = vec4f(vn.w, piv.w, vp.w, sstep(-0.1, 0.35, Y * select(1.0, -1.0, MIRROR) + select(1.0, -1.0, MIRROR)));
   o.inst = vec4f(ext.w, va, ext.z, pos.z);
-  o.fade = vec2f(misc.y, grow);
+  // New pieces come out of the fog; near ones pass by at full strength.
+  o.fade = vec2f(select(1.0, misc.y, pos.z > 0.5), grow);
   return o;
 }
 @fragment fn fs(v: MO, @builtin(front_facing) front: bool) -> @location(0) vec4f {

@@ -1,5 +1,5 @@
 # Luminous depth: real 3D places, light and reflection
-Milestone: B (visual gate) and E (phone cost)   Status: proposed
+Milestone: B (visual gate) and E (phone cost)   Status: built; visual gate and phone measurement pending
 Director, 2026-12-22: "improve visual style by moving also to three.js if needed"
 
 ## Player experience
@@ -33,7 +33,7 @@ Serves "hear it before you see it" (depth, landmarks) and "restraint" (true dark
 ## Budget (estimates; the phone decides)
 - Triangles: at most 1,500 per mesh, about 100k per frame with reflections.
 - Passes: field, main (4x MSAA on high rungs only), 5 down + 4 up bloom passes from half size, composite.
-- Code: +40 KiB minified.
+- Code: +40 KiB minified (measured: +32.0 KiB).
 
 ## Proof and test
 Mesh tests (finite, unit normals, valid indices, triangle budget), the existing suite, and before/after frames at the same seed and state from a software GPU. Frame times there mean nothing; `?bench=1` on the Poco gives the real ones.
