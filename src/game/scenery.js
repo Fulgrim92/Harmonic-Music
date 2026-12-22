@@ -97,7 +97,7 @@ function spawnRow(s, r, g, z) {
     // Forest: bioluminescent trees on both banks; more and taller as the motif recurs.
     for (let sd = -1; sd <= 1; sd += 2) {
       if (rngNext(rnd) < 0.35 + 0.55 * g) {
-        const sz = (0.32 + 0.3 * g) * (0.75 + 0.5 * rngNext(rnd))
+        const sz = (0.38 + 0.36 * g) * (0.75 + 0.5 * rngNext(rnd))
         scnPush(s, SCN_TREE, sd * (CLEAR_X + 0.15 + rngNext(rnd) * 1.3), -1, z, sz, Math.min(1, g + 0.25 * rngNext(rnd)))
       }
     }
