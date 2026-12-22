@@ -12,19 +12,23 @@
 
 // Per rung: render scale (of device pixels, DPR capped by main.js), scenery
 // thinning (writeScenery), sky detail (1 = everything, with reflections) and
-// antialiasing samples.
+// antialiasing samples. With one sample the composite smooths edges instead
+// (src/gpu/post.js): on the Poco (Adreno 618) four samples cost about 10 ms of a
+// frame, so they are for the very top only.
 export const GFX_RUNGS = [
   { name: 'lowest', scale: 0.38, thin: 2, detail: 0, msaa: 1 },
   { name: 'low', scale: 0.45, thin: 2, detail: 0, msaa: 1 },
   { name: 'low', scale: 0.5, thin: 2, detail: 0, msaa: 1 },
   { name: 'medium', scale: 0.55, thin: 1, detail: 1, msaa: 1 },
   { name: 'medium', scale: 0.6, thin: 1, detail: 1, msaa: 1 },
-  { name: 'high', scale: 0.67, thin: 0, detail: 1, msaa: 4 },
-  { name: 'high', scale: 0.75, thin: 0, detail: 1, msaa: 4 },
+  { name: 'high', scale: 0.67, thin: 0, detail: 1, msaa: 1 },
+  { name: 'high', scale: 0.75, thin: 0, detail: 1, msaa: 1 },
+  { name: 'full', scale: 0.75, thin: 0, detail: 1, msaa: 4 },
 ]
 // ?gfx=0|1|2 pins these rungs (the earlier three levels).
-export const GFX_PINS = [2, 4, 6]
+export const GFX_PINS = [2, 4, 7]
 const GFX_TOP = GFX_RUNGS.length - 1
+export const GFX_PHONE = GFX_TOP - 1 // where a touch device starts the first time
 const WARM_MS = 3000 // ignore the first seconds (shader compile, loading)
 const WINDOW_MS = 2000
 const EARLY_MS = 1000 // a window this long is enough when frames are VERY_SLOW_MS on average
@@ -45,36 +49,32 @@ const FAIL_MS = 10000 // a step down this soon after a step up doubles the wait
 const SPIKE_MS = 250 // tab switches, GC pauses on load: not the renderer
 const SPIKES_IN_A_ROW = 4
 
-// The best rung expected to hold when frames of meanMs were measured on `rung`:
-// the cost follows the number of pixels.
+// Relative cost: the pixels, and what four samples add (Poco, 2026-12-22: 25 to 29 ms against 16).
+const rungCost = (r) => GFX_RUNGS[r].scale ** 2 * (GFX_RUNGS[r].msaa > 1 ? 1.65 : 1)
+
+// The best rung expected to hold when frames of meanMs were measured on `rung`.
 function rungFor(rung, meanMs) {
-  const area = GFX_RUNGS[rung].scale ** 2 * Math.min(1, (GOAL_MS / meanMs) * COST_LEEWAY)
+  const most = rungCost(rung) * Math.min(1, (GOAL_MS / meanMs) * COST_LEEWAY)
   let r = rung - 1
-  while (r > 0 && GFX_RUNGS[r].scale ** 2 > area) r--
+  while (r > 0 && rungCost(r) > most) r--
   return r
 }
 
 // fixed: 0..2 pins a rung (GFX_PINS) and turns the controller off; -1 is automatic.
-// start: the rung an earlier session ended on, or -1.
+// start: the rung an earlier session ended on or a guess for the device, or -1.
 export function createGfx({ fixed = -1, start = -1 } = {}) {
   const pinned = fixed >= 0 && fixed <= GFX_PINS.length - 1
   const known = !pinned && Number.isInteger(start) && start >= 0 && start < GFX_TOP
   return {
     rung: pinned ? GFX_PINS[Math.round(fixed)] : known ? start : GFX_TOP, auto: !pinned,
     elapsed: 0, judgeAfter: WARM_MS, windowMs: 0, frames: 0, slow: 0, calm: 0, spikes: 0,
-    lastShare: 0, reason: pinned ? 'fixed by ?gfx' : known ? 'as last time' : 'start', downs: 0, ups: 0,
+    lastShare: 0, reason: pinned ? 'fixed by ?gfx' : known ? 'start for this device' : 'start', downs: 0, ups: 0,
     lastChange: 0, lastUp: -1e9, upWait: known ? REMEMBERED_WAIT_MS : UP_WAIT_MS,
   }
 }
 
 export function gfxRung(g) {
   return GFX_RUNGS[g.rung]
-}
-
-// Holds the current rung (the bench measures at a fixed rung).
-export function pinGfx(g, reason) {
-  g.auto = false
-  g.reason = reason
 }
 
 // dtMs: the interval since the previous frame. Returns true when the rung changed.

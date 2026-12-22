@@ -42,10 +42,10 @@ fn for_sky(x: f32, y: f32, detail: bool) -> vec3f {
   if (detail && y > 0.1) {
     let sc = vec2f(x, y) * 34.0;
     let ic = floor(sc);
-    let jit = vec2f(h1(ic.x * 1.7 + ic.y * 57.3), h1(ic.x * 41.9 + ic.y * 2.3));
-    let sp = fract(sc) - 0.15 - 0.7 * jit;
-    let sr = fract(jit.x * 17.0 + jit.y * 5.0);
-    col += moonC * step(0.62, sr) * exp(-dot(sp, sp) * 700.0) * (0.1 + 1.2 * pow(fract(sr * 9.0), 6.0)) * (0.7 + 0.3 * sin(u.time * 1.3 + sr * 900.0)) * sstep(0.1, 0.35, y) * sstep(0.05, 0.08, md);
+    let rn = rand4(ic);
+    let sp = fract(sc) - 0.15 - 0.7 * rn.xy;
+    let sr = rn.z;
+    col += moonC * step(0.62, sr) * exp(-dot(sp, sp) * 700.0) * (0.1 + 1.2 * p3(rn.w * rn.w)) * (0.7 + 0.3 * sin(u.time * 1.3 + sr * 900.0)) * sstep(0.1, 0.35, y) * sstep(0.05, 0.08, md);
   }
   // Tree lines, paler with distance, with mist lying between them.
   let hf = 0.055 + 0.06 * for_line(x, 3.0, false);
@@ -68,7 +68,7 @@ fn for_landmark(col: vec3f, x: f32, y: f32) -> vec3f {
   d = max(d, split * tw - abs(abs(tx / tw - 0.45) - 0.27) * tw * 1.6 - 0.0005);
   // Crown: a wide umbrella with a ragged top and hanging strands.
   let rag = 0.02 * n1(x * 34.0 + 2.0) + 0.012 * n1(x * 95.0 + 5.0);
-  let strand = 0.035 * pow(n1(x * 130.0 + 9.0), 3.0);
+  let strand = 0.035 * p3(n1(x * 130.0 + 9.0));
   // A broad dome over a clear trunk, so it reads as a tree and not as a hill.
   let x2 = x * x;
   let crown = max(ty - (0.43 - 1000.0 * x2 * x2 - rag), (0.335 - 3.0 * x2 - strand) - ty);
@@ -83,11 +83,12 @@ fn for_landmark(col: vec3f, x: f32, y: f32) -> vec3f {
   // Light runs up the trunk and gathers in the crown.
   let run = 0.5 + 0.5 * sin(ty * 60.0 - u.time * 1.5);
   c += u.glow.rgb * (0.7 * exp(-tx * 420.0) * sstep(0.27, 0.1, ty) + 0.3 * exp(-abs(tx - tw * 0.93) * 260.0) * sstep(0.27, 0.2, ty)) * (0.2 + 0.4 * run + 0.6 * u.pulse);
-  let cell = vec2f(x * 80.0, ty * 80.0 + 0.5 * h1(floor(x * 80.0)));
+  let cell = vec2f(x * 80.0, ty * 80.0 + 0.5 * rand4(vec2f(floor(x * 80.0), 0.0)).x);
   let ic = floor(cell);
-  let r = h1(ic.x * 3.1 + ic.y * 47.7);
-  let q = fract(cell) - 0.3 - 0.4 * vec2f(h1(ic.y + ic.x * 9.0), fract(r * 13.0));
-  c += mix(u.glow.rgb, vec3f(0.35, 0.45, 1.0), fract(r * 29.0)) * step(0.72, r) * exp(-dot(q, q) * 45.0) * sstep(0.0, -0.015, crown) * (0.5 + 0.9 * u.pulse);
+  let rn = rand4(ic);
+  let r = rn.x;
+  let q = fract(cell) - 0.3 - 0.4 * rn.yz;
+  c += mix(u.glow.rgb, vec3f(0.35, 0.45, 1.0), rn.w) * step(0.72, r) * exp(-dot(q, q) * 45.0) * sstep(0.0, -0.015, crown) * (0.5 + 0.9 * u.pulse);
   return mix(col + halo, c, k);
 }
 fn for_ground(g: Ground) -> vec4f {
@@ -104,17 +105,18 @@ fn for_ground(g: Ground) -> vec4f {
   // Spores: sparse points of light in the moss, waking with the world.
   if (detail) {
     let cell = vec2f(g.X * 7.0, g.Z * 95.0);
-    let r = h2(floor(cell));
-    let q = fract(cell) - vec2f(0.3 + 0.4 * r, 0.5);
+    let rn = rand4(floor(cell));
+    let r = rn.x;
+    let q = fract(cell) - vec2f(0.3 + 0.4 * rn.y, 0.5);
     let tw = 0.5 + 0.5 * sin(u.time * 1.4 + r * 700.0);
-    land += mix(u.glow.rgb, vec3f(0.3, 0.45, 1.0), fract(r * 31.0)) * step(0.86, r) * exp(-dot(q, q) * 90.0) * (0.15 + 0.7 * tw * tw + 0.8 * u.pulse) * g.near * sstep(0.2, 0.6, u.fx.x);
+    land += mix(u.glow.rgb, vec3f(0.3, 0.45, 1.0), rn.z) * step(0.86, r) * exp(-dot(q, q) * 90.0) * (0.15 + 0.7 * tw * tw + 0.8 * u.pulse) * g.near * sstep(0.2, 0.6, u.fx.x);
   }
   // Water: the sky upside down, drawn out by ripples, with lines of light in the current.
   let rip = 0.012 * sin(g.Z * 160.0 + u.time * 1.6 + g.X * 5.0) + 0.008 * sin(g.Z * 310.0 - u.time * 1.1 - g.X * 9.0);
   var wat = vec3f(0.0);
   if (water > 0.0) { wat = for_sky(g.x + rip * 0.6, abs(-g.y + rip * g.near) + 0.002, false) * 0.55; }
   let along = g.Z * 26.0 + u.time * 0.5;
-  let flow = pow(0.5 + 0.5 * sin(off * 26.0 + 2.2 * sin(along) + sin(along * 2.3 + off * 6.0)), 14.0);
+  let flow = p14(0.5 + 0.5 * sin(off * 26.0 + 2.2 * sin(along) + sin(along * 2.3 + off * 6.0)));
   wat += u.glow.rgb * flow * (0.05 + 0.16 * u.pulse) * g.near * (0.4 + 0.6 * sin(along * 0.7) * sin(along * 0.7));
   let edge = exp(-abs(rd) * 26.0);
   let c = mix(land, wat, water) + u.glow.rgb * edge * (0.14 + 0.3 * u.pulse) * (0.25 + 0.75 * g.near) * (0.5 + 0.5 * u.fx.x);
