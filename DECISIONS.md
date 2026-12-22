@@ -827,3 +827,19 @@ Details: [review packet](docs/reviews/2026-12-22-phone-speed.md), [design card](
 **Measured (desktop):** 372 tests; 277,228 bytes minified (270.73 KiB), 8% over 250 KiB.
 
 **Unverified:** every phone speed; whether 60 feels as good as 120. **Fixed:** the bench could not be started on a phone.
+
+## 2026-12-22 — Phone speed, second pass
+
+Details: [review packet](docs/reviews/2026-12-22-phone-speed.md) (second pass).
+
+**Director:** sent the bench table from the phone.
+
+**Decisions**
+
+- Four-sample antialiasing only on the very top rung; edge smoothing in the composite everywhere else. It cost about 10 of 25 to 29 ms.
+- Shader noise reads a baked table. The shapes of hills, clouds and stars change once; they were already different from GPU to GPU.
+- Reflections stay: on the phone they cost almost nothing.
+
+**Measured (phone, before this pass):** 24.7 to 28.8 ms GPU per picture with everything on, 16.0 without four samples.
+
+**Unverified:** the phone after this pass.

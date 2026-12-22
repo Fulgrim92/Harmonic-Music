@@ -13,7 +13,7 @@
 
 import { HORIZON_CLIP_Y } from '../game/world.js'
 import { SCN_FLOATS, SCN_DUST, SCN_FIREFLY } from '../game/scenery.js'
-import { bakeNoise, toHalfArray, NOISE_SIZE } from './noisetex.js'
+import { bakeNoise, bakeLattice, toHalfArray, NOISE_SIZE, LATTICE_SIZE } from './noisetex.js'
 import { SKY_FLOATS } from './common.js'
 import { MESH_BYTES, packMeshes } from './meshkit.js'
 import { REALM_ART, SKY_WGSL, meshWgsl } from './scene.js'
@@ -79,7 +79,7 @@ export async function createRenderer(canvas) {
   const modules = { sky: shader(SKY_WGSL), air: shader(AIR_WGSL), sprite: shader(SPRITE_WGSL), meshes: REALM_ART.map((a) => shader(meshWgsl(a))) }
   const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT
   const plainBgl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: {} }] })
-  const skyBgl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: {} }, { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: {} }, { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: {} }] })
+  const skyBgl = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: VF, buffer: {} }, { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: {} }, { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: {} }, { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: {} }, { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: {} }] })
   const pipeLayout = (l) => device.createPipelineLayout({ bindGroupLayouts: [l] })
   const vec4s = (first, n) => Array.from({ length: n }, (_, k) => ({ shaderLocation: first + k, offset: k * 16, format: 'float32x4' }))
   const layouts = {
@@ -125,6 +125,9 @@ export async function createRenderer(canvas) {
   // Baked noise, computed once (r16float: filterable, precise enough for the contour lines).
   const noiseTex = device.createTexture({ size: [NOISE_SIZE, NOISE_SIZE], format: 'r16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST })
   device.queue.writeTexture({ texture: noiseTex }, toHalfArray(bakeNoise(1)), { bytesPerRow: NOISE_SIZE * 2 }, [NOISE_SIZE, NOISE_SIZE])
+  const latticeTex = device.createTexture({ size: [LATTICE_SIZE, LATTICE_SIZE], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST })
+  // Seed 48 keeps Genesis' hills low in front of the sun.
+  device.queue.writeTexture({ texture: latticeTex }, bakeLattice(48), { bytesPerRow: LATTICE_SIZE * 4 }, [LATTICE_SIZE, LATTICE_SIZE])
   const repeatSamp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' })
   const clampSamp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
   const uniform = (floats) => device.createBuffer({ size: floats * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
@@ -157,7 +160,7 @@ export async function createRenderer(canvas) {
     sets: { 1: null, 4: set4 }, samples: 4, mirror: true,
     field, bloomFirst, bloomDown, bloomUp, composite,
     skyUniforms, spriteUniforms, postUniforms: uniform(POST_FLOATS), postData: new Float32Array(POST_FLOATS),
-    skyBgl, clampSamp,
+    skyBgl, clampSamp, repeatSamp, lattice: latticeTex.createView(),
     instances: vertex(MAX_SPRITES * SPRITE_FLOATS), starInstances: vertex(MAX_STARS * SPRITE_FLOATS), sceneryInstances: vertex(MAX_SCENERY * SCN_FLOATS),
     spriteGlobals: new Float32Array([1, 0, HORIZON_CLIP_Y, 0]),
     // Scenery sorted by mesh for drawing: per-mesh counts and first instances.
@@ -205,7 +208,7 @@ function resizeTargets(r, w, h, samples) {
   r.depthAtt.view = target([w, h], 'depth24plus', samples, false)
   const fieldView = target([Math.max(8, Math.ceil(w / 4)), Math.max(8, Math.ceil(h * 0.34))], 'rg16float')
   r.fieldPass.att.view = fieldView
-  r.skyBind = d.createBindGroup({ layout: r.skyBgl, entries: [{ binding: 0, resource: { buffer: r.skyUniforms } }, { binding: 1, resource: fieldView }, { binding: 2, resource: r.clampSamp }] })
+  r.skyBind = d.createBindGroup({ layout: r.skyBgl, entries: [{ binding: 0, resource: { buffer: r.skyUniforms } }, { binding: 1, resource: fieldView }, { binding: 2, resource: r.clampSamp }, { binding: 3, resource: r.lattice }, { binding: 4, resource: r.repeatSamp }] })
   const steps = []
   for (let k = 0; k < BLOOM_LEVELS; k++) steps.push(target([Math.max(1, w >> (k + 1)), Math.max(1, h >> (k + 1))], r.hdr))
   r.downPasses = steps.map((view) => ({ colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store' }] }))
@@ -291,6 +294,7 @@ export function drawFrame(r, skyData, sceneryData, sceneryCount, instanceData, c
   pd[8] = 0.55 // bloom
   pd[9] = 1 // exposure
   pd[10] = 0.012 // grain
+  pd[11] = samples === 1 ? 1 : 0 // edge smoothing in place of antialiasing
   q.writeBuffer(r.postUniforms, 0, pd)
   if (sceneryCount > 0) {
     sortScenery(r, sceneryData, sceneryCount)

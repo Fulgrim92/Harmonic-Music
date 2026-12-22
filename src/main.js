@@ -16,9 +16,9 @@ import { createRenderer, drawFrame, MAX_SPRITES, SPRITE_FLOATS, MAX_SCENERY, GRA
 import { SKY_FLOATS } from './gpu/common.js'
 import { LOOKS, graceColour } from './game/looks.js'
 import { createScenery, updateScenery, writeScenery, SCN_FLOATS, REALMS } from './game/scenery.js'
-import { createGfx, updateGfx, gfxRung, pinGfx, GFX_RUNGS } from './game/quality.js'
+import { createGfx, updateGfx, gfxRung, GFX_RUNGS, GFX_PHONE } from './game/quality.js'
 import { createPacer, paceFrame } from './game/pacer.js'
-import { createBench, updateBench, benchOff, benchLines, parseOff, OFF_NAMES, OFF_SCENERY, OFF_STARS, OFF_BEINGS, OFF_GRADE, OFF_MIRROR, OFF_SMOOTH } from './game/bench.js'
+import { createBench, updateBench, benchOff, benchFull, benchAuto, benchLines, parseOff, OFF_NAMES, OFF_SCENERY, OFF_STARS, OFF_BEINGS, OFF_GRADE, OFF_MIRROR, OFF_SMOOTH } from './game/bench.js'
 import { createAwakening, updateAwakening, awakeStage, AWAKE_STAGES } from './game/awakening.js'
 import { createStarfield, updateStarfield, writeStars } from './game/starfield.js'
 import { createSynesthesia, updateSynesthesia } from './game/synesthesia.js'
@@ -129,9 +129,10 @@ const look = Float32Array.from(LOOKS.lumen)
 const lookTarget = Float32Array.from(LOOKS.lumen)
 const skyData = new Float32Array(SKY_FLOATS)
 // Graphics rung: automatic from measured frames, starting where this device
-// ended last time, or ?gfx=0|1|2. The bench always measures the full picture.
-const GFX_KEY = 'qualia.gfx'
-const gfx = createGfx({ fixed: PARAMS.has('gfx') ? Number(PARAMS.get('gfx')) : -1, start: PARAMS.get('bench') === '1' ? -1 : loadGfxRung() })
+// ended last time (a touch device one below the top), or ?gfx=0|1|2. The bench
+// always measures the same rung.
+const GFX_KEY = 'qualia.gfxRung'
+const gfx = createGfx({ fixed: PARAMS.has('gfx') ? Number(PARAMS.get('gfx')) : -1, start: PARAMS.get('bench') === '1' ? GFX_PHONE : loadGfxRung() })
 // Feature switches (?off=field,place,scenery,stars,beings,grade,mirror,smooth) and the
 // feature benchmark (?bench=1), design card docs/design-cards/lean-colour.md.
 const OFF_FIXED = parseOff(PARAMS.get('off'))
@@ -139,6 +140,7 @@ const bench = PARAMS.get('bench') === '1' ? createBench() : null
 // About 60 pictures a second also on faster screens; ?fps=max draws every refresh.
 const pacer = createPacer({ off: PARAMS.get('fps') === 'max' || bench !== null })
 let gpuSeq = 0
+let scriptMs = 0 // the last frame's own script time, measured for the bench only
 let leanNow = 0
 let peakNow = 0
 let menuNow = 1 // the menu shows the world awake; it falls asleep when play begins
@@ -431,7 +433,8 @@ async function initGpu() {
 function loadGfxRung() {
   try {
     const v = localStorage.getItem(GFX_KEY)
-    return v === null ? -1 : Number(v)
+    if (v !== null) return Number(v)
+    return matchMedia('(pointer: coarse)').matches ? GFX_PHONE : -1
   } catch {
     return -1
   }
@@ -1057,6 +1060,13 @@ function buildAuditionControls() {
 function frame(t) {
   requestAnimationFrame(frame)
   if (!paceFrame(pacer, t)) return
+  if (bench === null) { drawPicture(t); return }
+  const from = performance.now()
+  drawPicture(t)
+  scriptMs = performance.now() - from
+}
+
+function drawPicture(t) {
   if (lastFrameT > 0) {
     const dt = t - lastFrameT
     frameMs[frameHead] = dt
@@ -1069,14 +1079,14 @@ function frame(t) {
   let count = 0
   if (audio !== null && world !== null && audio.ctx.state === 'running') {
     if (!sceneHidden) {
-      if (updateGfx(gfx, frameDt)) saveGfxRung()
-      if (bench !== null && !bench.done && gpu !== null) {
-        if (gfx.auto) pinGfx(gfx, 'held for the bench')
+      if ((bench === null || benchAuto(bench)) && updateGfx(gfx, frameDt)) saveGfxRung()
+      // The bench waits for the recorded instruments: loading them takes time of its own.
+      if (bench !== null && !bench.done && gpu !== null && sampleStatus.state !== 'loading') {
         const tm = gpu.timing
         if (tm !== null) tm.enabled = true
         const fresh = tm !== null && tm.seq !== gpuSeq
         if (fresh) gpuSeq = tm.seq
-        if (updateBench(bench, frameDt, fresh ? tm.fieldMs : -1, fresh ? tm.mainMs : -1) && tm !== null) tm.enabled = false
+        if (updateBench(bench, frameDt, fresh ? tm.fieldMs : -1, fresh ? tm.mainMs : -1, scriptMs) && tm !== null) tm.enabled = false
       }
     }
     const a = audio
@@ -1235,7 +1245,7 @@ function frame(t) {
     const peakTo = info !== null && info.peak ? 1 - 0.75 * progress : 0
     peakNow += (peakTo - peakNow) * (1 - Math.exp(-Math.min(0.1, frameDt / 1000) * (peakTo > peakNow ? 5 : 1.2)))
     skyData[43] = peakNow
-    gpu.samples = (off & OFF_SMOOTH) === 0 ? rung.msaa : 1
+    gpu.samples = bench !== null && benchFull(bench) ? 4 : (off & OFF_SMOOTH) === 0 ? rung.msaa : 1
     gpu.mirror = (off & OFF_MIRROR) === 0
     let grade = null
     // A milestone flashes the picture briefly, on its frame.
