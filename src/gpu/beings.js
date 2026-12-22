@@ -24,6 +24,8 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f, @location(1) co
   o.uv = c * 1.6;
   o.col = col;
   o.misc = misc;
+  // Only the style gates use the last field; the others get their size in it.
+  if (misc.x < 10.5 || misc.x > 11.5) { o.misc.w = pos.w; }
   return o;
 }
 
@@ -133,13 +135,38 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f, @location(1) co
     // A waiting orchestra section: a soft core in a double ring that breathes
     // in as its cue nears (misc.y = how near).
     a = 0.8 * exp(-r * r * 26.0) + 0.1 * exp(-r * 3.0) + (ringLine(r, 0.8, 0.03) + 0.15 * exp(-abs(r - 0.8) * 9.0)) * (0.5 + 0.5 * v.misc.y) + 0.6 * ringLine(r, 1.15, 0.025) * v.misc.y;
+  } else if (k == 14) {
+    // The light of a full ring: a risen sun with long turning rays, and rings
+    // of light that keep arriving in its middle. It invites; nothing else looks like it.
+    let an = atan2(uv.y, uv.x);
+    let come = 1.0 - fract(t * 0.35);
+    let rays = pow(0.5 + 0.5 * cos(an * 12.0 + t * 0.25), 6.0) * 0.6 + pow(0.5 + 0.5 * cos(an * 7.0 - t * 0.17), 14.0);
+    a = 1.9 * exp(-pow(r / 0.17, 4.0)) + 0.5 * exp(-r * 5.0) + 0.55 * rays * exp(-r * 2.6) * sstep(0.12, 0.3, r);
+    a += 0.55 * ringLine(r, 0.46, 0.012) + 0.6 * ringLine(r, 0.3 + 0.95 * come, 0.018) * (1.0 - come) * sstep(1.0, 0.85, come) * 2.0;
+  } else if (k == 15) {
+    // A segment of the turn's ring: a glass bar along the ring (misc.z = its
+    // angle), a dark outline until it fills with light (misc.y).
+    let on = v.misc.y;
+    let c = cos(v.misc.z);
+    let s = sin(v.misc.z) * select(1.0, -1.0, MIRROR);
+    let p = vec2f(abs(uv.x * c - uv.y * s), uv.x * s + uv.y * c) * (0.09 + 0.07 * on);
+    let q = max(p - vec2f(0.1, 0.0), vec2f(0.0));
+    let d = length(vec2f(q.x, p.y));
+    a = ringLine(d, 0.022, 0.006) * (0.55 + 0.5 * on) + on * (1.25 * exp(-d * d * 7000.0) + 0.2 * exp(-d * 38.0));
   } else {
     // A star the player made: a point with a faint cross; while flying, a comet.
     let cross = exp(-abs(uv.x) * 30.0) * exp(-abs(uv.y) * 3.0) + exp(-abs(uv.y) * 30.0) * exp(-abs(uv.x) * 3.0);
     a = exp(-r * r * 70.0) * 1.4 + 0.1 * exp(-r * 4.0) + 0.3 * cross * (1.0 - v.misc.y) + v.misc.y * 0.6 * exp(-r * r * 3.0);
   }
+  if (k < 3) {
+    // A chosen being opens and passes: its body thins to an outline, so it never whites out the view.
+    let open = sstep(0.22, 0.42, v.misc.w);
+    var line = ringLine(r, 0.75, 0.02);
+    if (k == 1) { line = ringLine(abs(uv.x) / 0.52 + abs(uv.y) / 0.86, 0.98, 0.03); }
+    a = mix(a, a * 0.08 + line * 0.5, open);
+  }
   // Highlight: the being the conductor is reaching for (or a held conductor).
-  if (k != 9 && k != 10) { a += v.misc.y * 0.6 * ringLine(r, 1.15 + 0.04 * sin(t * 6.0), 0.028); }
+  if (k != 9 && k != 10 && k != 15) { a += v.misc.y * 0.6 * ringLine(r, 1.15 + 0.04 * sin(t * 6.0), 0.028); }
   a *= sstep(1.6, 1.25, r);
   // Linear light: cores well above white, so only they bloom; the hottest part whitens.
   let tint = pow(v.col.rgb, vec3f(2.0));

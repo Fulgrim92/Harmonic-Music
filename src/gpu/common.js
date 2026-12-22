@@ -13,7 +13,7 @@ export const SKY_FLOATS = 44
 // and the horizon's sideways lean in clip units; c0..c2: the sounding chord's
 // colours, abstraction in c0.w (src/game/synesthesia.js), the streak in c1.w, the
 // player's x in c2.w; pl: the conductor's position on the player plane (x, y),
-// its light 0..1, reserved.
+// its light 0..1, and the turn's peak 0..1 in w.
 export const U_WGSL = /* wgsl */ `
 struct U { time: f32, pulse: f32, aspect: f32, energy: f32, top: vec4f, glow: vec4f, ground: vec4f, rw: vec4f, lm: vec4f, fx: vec4f, c0: vec4f, c1: vec4f, c2: vec4f, pl: vec4f }
 @group(0) @binding(0) var<uniform> u: U;

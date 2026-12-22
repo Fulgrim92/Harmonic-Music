@@ -24,7 +24,7 @@ struct Mat { p: vec3f, n: vec3f, v: vec3f, q: vec3f, ao: f32, glow: f32, part: f
 // Light from the horizon (things are backlit), the sky, and the player's own light.
 fn lit(m: Mat, albedo: vec3f, rough: f32) -> vec3f {
   let sun = normalize(vec3f(0.12, 0.3, 1.0));
-  let sunC = u.glow.rgb * (1.6 + 1.0 * u.pulse) * (0.35 + 0.65 * u.fx.x);
+  let sunC = (u.glow.rgb * (1.6 + 1.0 * u.pulse) + vec3f(1.6, 1.1, 0.5) * u.pl.w) * (0.35 + 0.65 * u.fx.x);
   let shine = mix(120.0, 6.0, rough);
   var c = albedo * (sunC * max(dot(m.n, sun), 0.0) + (u.top.rgb * 1.5 + u.glow.rgb * 0.15) * (0.5 + 0.5 * m.n.y));
   c += sunC * pow(max(dot(m.n, normalize(sun + m.v)), 0.0), shine) * (1.0 - rough) * 0.6;
@@ -111,6 +111,15 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
     col += u.glow.rgb * rush * pow(n1(atan2(y + 0.02, x) * 60.0 + u.time * 0.3), 6.0) * exp(-length(vec2f(x, y)) * 1.5);
   }
   if (ab > 0.01 && (off & 1u) == 0u) { col = tunnel(col, x, y, laneK, ab); }
+  // The peak: the horizon opens, and long gold rays turn slowly over the whole sky.
+  let peak = u.pl.w;
+  if (peak > 0.003) {
+    let an = atan2(y, x);
+    let r = length(vec2f(x, y));
+    let rays = pow(n1((an + u.time * 0.05) * 9.0), 2.0) * 0.7 + pow(n1((an - u.time * 0.03) * 21.0 + 40.0), 3.0) * 0.5;
+    let gold = mix(vec3f(1.0, 0.62, 0.22), u.glow.rgb, 0.35);
+    col += gold * peak * (rays * exp(-r * 2.2) * select(0.35, 1.0, y >= 0.0) * (0.5 + 0.3 * u.pulse) * (1.0 - 0.75 * laneK) + 0.28 * exp(-r * 11.0));
+  }
   // Horizon glow follows the music.
   col += u.glow.rgb * exp(-abs(y) * 16.0) * exp(-x * x * 5.0) * (0.05 + 0.2 * u.pulse + 0.06 * u.energy + 0.5 * rush) * (1.0 - 0.6 * ab);
   return vec4f(col, 1.0 - mirror);
@@ -143,6 +152,9 @@ struct MO {
     let s = sin(a);
     l = vec3f(c * l.x + s * l.z, l.y, c * l.z - s * l.x);
     n = vec3f(c * n.x + s * n.z, n.y, c * n.z - s * n.x);
+    // Far to the side, the wide view would stretch things: hold their proportions.
+    let wc = 0.9 + 6.0 * max(pos.z, 0.0);
+    sx *= wc / length(vec2f(wc, pos.x * 0.85 * u.aspect));
   }
   let w = 0.9 + 6.0 * pos.z + l.z * pos.w * 0.75;
   var Y = pos.y + l.y * pos.w;

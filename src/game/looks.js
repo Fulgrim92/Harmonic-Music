@@ -5,3 +5,15 @@ export const LOOKS = {
   river: [0.01, 0.045, 0.065, 0.25, 0.95, 0.7, 0.006, 0.026, 0.024, 0.95, 0.6, 0.3, 0.4, 0.95, 0.85, 0.85, 1, 0.6, 0.7, 0.8, 1, 0.5, 1, 0.8, 0.9, 1, 0.95],
   vault: [0.05, 0.035, 0.19, 0.5, 0.46, 1.0, 0.03, 0.022, 0.075, 1, 0.55, 0.35, 0.7, 0.75, 1, 1, 0.9, 1, 0.95, 0.8, 0.5, 0.85, 0.8, 1, 1, 0.95, 1],
 }
+
+// Chord colours come from the circle of fifths as pure hues. This leans them
+// toward colours of light: yellow to gold, red to rose, green to jade. In place,
+// linear, at o..o+2; the order of the hues stays.
+export function graceColour(c, o) {
+  const r = c[o]
+  const g = c[o + 1]
+  const b = c[o + 2]
+  const low = 1 - Math.min(1, b)
+  c[o + 1] = g * (1 - 0.34 * Math.min(1, r, g) * low) + 0.1 * r * (1 - Math.min(1, g))
+  c[o + 2] = b + (0.34 * Math.max(0, r - g) + 0.42 * Math.max(0, g - r) + 0.05) * low
+}

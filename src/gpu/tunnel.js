@@ -44,10 +44,12 @@ fn nt(p: vec2f) -> f32 { return textureSampleLevel(noiseTex, noiseSamp, p / 32.0
 // Part of the sky shader, which declares fieldTex and fieldSamp.
 export const TUNNEL_WGSL = /* wgsl */ `
 const TUNNEL_FACES = 6.0;
-// A veil: a bright fold where the flow crosses mid, with a soft body beside it.
-fn veil(f: f32, mid: f32, crisp: f32) -> f32 {
-  let d = abs(f - mid);
-  return exp(-d * d * 1800.0) * 0.36 * crisp + exp(-d * mix(9.0, 20.0, crisp)) * mix(0.42, 0.34, crisp) + exp(-d * 6.0) * 0.03;
+// Silk: fibres of light running along the flight, gathered where the flow f is
+// high. as1 holds them to the wall, so they sway but never close into loops.
+fn silk(f: f32, as1: f32, n: f32, fine: f32) -> f32 {
+  let body = sstep(0.42, 0.9, f);
+  let fibre = pow(0.5 + 0.5 * cos((as1 * n + f * 2.2) * 6.2831853), 10.0);
+  return body * (0.3 + fine * 1.1 * fibre) + 0.03 * f;
 }
 // Lays the tunnel over base. x, y: screen heights from the vanishing point; laneK:
 // 1 where the beings arrive and must stand out; ab: abstraction 0..1. At low
@@ -72,28 +74,29 @@ fn tunnel(base: vec3f, x: f32, y: f32, laneK: f32, ab: f32) -> vec3f {
   let bend = (vec2f(ph, h2(pane + vec2f(7.0, 3.0))) - 0.5) * 0.3 * glass;
   let zb = max(z * (1.0 + bend.y * 0.6), 0.0);
   let fg = textureSampleLevel(fieldTex, fieldSamp, vec2f(as1 * 0.96 + bend.x, zb / (zb + 1.0)), 0.0).rg;
-  // The veils, one per tone of the chord; the third glows where the others meet.
-  let v0 = veil(fg.x, 0.46, glass);
-  let v1 = veil(fg.y, 0.5, glass);
-  let v2 = veil(fg.x - fg.y, 0.06, glass) * 0.8;
+  // The silk, one per tone of the chord; the third shows between the others.
+  let fine = glass * exp(-z * 0.5);
+  let v0 = silk(fg.x, as1, 5.0, fine);
+  let v1 = silk(fg.y, as1, 7.0, fine);
+  let v2 = silk(1.05 - 0.55 * (fg.x + fg.y), as1, 4.0, fine) * 0.7;
   // Deeper than the chord's display colours, so the bright folds keep their hue.
   let k0 = u.c0.rgb * u.c0.rgb;
   let k1 = u.c1.rgb * u.c1.rgb;
   let k2 = u.c2.rgb * u.c2.rgb;
-  let silk = k0 * v0 + k1 * v1 + k2 * v2;
+  let cloth = k0 * v0 + k1 * v1 + k2 * v2;
   let fog = exp(-z * 0.2);
   let flow = u.c1.w;
   let calm = 1.0 - 0.72 * laneK;
   // Low abstraction: aurora in the upper air. High: all around.
   let air = mix(sstep(0.06, 0.4, y), 1.0, glass);
-  var light = silk * mix(0.2, 0.38 + 0.2 * u.pulse, glass) * mix(1.0, sstep(0.1, 0.8, z), 0.6 * glass) * fog * air * calm;
+  var light = cloth * mix(0.32, 0.38 + 0.2 * u.pulse, glass) * mix(1.0, sstep(0.1, 0.8, z), 0.6 * glass) * fog * air * calm;
   if (glass > 0.001) {
     let tint = mix(mix(k0, k1, ph), k2, 0.35 * as1);
     // Dark glass: a faint body colour, a sheen across each pane, and single
     // panes that take the music's onsets.
     let chosen = sstep(0.72, 1.0, h2(pane + vec2f(3.0, 11.0)));
     let sheen = sstep(-0.55, 0.6, fp.x * (ph - 0.3) * 1.6 + fp.y * 0.8);
-    var wall = (u.top.rgb * 0.5 + tint * 0.25) * (0.03 + 0.1 * sheen);
+    var wall = (u.top.rgb + tint * 0.1) * (0.08 + 0.3 * sheen);
     // A lit pane glows from its rim inward, never as a flat tile.
     let rim = max(abs(fp.x), abs(fp.y)) * 2.0;
     wall += tint * chosen * (0.04 + 0.4 * u.pulse) * (0.12 + 0.88 * rim * rim * rim) * (0.3 + 0.7 * sheen);
