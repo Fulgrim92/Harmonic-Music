@@ -61,7 +61,8 @@ export function toStored(src, from, to) {
 }
 
 // onProgress({ loaded, total, name }); resolves to the number of instruments installed (0 if no pack).
-export async function loadSamplePack(ctx, port, baseUrl, onProgress) {
+// `only`: a Set of patch ids, to load just what a piece uses (the audio export).
+export async function loadSamplePack(ctx, port, baseUrl, onProgress, only = null) {
   let manifest
   try {
     const res = await fetch(baseUrl + 'manifest.json', { cache: 'force-cache' })
@@ -70,8 +71,10 @@ export async function loadSamplePack(ctx, port, baseUrl, onProgress) {
   } catch {
     return 0
   }
-  const entries = Object.entries(manifest.instruments).filter(([name, inst]) => PATCHES.includes(name) && !inst.alias)
-  const aliases = Object.entries(manifest.instruments).filter(([name, inst]) => PATCHES.includes(name) && inst.alias)
+  const wanted = (name) => PATCHES.includes(name) && (only === null || only.has(PATCHES.indexOf(name)))
+  const aliases = Object.entries(manifest.instruments).filter(([name, inst]) => inst.alias && wanted(name))
+  // An alias plays another instrument's recordings, so those count as wanted too.
+  const entries = Object.entries(manifest.instruments).filter(([name, inst]) => PATCHES.includes(name) && !inst.alias && (wanted(name) || aliases.some(([, a]) => a.alias === name)))
   let loaded = 0
   for (const [name, inst] of entries) {
     try {

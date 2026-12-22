@@ -32,7 +32,24 @@ body { touch-action: none; user-select: none; -webkit-user-select: none; }
 #atlas h2:not(:first-child) { margin-top: 16px; }
 #atlas p { margin: 6px 0; }
 #atlas button { display: block; width: 100%; min-height: 44px; margin: 6px 0; padding: 8px 12px; text-align: left; font-size: 13px; border-radius: 10px; border: 1px solid #ffffff2c; background: #ffffff0c; color: inherit; }
-#atlas p.clue { opacity: 0.6; font-style: italic; }
+#atlas p.clue { opacity: 0.75; font-style: italic; }
+#atlas .peaks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; }
+#atlas .peaks > b { font-size: 12px; font-weight: 500; opacity: 0.7; }
+#atlas .peak { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; min-height: 68px; margin: 0; padding: 8px 2px; text-align: center; border-style: dashed; background: none; }
+#atlas .peak.gate { opacity: 0.5; }
+#atlas .peak.clue .shapes { opacity: 0.45; }
+#atlas .peak.found { border: 1px solid #ffd9a880; background: radial-gradient(circle at 50% 30%, #ffc98a4d, #ffb98a12 75%); color: #fff6ea; }
+#atlas .peak.on { border-color: #fff2dd; }
+#atlas .shapes { display: flex; gap: 7px; }
+#atlas .shapes i { width: 13px; height: 13px; background: #ffa559; border-radius: 50%; }
+#atlas .shapes .texture { background: #a6d8ff; border-radius: 0; clip-path: polygon(50% 0, 88% 50%, 50% 100%, 12% 50%); }
+#atlas .shapes .ornament { background: #fff3b8; border-radius: 0; clip-path: polygon(50% 0, 60% 40%, 100% 50%, 60% 60%, 50% 100%, 40% 60%, 0 50%, 40% 40%); }
+#atlas .piece { display: grid; grid-template-columns: 1fr auto; gap: 0 6px; }
+#atlas .send { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 0 6px; }
+#atlas .send button { text-align: center; font-variant-numeric: tabular-nums; }
+#atlas .send[hidden] { display: none; }
+#atlas .said { grid-column: 1 / -1; margin: 0; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+#atlas .said:empty { display: none; }
 #title { position: absolute; top: 15dvh; left: 0; right: 0; margin: 0; font-size: clamp(40px, 13vw, 76px); font-weight: 200; letter-spacing: 0.26em; padding-left: 0.26em; color: #fff6ea; text-shadow: 0 0 30px #ffc79a99, 0 2px 14px #00000080; }
 #menu { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
 #menu button { font-size: 13px; padding: 9px 12px; border: 0; background: none; color: #f0ecffd9; text-shadow: 0 1px 6px #000; text-decoration: underline; text-decoration-color: #ffffff40; text-underline-offset: 5px; }

@@ -809,3 +809,21 @@ Details: [review packet](docs/reviews/2026-12-22-the-turn.md) (third pass), [des
 **Measured (desktop):** 350 tests; audio check on Lumen 227 pass, 3 warn, 0 fail; 368,311 bytes minified.
 
 **Unverified:** everything on a real phone; listening, comfort, the look.
+
+## 2026-12-22 — A collection to finish, a piece to send
+
+Details: [design card](docs/design-cards/collection-and-sharing.md), [review packet](docs/reviews/2026-12-22-collection-and-sharing.md).
+
+**Director:** "Do all", to the list that held "a collection of the nine secret peaks that shows which ones you still have to find, and a way to share a piece you made".
+
+**Decisions**
+
+- No server: a link carries the seed and the choices behind the `#`; the friend's game composes the same notes. A fingerprint tells when a later version composes differently.
+- An audio file is rendered on the phone by the worklet's own source in a Worker, so the engine is not bundled twice.
+- Twelve pieces as before, but the newest piece of each found peak never makes room.
+- The player's mood is recorded in hundredths, one byte in a link. Pieces kept before replay and share exactly.
+- Listening never adds to the discoveries; it could before, from a piece's own phrases.
+
+**Measured (desktop):** 368 tests; causality OK; a ten-phrase piece is a link of 75 characters on localhost; its 110 s audio file takes 5 s (synthesized) and 1.8 MB; 389,629 bytes minified (380.50 KiB), 21 KB more than before.
+
+**Unverified:** everything on a real phone (share sheet, file speed and memory, the recorded instruments in the file); listening; the look. **Open:** the size budget (250 KiB) is exceeded by 52%.
