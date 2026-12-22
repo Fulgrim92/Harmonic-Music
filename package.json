@@ -19,6 +19,7 @@
     "showcase": "node scripts/idiom-showcase.mjs",
     "samples": "node scripts/build-samples.mjs",
     "deploy": "node scripts/deploy.mjs",
-    "audio-check": "node scripts/audio-check.mjs"
+    "audio-check": "node scripts/audio-check.mjs",
+    "smith": "node scripts/smith.mjs"
   }
 }

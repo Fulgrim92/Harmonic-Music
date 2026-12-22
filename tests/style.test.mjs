@@ -82,8 +82,8 @@ test('a colour respells most chords, stays in the key and keeps the melody on it
 
 test('each band plays its own instruments, inside their ranges', () => {
   const own = {
-    combo: ['vibes', 'flugelhorn', 'clarinet', 'epiano', 'glass_piano', 'upright', 'cymbal'],
-    machine: ['saw_lead', 'synth_pluck', 'synth_pad', 'sub_bass', 'cymbal'],
+    combo: ['vibes', 'flugelhorn', 'clarinet', 'epiano', 'glass_piano', 'upright', 'cymbal', 'strike_wood', 'gather_wood'],
+    machine: ['saw_lead', 'synth_pluck', 'synth_pad', 'sub_bass', 'cymbal', 'strike_arc', 'gather_arc'],
   }
   for (const family of FAMILY_ORDER) for (const band of ['combo', 'machine']) for (const pulse of PULSES) {
     for (const c of journey(family, { band, pulse }, 24)) for (const t of c.plan.tracks) {

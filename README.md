@@ -24,6 +24,7 @@ Node.js 22 or later. No `npm install`: there are no dependencies.
 | `npm run render -- --family river --seconds 60 --actions texture@10,travel@40` | Renders any scenario offline; also `--baseline`, `--solo lead`, `--seed N` |
 | `npm run causality` | Checks that each player intent changes the score structurally |
 | `npm run soak -- --minutes 30` | Simulates a long session with a virtual player (`--idle` for no input) |
+| `npm run smith` | Measures the smithed sounds (strikes and gathers) against the Sound Smith's rules; WAVs and pictures in `out/smith/` |
 | `npm run check` | Tests, build, causality and a 5-minute soak in one go |
 
 `dist/` and `out/` are generated and not committed.

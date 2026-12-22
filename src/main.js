@@ -25,6 +25,7 @@ import { nearestPcPitch } from './music/theory.js'
 import { EVENT_STRIDE, ROLES, PATCHES, ARTICULATIONS, CONTROL_PLAYER, CONTROL_PRESENCE, PAUSE_FADE_TAU, PAUSE_FADE_MS } from './shared/ids.js'
 import { exportSmf, createLiveMidi, liveMidiEvent } from './music/midi.js'
 import { loadSamplePack } from './audio/sample-loader.js'
+import { smithInstall } from './audio/smith.js'
 
 // Browser shell. The player steers a point of light through the world
 // (src/game/world.js): musical beings fly in before each phrase boundary and
@@ -600,6 +601,7 @@ async function startAudio() {
   if (PARAMS.get('quality') === '0') setEconomy(true)
   // Recorded orchestra (VSCO 2 CE pack): plays synthesized until each instrument arrives.
   if (PARAMS.get('samples') === '0') setRecorded(false)
+  smithInstall(node.port)
   sampleStatus.state = 'loading'
   loadSamplePack(ctx, node.port, 'samples/', (p) => {
     sampleStatus.loaded = p.loaded

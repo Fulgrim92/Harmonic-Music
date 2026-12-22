@@ -10,6 +10,7 @@ import { BANDS, bandArrange, handOver } from './band.js'
 import { CARD_KINDS, gateOffers } from './gates.js'
 import { DIALECTS, speak } from './dialect.js'
 import { PULSES, PULSE_TEMPO, stepTempo, pulseArrangement, pulseFunctional, pulseFinish } from './pulse.js'
+import { strikeFinish } from './strikes.js'
 import { createRng, rngNext } from './rng.js'
 import { resolveChord, diatonicQuality, degreePc, degreeToMidi, mod } from './theory.js'
 import { TICKS_PER_BAR } from './transport.js'
@@ -496,6 +497,7 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
   if (arrive !== null && d.was.band !== band) handOver(plan, functional, d.was.band)
   // The pulse draws from its own stream, so 'straight' leaves every other draw as it was.
   if (pulse !== 'straight') pulseFinish(plan, pulse, { rng: createRng(phraseSeed(d.seed, idx) ^ 0x9015e), slotBase, technique, tension, arrive: arrive !== null && d.was.pulse !== pulse, thin: d.quiet.foundation > 0 || (d.build && levels.foundation === 0) })
+  if (d.ensemble !== 'brass') strikeFinish(plan, band, { technique, slotBase, arrive: arrive !== null })
   // A recipe counts only where its technique actually changed the phrase.
   if (recipe) {
     const r = RECIPES[recipe]

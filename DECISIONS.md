@@ -736,3 +736,22 @@ Details: [review packet](docs/reviews/2026-12-22-the-turn.md), [design card](doc
 **Measured (desktop):** 312 tests; 99% of scripted picks change what is played; every turn peaks before its rest; audio check on Lumen 219 pass, 2 warn, 0 fail; 302,977 bytes minified (295.88 KiB).
 
 **Unverified:** listening, play feel, the look, the Poco.
+
+## 2026-12-22 — The Sound Smith: strikes and gathers
+
+Details: [review packet](docs/reviews/2026-12-22-sound-smith.md), [design card](docs/design-cards/sound-smith.md).
+
+**Director:** "See if we can use the sound tool I have been building for you in the other project (equilibrium eternal) and use this for the style".
+
+**Decisions**
+
+- The tool's synthesis, recipes and rules are rewritten in JavaScript and run in the game; the tool itself (Python, tied to the other game's data) is not a dependency.
+- Its recordings are not used: §1 allows VSCO 2 CE only, and the Sonniss licence forbids passing sounds on loose. Using finished mixes would need the director's approval.
+- One pair of sounds per band (light, wood, electricity): a strike on arrivals and new style cards, a gather before arrivals and new realms. They are score events on the chord's root.
+- Rendered at startup and played by the existing sampler; no engine change. Validator track limit 23 → 25.
+
+**Measured (desktop):** 320 tests; audio check on Lumen 196 pass, 0 warn, 0 fail; every other note identical over 2,160 phrases; 305,025 bytes minified (297.88 KiB).
+
+**Found, not fixed:** the timpani often plays another chord tone than the root it is meant to (`rootAt` in `src/music/orchestrator.js` reads sorted pitches). Fixing it changes the plain game's sound.
+
+**Unverified:** listening, the Poco. **Next:** the director's ear; then perhaps the drum kit.

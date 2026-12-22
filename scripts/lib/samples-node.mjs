@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process'
 import { PATCHES } from '../../src/shared/ids.js'
 import { setSamples, aliasSamples } from '../../src/audio/engine.js'
 import { zonesToArray, STORE_RATE } from '../../src/audio/sample-loader.js'
+import { SMITH_NAMES, smithSample } from '../../src/audio/smith.js'
 import { ROOT } from './build-html.mjs'
 
 export const PACK_DIR = resolve(ROOT, 'dist', 'samples')
@@ -26,6 +27,13 @@ function decode(file) {
   const data = new Int16Array(r.stdout.buffer, r.stdout.byteOffset, r.stdout.byteLength / 2).slice()
   cache.set(key, data)
   return data
+}
+
+const smithed = SMITH_NAMES.map((name) => smithSample(name))
+
+// Installs the smithed sounds, as the browser does at startup.
+export function installSmith(eng) {
+  for (const s of smithed) setSamples(eng, s.patch, s.data, s.zones, s.rate)
 }
 
 // Installs every instrument of the pack into an engine. Returns the count.
