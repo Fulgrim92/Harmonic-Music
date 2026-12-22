@@ -1,6 +1,6 @@
 import { TICKS_PER_BAR } from './transport.js'
 import { PATCHES, ROLES, ARTICULATIONS, EVENT_STRIDE, CONTROL_EXPRESSION, CONTROL_SPACE } from '../shared/ids.js'
-import { mod } from './theory.js'
+import { mod, symbolRoot } from './theory.js'
 
 // Compiles a validated phrase plan (design doc §6) into a flat, deterministically
 // ordered Float64Array laid out per shared/ids.js EVENT_STRIDE:
@@ -54,7 +54,7 @@ export function compilePhrase(plan) {
   const events = new Float64Array(rows.length * EVENT_STRIDE)
   rows.forEach((row, i) => events.set(row, i * EVENT_STRIDE))
   const chordTimeline = plan.chords
-    .map((c) => ({ tick: w(c.bar * TICKS_PER_BAR + (c.beat || 0) * (TICKS_PER_BAR / 4)), pcs: c.pitches.map((p) => mod(p, 12)), symbol: c.symbol }))
+    .map((c) => ({ tick: w(c.bar * TICKS_PER_BAR + (c.beat || 0) * (TICKS_PER_BAR / 4)), pcs: c.pitches.map((p) => mod(p, 12)), root: symbolRoot(c.symbol), symbol: c.symbol }))
     .sort((a, b) => a.tick - b.tick)
   return {
     bpm: plan.bpm,

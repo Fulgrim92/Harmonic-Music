@@ -6,7 +6,7 @@ import { resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { PATCHES } from '../../src/shared/ids.js'
 import { setSamples, aliasSamples } from '../../src/audio/engine.js'
-import { zonesToArray, STORE_RATE } from '../../src/audio/sample-loader.js'
+import { zonesToArray, tunedZones, STORE_RATE } from '../../src/audio/sample-loader.js'
 import { SMITH_NAMES, smithSample } from '../../src/audio/smith.js'
 import { ROOT } from './build-html.mjs'
 
@@ -44,7 +44,7 @@ export function installPack(eng, dir = PACK_DIR) {
     const patch = PATCHES.indexOf(name)
     if (patch < 0 || inst.alias) continue
     const data = decode(resolve(dir, inst.file))
-    setSamples(eng, patch, data, zonesToArray(inst.zones, STORE_RATE / manifest.sampleRate), STORE_RATE)
+    setSamples(eng, patch, data, zonesToArray(tunedZones(name, inst.zones), STORE_RATE / manifest.sampleRate), STORE_RATE)
     n++
   }
   for (const [name, inst] of Object.entries(manifest.instruments)) {
