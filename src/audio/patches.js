@@ -178,9 +178,9 @@ const RECIPES = {
     kind: 'modal', gain: 0.3, reverb: 0.3, pan: 0, panSpread: 0, attack: 0.001, release: 0.4,
     ratios: [1, 4, 8.01], amps: [1, 0.5, 0.35], decays: [0.3, 0.35, 0.2], mallet: [0.5, 0.015],
   },
-  gather_light: { kind: 'noise', gain: 0.12, reverb: 0.3, pan: 0, panSpread: 0, attack: 0.6, release: 0.05, center: 2500, q: 0.8, ring: 0.1 },
-  gather_wood: { kind: 'noise', gain: 0.12, reverb: 0.2, pan: 0, panSpread: 0, attack: 0.6, release: 0.05, center: 2000, q: 0.8, ring: 0.1 },
-  gather_arc: { kind: 'noise', gain: 0.12, reverb: 0.3, pan: 0, panSpread: 0, attack: 0.6, release: 0.05, center: 3000, q: 0.8, ring: 0.1 },
+  gather_light: { kind: 'noise', gain: 0.8, reverb: 0.3, pan: 0, panSpread: 0, attack: 0.6, release: 0.05, center: 2500, q: 0.8, ring: 0.1 },
+  gather_wood: { kind: 'noise', gain: 0.8, reverb: 0.2, pan: 0, panSpread: 0, attack: 0.6, release: 0.05, center: 2000, q: 0.8, ring: 0.1 },
+  gather_arc: { kind: 'noise', gain: 0.8, reverb: 0.3, pan: 0, panSpread: 0, attack: 0.6, release: 0.05, center: 3000, q: 0.8, ring: 0.1 },
 }
 
 // Level of each recorded instrument (VSCO 2 CE pack), measured on a single
@@ -192,7 +192,7 @@ const SAMPLE_GAIN = {
   harp: 0.45, glass_piano: 1.95, timpani: 5.8, glockenspiel: 2.3, cymbal: 1, bass_drum: 1,
   cornet: 0.42, flugelhorn: 0.95, euphonium: 1, tuba: 1,
   // Smithed sounds, set against the band they play with at an arrival.
-  strike_light: 1.8, strike_wood: 1.5, strike_arc: 1.35, gather_light: 1.8, gather_wood: 1.4, gather_arc: 1,
+  strike_light: 1.5, strike_wood: 1.5, strike_arc: 1.35, gather_light: 1.6, gather_wood: 1.4, gather_arc: 1,
 }
 // Brightness of recorded instruments (scales the dynamics low-pass). Cornet
 // and flugelhorn reuse brighter recordings and are darkened to their own tone.

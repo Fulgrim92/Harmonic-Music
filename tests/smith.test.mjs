@@ -2,11 +2,12 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { smithRender, smithSample, smithInstall, SMITH_NAMES, SMITH_RATE } from '../src/audio/smith.js'
 import { smithJudge } from '../scripts/lib/smith-measure.mjs'
-import { STRIKE_MATERIAL } from '../src/music/strikes.js'
+import { STRIKE_MATERIAL, symbolRoot } from '../src/music/strikes.js'
+import { exportSmf } from '../src/music/midi.js'
 import { createDirector, nextCompiled, setIntent, setBand, INTENTS } from '../src/music/director.js'
 import { FAMILY_ORDER } from '../src/music/families.js'
 import { BANDS } from '../src/music/band.js'
-import { mod } from '../src/music/theory.js'
+import { mod, resolveChord, MODES } from '../src/music/theory.js'
 import { createRng, rngNext } from '../src/music/rng.js'
 import { createEngine, enqueueEvents, renderBlock, setSamples } from '../src/audio/engine.js'
 import { PATCHES, ROLES, ARTICULATIONS, EVENT_STRIDE, SMITH_ROOT, SMITH_GATHER } from '../src/shared/ids.js'
@@ -55,7 +56,25 @@ test('through the engine a strike is sharp, on time and leaves no voice behind',
 })
 
 const smithNotes = (c) => c.plan.tracks.filter((t) => /^(strike|gather)_/.test(t.patch))
-const rootAt = (c, tick) => { let r = null; for (const ch of c.plan.chords) if (ch.bar * 1920 + (ch.beat || 0) * 480 <= tick) r = mod(ch.pitches[0], 12); return r }
+const rootAt = (c, tick) => { let r = null; for (const ch of c.plan.chords) if (ch.bar * 1920 + (ch.beat || 0) * 480 <= tick) r = symbolRoot(ch.symbol); return r }
+
+test('a chord symbol gives its root, whatever the key, spelling or inversion', () => {
+  for (const mode of Object.keys(MODES)) for (let tonic = 0; tonic < 12; tonic++) for (let deg = 0; deg < 7; deg++) for (const alt of [-1, 0, 1]) for (const inv of [0, 1]) {
+    const r = resolveChord({ deg, alt, q: 'min7', inv }, tonic, mode)
+    assert.equal(symbolRoot(r.symbol), r.rootPc, r.symbol)
+  }
+})
+
+test('in MIDI the smithed sounds take no instrument\'s channel', () => {
+  const d = createDirector({ seed: 1, family: 'lumen' })
+  const plans = []
+  for (let i = 0; i < 48; i++) { if (i % 5 === 0) setIntent(d, INTENTS[(i / 5) % 3]); plans.push(nextCompiled(d).plan) }
+  const programs = (ps) => { const b = exportSmf(ps); const out = []; for (let i = 0; i + 1 < b.length; i++) if (b[i] >= 0xc0 && b[i] < 0xd0 && b[i - 1] === 0) out.push(b[i] * 256 + b[i + 1]); return out }
+  const without = plans.map((p) => ({ ...p, tracks: p.tracks.filter((t) => !/^(strike|gather)_/.test(t.patch)) }))
+  assert.ok(plans.some((p) => p.tracks.some((t) => /^gather_/.test(t.patch))))
+  assert.ok(programs(plans).length > 5)
+  assert.deepEqual(programs(plans), programs(without))
+})
 
 test('strikes mark arrivals and new cards, gathers end on the bar line, both on the chord\'s root', () => {
   let strikes = 0

@@ -1,5 +1,5 @@
 import { TICKS_PER_BAR, PPQ } from './transport.js'
-import { mod, nearestPcPitch } from './theory.js'
+import { nearestPcPitch } from './theory.js'
 import { tickWarp } from './score.js'
 import { SMITH_ROOT, SMITH_GATHER } from '../shared/ids.js'
 
@@ -9,11 +9,20 @@ import { SMITH_ROOT, SMITH_GATHER } from '../shared/ids.js'
 
 export const STRIKE_MATERIAL = { orchestra: 'light', combo: 'wood', machine: 'arc' }
 
+const NOTE_PC = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }
+
+// The root of a chord symbol. A plan's chord pitches are sorted, so the lowest
+// of them is not the root.
+export function symbolRoot(symbol) {
+  const shift = symbol[1] === '#' ? 1 : symbol[1] === 'b' ? 11 : 0
+  return (NOTE_PC[symbol[0]] + shift) % 12
+}
+
 // The chord root sounding at a tick, in the octave the sounds were made in.
 function strikePitch(plan, tick) {
   let c = plan.chords[0]
   for (const ch of plan.chords) if (ch.bar * TICKS_PER_BAR + (ch.beat || 0) * PPQ <= tick) c = ch
-  return nearestPcPitch(SMITH_ROOT, [mod(c.pitches[0], 12)])
+  return nearestPcPitch(SMITH_ROOT, [symbolRoot(c.symbol)])
 }
 
 // ctx: { technique, slotBase, arrive }. arrive: a style card is new with this

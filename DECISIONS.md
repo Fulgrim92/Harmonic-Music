@@ -730,6 +730,8 @@ Details: [review packet](docs/reviews/2026-12-22-sound-smith.md), [design card](
 - One pair of sounds per band (light, wood, electricity): a strike on arrivals and new style cards, a gather before arrivals and new realms. They are score events on the chord's root.
 - Rendered at startup and played by the existing sampler; no engine change. Validator track limit 23 → 25.
 
-**Measured (desktop):** 318 tests; audio check on Lumen 196 pass, 0 warn, 0 fail; every other note identical over 2,160 phrases; build size in the review packet.
+**Measured (desktop):** 320 tests; audio check on Lumen 196 pass, 0 warn, 0 fail; every other note identical over 2,160 phrases; 305,025 bytes minified (297.88 KiB).
+
+**Found, not fixed:** the timpani often plays another chord tone than the root it is meant to (`rootAt` in `src/music/orchestrator.js` reads sorted pitches). Fixing it changes the plain game's sound.
 
 **Unverified:** listening, the Poco. **Next:** the director's ear; then perhaps the drum kit.

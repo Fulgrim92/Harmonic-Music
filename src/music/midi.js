@@ -16,9 +16,8 @@ export const GM_PROGRAM = {
   choir_aah: 52, choir_ooh: 53, timpani: 47, celesta: 8, glockenspiel: 9,
   epiano: 4, vibes: 11, upright: 32, saw_lead: 81, synth_pad: 90, synth_pluck: 84, sub_bass: 38,
   cornet: 56, flugelhorn: 56, euphonium: 58, tuba: 58,
-  gather_light: 119, gather_wood: 119, gather_arc: 119, // reverse cymbal
 }
-export const DRUM_NOTE = { cymbal: 49, bass_drum: 35, kick: 36, snare: 38, hat: 42, hat_open: 46, ride: 51, strike_light: 57, strike_wood: 57, strike_arc: 57 }
+export const DRUM_NOTE = { cymbal: 49, bass_drum: 35, kick: 36, snare: 38, hat: 42, hat_open: 46, ride: 51, strike_light: 57, strike_wood: 57, strike_arc: 57, gather_light: 59, gather_wood: 59, gather_arc: 59 }
 const DRUM_CHANNEL = 9
 // When more than 15 melodic instruments appear, fold rarer ones into a relative.
 const FOLD = { flugelhorn: 'cornet', choir_ooh: 'choir_aah', glockenspiel: 'celesta', warm_pad: 'violas', felt_bass: 'contrabasses', strings_pizz: 'contrabasses', trumpet: 'horn', oboe: 'flute' }
