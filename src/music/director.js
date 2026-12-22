@@ -7,7 +7,7 @@ import { EMOTIONS, targetEmotion, techniqueFor, applyEmotionToSkeleton, shapeTen
 import { validatePhrase, contourOf } from './validator.js'
 import { compilePhrase } from './score.js'
 import { BANDS, bandArrange, handOver } from './band.js'
-import { CARD_KINDS, gateOffers } from './gates.js'
+import { CARD_KINDS, gateOffers, fitOffers } from './gates.js'
 import { DIALECTS, speak } from './dialect.js'
 import { PULSES, PULSE_TEMPO, stepTempo, pulseArrangement, pulseFunctional, pulseFinish } from './pulse.js'
 import { strikeFinish } from './strikes.js'
@@ -15,6 +15,7 @@ import { createRng, rngNext } from './rng.js'
 import { resolveChord, diatonicQuality, degreePc, degreeToMidi, mod } from './theory.js'
 import { TICKS_PER_BAR } from './transport.js'
 import { PEAK_SET, PEAK_GENTLE, AUTO_MAX, peakFrom, peakBy, openShapes, addLayer, levelsOf, buildLevels, buildArrangement, buildFunctional, buildVoices } from './build.js'
+import { bloomFor, applyBloom } from './blooms.js'
 import { RECIPES, RECIPE_IDS, triggeredRecipe, repertoireRecipe } from './recipes.js'
 
 // The local musical director (design doc §4.2): form, motif memory, player
@@ -101,7 +102,8 @@ export function createDirector({ seed = 1, family = 'lumen', autoTravel = true, 
     travelTarget: null,
     // The turn: the layers in the order they came, whether the player chose any,
     // whether the last phrase offered shapes, and the peak they are steering into.
-    build: !!build, layers: [], chose: false, asked: false, peak: false, wasPeak: false,
+    // mix: the levels at the last peak if the player chose them (what the gates answer).
+    build: !!build, mix: null, layers: [], chose: false, asked: false, peak: false, wasPeak: false,
     // Gates: the turn so far, the offers of the last rest, the gate chosen (or
     // -1), how often each card was heard, the last phrase's cards and tempo feel.
     turnPhrases: 0, turns: 0, offers: null, gate: -1, heard: {}, was: null, tempo: PULSE_TEMPO[pulse],
@@ -493,6 +495,8 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
     ? orchestrate(functional, { familyId: fam.id, slotBase, arr, ensemble: d.ensemble, colour, technique })
     : bandArrange(functional, band, { slotBase, technique, pulse })
   if (lines) buildVoices(plan, lines, { levels, pulse, band, ensemble: d.ensemble, peak })
+  const bloom = peak === PEAK_SET && lines && d.ensemble !== 'brass' ? bloomFor(d.levels, band) : null
+  if (bloom) applyBloom(plan, bloom, lines)
   const arrive = d.was === null ? null : CARD_KINDS.find((k) => d.was[k] !== d[k]) || null
   if (arrive !== null && d.was.band !== band) handOver(plan, functional, d.was.band)
   // The pulse draws from its own stream, so 'straight' leaves every other draw as it was.
@@ -504,7 +508,7 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
     const took = r.idiom ? applied.includes(r.idiom) : sk.transforms.includes(r.transform)
     if (!took) { recipe = null; discovered = false }
   }
-  return { slot, slotBase, fam, sk, plan, prev, arr, idioms: applied, colour, emotion, technique, recipe, discovered, pulse, band, dialect, tempo, arrive, peak }
+  return { slot, slotBase, fam, sk, plan, prev, arr, idioms: applied, colour, emotion, technique, recipe, discovered, pulse, band, dialect, tempo, arrive, peak, bloom }
 }
 
 // Plans, validates and compiles the next phrase. Commits any pending intent.
@@ -620,6 +624,7 @@ export function nextCompiled(d) {
     released, // the layer a dim being took away with this phrase, or null
     arrive: built.arrive, // the kind of card that is new with this phrase, or null
     peak: built.peak, // the peak of the turn: set off by the player, come by itself, or null
+    bloom: built.bloom, // what the peak became (src/music/blooms.js), or null
     layers: d.build ? d.layers.map((l) => l.kind) : null, // the band so far, in order
     dropped, // the layer that made room for a new one, or null
     auto, // the layer the composer added, or null
@@ -634,12 +639,15 @@ export function nextCompiled(d) {
     const quiet = built.slotBase === 'C' || built.peak !== null
     const shapes = !quiet && d.turnPhrases % 2 === 0 ? openShapes(d.layers, INTENTS) : null
     compiled.info.ask = { shapes, peak: !quiet && d.turnPhrases + 1 >= peakFrom(d.turns) }
+    compiled.info.ready = quiet || d.ensemble === 'brass' ? null : bloomFor(d.levels, d.band) // what a peak would become now
+    if (built.peak !== null) d.mix = d.chose ? { ...d.levels } : null
     d.asked = shapes !== null
     d.wasPeak = built.peak !== null
     d.peak = false
   }
   if (built.slotBase === 'C' && (d.build || d.turnPhrases >= TURN_MIN)) {
     d.offers = gateOffers(d.was, d.heard, d.turns === 0 ? 2 : 3, createRng(phraseSeed(d.seed, idx) ^ 0x6a7e))
+    if (d.build && d.mix) d.offers = fitOffers(d.offers, d.was, d.mix)
     compiled.info.gates = d.offers
     d.turns++
     d.turnPhrases = 0
@@ -759,6 +767,15 @@ export function replayJourney(j) {
   return out
 }
 
+// Listening to a finished piece: phrases `from` to `to` of a saved journey, over
+// and over. Nothing can be chosen, so nothing is asked.
+export function createReplayDirector(journey, from, to) {
+  const phrases = replayJourney({ ...journey, inputs: journey.inputs.slice(0, to + 1) }).slice(from)
+  for (const c of phrases) if (c.info.ask) Object.assign(c.info, { gates: null, ready: null, ask: { shapes: null, peak: false } })
+  return { baseline: true, replay: phrases, at: 0, log: [], diagnostics: [] }
+}
+
 export function nextFrom(d) {
+  if (d.replay) return d.replay[d.at++ % d.replay.length]
   return d.baseline ? nextBaselineCompiled(d) : nextCompiled(d)
 }

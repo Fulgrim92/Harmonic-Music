@@ -41,7 +41,9 @@ const KNOWN_STILL = 4
 const KNOWN_DIM = 8
 const KNOWN_LIGHT = 16
 export const KNOWN_ROOM = 32
-export const KNOWN_ALL = 63
+const KNOWN_FIT = 64
+export const KNOWN_ALL = 127
+export const FIT_CAPTION = 'The larger gate answers how you just played. The others lead elsewhere.'
 const CAPTION_SECONDS = 4.5
 
 // Conducting lessons (docs/design-cards/conducting-lessons.md): the first time a
@@ -176,6 +178,11 @@ export function updateTutorial(tut, t, w) {
 // The band was full and a layer made room, for the first time.
 export function explainRoom(tut, t) {
   if (!(tut.known & KNOWN_ROOM)) firstTime(tut, t, KNOWN_ROOM, ROOM_CAPTION)
+}
+
+// One gate answers how the player built, for the first time.
+export function explainFit(tut, t) {
+  if (!(tut.known & KNOWN_FIT)) firstTime(tut, t, KNOWN_FIT, FIT_CAPTION)
 }
 
 function firstTime(tut, t, bit, text) {

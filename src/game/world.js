@@ -127,9 +127,9 @@ const STILL_STEP = 0.05 // a resting finger trembles less than this
 export const LIGHT_POS = [0, 0.55]
 // What fills the ring, as shares of it. Nothing drains it before the rest.
 const FILL_SHAPE = 0.08
-const FILL_NOTE = 0.008
+const FILL_NOTE = 0.01
 const FILL_CUE = 0.05
-const FILL_ANSWER = 0.06
+const FILL_ANSWER = 0.08
 const FILL_SWEEP = 0.06
 const RING_BEADS = 24
 const RING_BURST = 2.5 // seconds the ring takes to fly apart at the peak
@@ -170,6 +170,8 @@ export function createWorld({ seed = 1, sampleRate = 48000 } = {}) {
     gBoundary: -1, gArrive: 0, gTarget: -1, gResolved: true, gPreviewFrame: -1, groups: 0,
     // The fork of the sounding phrase: how many style gates (0 = none), the sign
     // each shows (card kind * 8 + card), and the bar clock their signs turn with.
+    ready: false, // these layers would make the peak something new
+    gateFit: -1, // the gate that answers how the player just built, or -1
     gates: 0, gateSign: new Uint8Array(3), gateStart: 0, gateBar: 1,
     lastPhraseStart: -1, lastMoteFrame: -Infinity, moteCount: 0,
     // Discovery recipe of the sounding phrase (docs/design-cards/discovery-recipes.md):
@@ -360,8 +362,10 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
       w.gates = c.info && c.info.gates ? c.info.gates.length : 0
       w.gateStart = S
       w.gateBar = barFrames
+      w.gateFit = -1
       for (let k = 0; k < w.gates; k++) {
         const g = c.info.gates[k]
+        if (g.fit) w.gateFit = k
         w.gateSign[k] = CARD_KINDS.indexOf(g.kind) * 8 + CARD_VALUES[g.kind].indexOf(g.value)
       }
       const respFrom = w.gates || w.still || w.peak ? Infinity : startResponse(w, S, boundary, barFrames, bars, deliberate)
@@ -630,10 +634,12 @@ function startTurnPhrase(w, c, S, barFrames) {
   w.peak = false
   w.light = false
   w.shapes = 7
+  w.ready = !!(c.info && c.info.ready)
   if (!ask) return
   w.peak = !!c.info.peak
   for (let k = 0; k < ROOM; k++) w.layers[k] = k < c.info.layers.length ? KIND_INTENT.indexOf(c.info.layers[k]) : -1
-  w.light = ask.peak && w.ring >= 1
+  // Never together with shapes: the light waits its turn, so there is always one more chance to build.
+  w.light = ask.peak && w.ring >= 1 && !ask.shapes
   w.shapes = 0
   if (!w.light && ask.shapes) for (let k = 0; k < 3; k++) if (ask.shapes.includes(KIND_INTENT[k])) w.shapes |= 1 << k
   if (w.peak) {
@@ -1009,6 +1015,7 @@ function writeRing(w, now, out, n, max, palette, time) {
   if (!flying && !w.turn) return n
   // Nothing to show in the breath after the peak.
   if (!flying && (w.gates || w.peak)) return n
+  // A full ring breathes; one that would make something new sparkles all round.
   const ready = w.ring >= 1 ? 0.5 + 0.5 * Math.sin(time * 3) : 0
   const reach = flying ? 1 + 5 * burst * burst : 1 + 0.04 * ready
   const fade = flying ? 1 - burst : 1
@@ -1016,7 +1023,8 @@ function writeRing(w, now, out, n, max, palette, time) {
   for (let i = 0; i < RING_BEADS; i++) {
     const a = ((i + 0.5) / RING_BEADS) * Math.PI * 2
     const kind = w.layers[Math.floor((i * ROOM) / RING_BEADS)]
-    const on = Math.max(0, Math.min(1, lit - i))
+    const spark = w.ready && !flying ? 0.45 * Math.max(0, Math.sin(time * 2.4 - i * 1.3)) ** 4 : 0
+    const on = Math.min(1, Math.max(0, Math.min(1, lit - i)) + spark)
     const pk = kind >= 0 ? kind : KIND_CONDUCTOR
     const alpha = ((kind >= 0 ? 0.3 : 0.12) + (0.55 + 0.2 * ready) * on) * fade
     n = putInstance(out, n, max, (Math.sin(a) * 1.15 * reach) / w.aspect, 0.9 + Math.cos(a) * 1.3 * reach, 0.95, 0.09 + 0.07 * on, KIND_BEAD, palette[pk * 3], palette[pk * 3 + 1], palette[pk * 3 + 2], alpha, on, a)
@@ -1058,7 +1066,7 @@ export function writeInstances(w, now, out, maxInstances, palette, time) {
       let d = (w.arrive[i] - now) / w.span[i]
       if ((pass === 0) !== d > 0.4) continue
       const k = w.kind[i]
-      let size = k === KIND_MOTE ? 0.045 : k === KIND_LIGHT ? 0.34 : k === KIND_GATE ? 0.3 : k === KIND_STYLE ? 0.21 : k === KIND_DIM ? 0.17 : 0.2
+      let size = k === KIND_MOTE ? 0.045 : k === KIND_LIGHT ? 0.34 : k === KIND_GATE ? 0.3 : k === KIND_STYLE ? (w.gateFit === w.pitch[i] ? 0.27 : 0.21) : k === KIND_DIM ? 0.17 : 0.2
       let alpha = Math.min(1, (now - w.spawn[i]) / (0.3 * sr)) * Math.min(1, (1 - d) / 0.15)
       let y = w.y[i]
       let grey = 0

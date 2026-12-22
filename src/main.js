@@ -1,10 +1,12 @@
-import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelIntent, requestTravel, cancelTravel, setMood, setAnswer, setSwell, setPeak, setPulse, setBand, setDialect, chooseGate, releaseTarget, saveJourney, INTENTS, RELEASE } from './music/director.js'
+import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelIntent, requestTravel, cancelTravel, setMood, setAnswer, setSwell, setPeak, setPulse, setBand, setDialect, chooseGate, releaseTarget, saveJourney, createReplayDirector, INTENTS, RELEASE } from './music/director.js'
 import { PULSES } from './music/pulse.js'
 import { BANDS, PLAYER_VOICES } from './music/band.js'
 import { DIALECTS } from './music/dialect.js'
 import { leakBeat, LEAK_MAX, styleTitle, arrivalLine } from './music/gates.js'
 import { swayBeat, sweepRun, breakdown, pickup, PLAY_MAX } from './music/plays.js'
 import { BREATH_ROLES, BREATH_LEVEL, addLayer, levelsOf } from './music/build.js'
+import { BLOOMS, BLOOM_IDS, BLOOM_PAIRS, BLOOM_KINDS, bloomClue, parseBlooms } from './music/blooms.js'
+import { makePiece, addPiece, parsePieces } from './game/pieces.js'
 import { RECIPES, RECIPE_IDS, parseAtlas, atlasJson } from './music/recipes.js'
 import { harmonyVoices, paceFor, responsePitch, echoPitch, flourishNotes, FLOURISH_PATCH_NAMES } from './game/flow.js'
 import { createScheduler, scheduleUntil, soundingAt, soundingInto } from './music/scheduler.js'
@@ -19,7 +21,7 @@ import { createBench, updateBench, benchOff, benchLines, parseOff, OFF_NAMES, OF
 import { createAwakening, updateAwakening, awakeStage, AWAKE_STAGES } from './game/awakening.js'
 import { createStarfield, updateStarfield, writeStars } from './game/starfield.js'
 import { createSynesthesia, updateSynesthesia } from './game/synesthesia.js'
-import { createTutorial, updateTutorial, announce, explainRoom, KNOWN_ALL } from './game/tutorial.js'
+import { createTutorial, updateTutorial, announce, explainRoom, explainFit, KNOWN_ALL } from './game/tutorial.js'
 import { createCues, updateCues } from './game/cues.js'
 import { createPerformance, updatePerformance, writePerformance } from './game/performance.js'
 import { FAMILIES, FAMILY_ORDER } from './music/families.js'
@@ -74,7 +76,7 @@ const MAX_KEPT_PLANS = 2000
 
 const $ = (id) => document.getElementById(id)
 const ui = {
-  canvas: $('view'), overlay: $('overlay'), start: $('start'), note: $('note'), update: $('update'), relearn: $('relearn'), version: $('version'),
+  canvas: $('view'), overlay: $('overlay'), start: $('start'), note: $('note'), update: $('update'), relearn: $('relearn'), pieces: $('pieces'), version: $('version'),
   pause: $('pause'), atlas: $('atlas'), auditionToggle: $('audition-toggle'), diagToggle: $('diag-toggle'),
   conductor: $('conductor'), travel: $('travel'), now: $('now'),
   audition: $('audition'), auditionInfo: $('audition-info'), mutes: $('mutes'), families: $('families'),
@@ -166,7 +168,9 @@ let announcedPhrase = -1
 // Review aid: ?fork=1 brings the first gates in the third phrase, ?fork=3 three of them (such a journey is not saved).
 const FORK_SOON = PARAMS.get('fork') === '1' || PARAMS.get('fork') === '3'
 // Review aid: ?peak=1 starts with four layers and a full ring, so the light comes at once (not saved either). ?turn=0 plays by the rules before the turn.
-const PEAK_SOON = PARAMS.get('peak') === '1'
+// ?peak=engine, choir or bells: the same with the layers of that bloom.
+const PEAK_LAYERS = { 1: ['foundation', 'texture', 'ornament', 'ornament'], ...Object.fromEntries(BLOOM_PAIRS.map((p) => [p, BLOOM_KINDS[p].concat(BLOOM_KINDS[p])])) }[PARAMS.get('peak')] || null
+const PEAK_SOON = PEAK_LAYERS !== null
 
 function loadAtlas() {
   if (ATLAS_OFF) return []
@@ -185,15 +189,81 @@ function saveLastJourney() {
   try { localStorage.setItem(JOURNEY_KEY, JSON.stringify(saveJourney(audio.director))) } catch {}
 }
 
-// The atlas on the pause screen: discovered recipes by name, the rest as clues.
+// The blooms found so far, and the pieces of finished turns.
+const BLOOMS_KEY = 'qualia.blooms'
+const PIECES_KEY = 'qualia.pieces'
+const load = (key, parse) => { try { return parse(localStorage.getItem(key)) } catch { return [] } }
+let bloomsFound = ATLAS_OFF ? [] : load(BLOOMS_KEY, parseBlooms)
+let pieces = ATLAS_OFF ? [] : load(PIECES_KEY, parsePieces)
+// ?piece=<id>: listening to a finished piece instead of playing.
+const PIECE = pieces.find((p) => String(p.id) === PARAMS.get('piece')) || null
+let turnFrom = 0
+let readyShown = null
+let turnPeak = null
+
+function rememberBloom(id) {
+  if (bloomsFound.includes(id)) return
+  bloomsFound = bloomsFound.concat(id)
+  if (!ATLAS_OFF) try { localStorage.setItem(BLOOMS_KEY, JSON.stringify(bloomsFound)) } catch {}
+}
+
+// At the rest: the turn just heard becomes a piece.
+function keepPiece(info) {
+  const from = turnFrom
+  turnFrom = info.index + 1
+  if (audio.director.baseline || !audio.director.build || ATLAS_OFF || RECIPE_FORCE || FORK_SOON || PEAK_SOON || turnPeak === null) return
+  const p = makePiece({ journey: saveJourney(audio.director), from, to: info.index, bloom: turnPeak.bloom, peak: turnPeak.peak, place: FAMILIES[turnPeak.family].name, style: styleTitle(turnPeak), at: Date.now() })
+  turnPeak = null
+  if (p === null) return
+  // Another tab may have added pieces since.
+  pieces = addPiece(load(PIECES_KEY, parsePieces), p)
+  try { localStorage.setItem(PIECES_KEY, JSON.stringify(pieces)) } catch {}
+}
+
+function openPiece(id) {
+  const q = new URLSearchParams(location.search)
+  if (id === null) q.delete('piece')
+  else q.set('piece', String(id))
+  location.search = q.toString()
+}
+
+// The atlas on the pause screen and the menu: finished pieces to hear again,
+// then what has been found, by name, and the rest as clues.
 function showAtlas(on) {
   ui.atlas.classList.toggle('hidden', !on)
   if (!on) return
   const found = audio !== null && !audio.director.baseline ? audio.director.unlocked : loadAtlas()
   ui.atlas.replaceChildren()
-  const h = document.createElement('h2')
-  h.textContent = 'Atlas'
-  ui.atlas.append(h)
+  const heading = (text) => {
+    const h = document.createElement('h2')
+    h.textContent = text
+    ui.atlas.append(h)
+  }
+  const button = (text, act) => {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.textContent = text
+    b.addEventListener('click', act)
+    ui.atlas.append(b)
+  }
+  if (PIECE !== null) button('Back to playing', () => openPiece(null))
+  if (pieces.length) {
+    heading('Your pieces')
+    for (const p of pieces) button(p.title, () => openPiece(p.id))
+  }
+  heading(`Peaks ${bloomsFound.length} of ${BLOOM_IDS.length}`)
+  for (const id of BLOOM_IDS) {
+    // Clues only for the band that plays; the others wait behind their gates.
+    if (!bloomsFound.includes(id) && !id.startsWith(`${audio !== null && audio.director.band ? audio.director.band : bandNow}-`)) continue
+    const p = document.createElement('p')
+    const known = bloomsFound.includes(id)
+    const b = document.createElement('b')
+    b.textContent = known ? BLOOMS[id].name : '?'
+    p.append(b, ' ', bloomClue(id))
+    if (!known) p.className = 'clue'
+    ui.atlas.append(p)
+  }
+  heading('Discoveries')
   for (const id of RECIPE_IDS) {
     const p = document.createElement('p')
     const known = found.includes(id)
@@ -573,14 +643,14 @@ async function startAudio() {
   }
   await ctx.resume()
   const sr = ctx.sampleRate
-  const director = BASELINE ? createBaselineDirector({ seed: SEED, family: START_FAMILY, ensemble: ENSEMBLE }) : createDirector({ seed: SEED, family: START_FAMILY, ensemble: ENSEMBLE, atlas: loadAtlas(), recipe: RECIPE_FORCE, pulse: pulseNow, band: bandNow, dialect: dialectNow, build: PARAMS.get('turn') !== '0' })
-  if (FORK_SOON && !BASELINE) {
+  const director = PIECE !== null ? createReplayDirector(PIECE.journey, PIECE.from, PIECE.to) : BASELINE ? createBaselineDirector({ seed: SEED, family: START_FAMILY, ensemble: ENSEMBLE }) : createDirector({ seed: SEED, family: START_FAMILY, ensemble: ENSEMBLE, atlas: loadAtlas(), recipe: RECIPE_FORCE, pulse: pulseNow, band: bandNow, dialect: dialectNow, build: PARAMS.get('turn') !== '0' })
+  if (FORK_SOON && !director.baseline) {
     director.queue = ['Aq', 'C~']
     director.turnPhrases = 9
     if (PARAMS.get('fork') === '3') director.turns = 1
   }
   if (PEAK_SOON && director.build) {
-    for (const kind of ['foundation', 'texture', 'ornament', 'ornament']) addLayer(director.layers, kind)
+    for (const kind of PEAK_LAYERS) addLayer(director.layers, kind)
     director.levels = levelsOf(director.layers)
     director.chose = true
     director.turnPhrases = 6
@@ -800,7 +870,15 @@ function updateNowPlaying() {
     if (info.arrive && tutorial !== null) announce(tutorial, now / audio.sr, arrivalLine(info, info.arrive))
     if (info.dropped && tutorial !== null) explainRoom(tutorial, now / audio.sr)
     // The rest at the end of a turn is the natural place to stop: the journey is saved there.
-    if (info.gates) saveLastJourney()
+    if (info.peak) turnPeak = info
+    if (info.gates) { saveLastJourney(); keepPiece(info) }
+    if (info.gates && info.gates.some((g) => g.fit) && tutorial !== null) explainFit(tutorial, now / audio.sr)
+    if (info.bloom && !audio.director.baseline) {
+      if (tutorial !== null) announce(tutorial, now / audio.sr, `${bloomsFound.includes(info.bloom) ? '' : 'Discovered: '}${BLOOMS[info.bloom].line}`)
+      rememberBloom(info.bloom)
+    }
+    if (info.ready && info.ready !== readyShown && !bloomsFound.includes(info.ready) && tutorial !== null) announce(tutorial, now / audio.sr, 'Two layers doubled. The peak will be something new.')
+    readyShown = info.ready || null
     syncCards()
     renderConductor()
     if (!ui.audition.classList.contains('hidden')) renderAudition(snd)
@@ -1210,6 +1288,13 @@ ui.relearn.addEventListener('click', () => {
   ui.relearn.textContent = 'Tutorial on next play'
 })
 
+ui.pieces.hidden = pieces.length === 0 && bloomsFound.length === 0 && PIECE === null
+ui.pieces.addEventListener('click', () => showAtlas(ui.atlas.classList.contains('hidden')))
+if (PIECE !== null) {
+  ui.start.textContent = 'Listen'
+  ui.note.textContent = PIECE.title
+}
+
 // ---------- Boot ----------
 
 ui.start.addEventListener('click', async () => {
@@ -1217,6 +1302,7 @@ ui.start.addEventListener('click', async () => {
   try {
     await startAudio()
     ui.overlay.classList.add('gone')
+    showAtlas(false)
     ui.pause.hidden = false
     world = createWorld({ seed: SEED, sampleRate: audio.sr })
     if (PEAK_SOON) world.ring = 1

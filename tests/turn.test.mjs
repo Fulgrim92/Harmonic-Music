@@ -184,5 +184,5 @@ test('the light and the first replaced layer are explained once', () => {
   updateTutorial(tut, 1.6, w)
   assert.equal(tut.text, LIGHT_CAPTION)
   assert.equal(tut.known, 48)
-  assert.equal(createTutorial({ active: false, known: KNOWN_ALL }).known, 63)
+  assert.equal(createTutorial({ active: false, known: KNOWN_ALL }).known, 127)
 })
