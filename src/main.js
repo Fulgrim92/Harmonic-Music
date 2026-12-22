@@ -248,6 +248,8 @@ function showAtlas(on) {
     b.addEventListener('click', act)
     ui.atlas.append(b)
   }
+  // On the menu the panel covers the button that opened it.
+  if (audio === null) button('Close', () => showAtlas(false))
   if (PIECE !== null) button('Back to playing', () => openPiece(null))
   if (pieces.length) {
     heading('Your pieces')
@@ -275,6 +277,7 @@ function showAtlas(on) {
     if (!known) p.className = 'clue'
     ui.atlas.append(p)
   }
+  ui.atlas.scrollTop = 0
 }
 
 // The conducting lessons (cue, answer) have their own key, so players who

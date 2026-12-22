@@ -26,7 +26,7 @@ body { touch-action: none; user-select: none; -webkit-user-select: none; }
 #diag { margin: 0 0 6px; font: 11px/1.35 ui-monospace, monospace; white-space: pre-wrap; user-select: text; -webkit-user-select: text; }
 #hint { position: fixed; left: 24px; right: 24px; bottom: calc(env(safe-area-inset-bottom) + 30px); margin: 0 auto; max-width: 420px; text-align: center; font-size: 15px; line-height: 1.5; opacity: 0; transition: opacity 1.2s; pointer-events: none; color: #f4f2ff; text-shadow: 0 1px 10px #000, 0 0 3px #000; }
 #hint.show { opacity: 0.85; }
-#atlas { position: fixed; left: 50%; top: 14dvh; max-height: 66dvh; overflow: auto; touch-action: pan-y; box-sizing: border-box; transform: translateX(-50%); width: min(360px, calc(100vw - 48px)); padding: 14px 18px; background: #05060cd0; border: 1px solid #ffffff22; border-radius: 12px; color: #e8ebff; font-size: 13px; line-height: 1.45; z-index: 3; }
+#atlas { position: fixed; left: 50%; top: 14dvh; max-height: 66dvh; overflow: auto; touch-action: pan-y; box-sizing: border-box; transform: translateX(-50%); width: min(360px, calc(100vw - 48px)); padding: 14px 18px; background: #05060cf2; border: 1px solid #ffffff22; border-radius: 12px; color: #e8ebff; font-size: 13px; line-height: 1.45; z-index: 3; }
 #atlas.hidden { display: none; }
 #atlas h2 { margin: 0 0 8px; font-size: 14px; font-weight: 600; letter-spacing: 0.08em; opacity: 0.8; }
 #atlas h2:not(:first-child) { margin-top: 16px; }

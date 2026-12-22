@@ -774,3 +774,21 @@ Details: [review packet](docs/reviews/2026-12-22-luminous-depth.md), [design car
 **Unverified:** the look, motion and comfort (director); frame time and the packed HDR format on the Poco.
 
 **Second pass (director: "improve further and also the style"):** gentler chord colours, silk instead of contour loops in the tunnel, an awake start menu, looks for the turn's light, ring and peak. Details in the same review packet.
+
+## 2026-12-22 — Blooms, gates that answer, pieces to keep
+
+Details: [review packet](docs/reviews/2026-12-22-the-turn.md) (second pass), [design card](docs/design-cards/blooms.md).
+
+**Director:** "improve further and also teh style".
+
+**Decisions**
+
+- Ideas 3 to 5 of the gameplay proposal are built, on the same branch as the turn. The style half is PR 2's second pass, merged here with PR 1, so there is one build to judge.
+- A bloom needs two kinds doubled, which fills the band: specialise and get something new, or spread and get the full band.
+- One gate per fork answers the player's layers; the others stay the least heard.
+- A piece is a journey plus a phrase range, so it replays from the seed instead of storing sound.
+- The light and the shapes alternate; before, a full ring ended all building.
+
+**Measured (desktop):** 342 tests; audio check on Lumen 219 pass, 2 warn, 0 fail; 361 KB minified.
+
+**Unverified:** listening, play feel, the look, the Poco. **Open:** the size budget (250 KiB) is exceeded by 41%.
