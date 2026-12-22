@@ -9,7 +9,7 @@ import { leakBeat, LEAK_MAX } from '../../src/music/gates.js'
 import { swayBeat, sweepRun, breakdown, pickup, PLAY_MAX } from '../../src/music/plays.js'
 import { soundingInto } from '../../src/music/scheduler.js'
 import { chordAt } from '../../src/music/score.js'
-import { installPack, packAvailable } from './samples-node.mjs'
+import { installPack, installSmith, packAvailable } from './samples-node.mjs'
 
 export const BLOCK = 128
 
@@ -36,6 +36,7 @@ export function runOffline({
   const eng = createEngine(sampleRate)
   // samples: 'auto' uses the recorded pack when it has been built, 'off' forces the synthesizer.
   const sampled = samples !== 'off' && packAvailable() ? installPack(eng) : 0
+  installSmith(eng)
   if (solo) for (let r = 0; r < ROLES.length; r++) setRoleMute(eng, r, ROLES[r] !== solo)
   const total = Math.ceil((seconds * sampleRate) / BLOCK) * BLOCK
   const left = collect ? new Float32Array(total) : null

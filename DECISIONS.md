@@ -716,3 +716,20 @@ Details: [review packet](docs/reviews/2026-12-15-sway-sweep-stillness.md), [desi
 **Measured (desktop):** 300 tests; audio check on Lumen 196 pass, 0 warn, 0 fail; 292,826 bytes minified (285.96 KiB).
 
 **Unverified:** listening, play feel, the Poco.
+
+## 2026-12-22 — The Sound Smith: strikes and gathers
+
+Details: [review packet](docs/reviews/2026-12-22-sound-smith.md), [design card](docs/design-cards/sound-smith.md).
+
+**Director:** "See if we can use the sound tool I have been building for you in the other project (equilibrium eternal) and use this for the style".
+
+**Decisions**
+
+- The tool's synthesis, recipes and rules are rewritten in JavaScript and run in the game; the tool itself (Python, tied to the other game's data) is not a dependency.
+- Its recordings are not used: §1 allows VSCO 2 CE only, and the Sonniss licence forbids passing sounds on loose. Using finished mixes would need the director's approval.
+- One pair of sounds per band (light, wood, electricity): a strike on arrivals and new style cards, a gather before arrivals and new realms. They are score events on the chord's root.
+- Rendered at startup and played by the existing sampler; no engine change. Validator track limit 23 → 25.
+
+**Measured (desktop):** 318 tests; audio check on Lumen 196 pass, 0 warn, 0 fail; every other note identical over 2,160 phrases; build size in the review packet.
+
+**Unverified:** listening, the Poco. **Next:** the director's ear; then perhaps the drum kit.

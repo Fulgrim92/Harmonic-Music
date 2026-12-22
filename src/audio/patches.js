@@ -164,6 +164,23 @@ const RECIPES = {
   hat: { kind: 'noise', gain: 0.32, reverb: 0.05, pan: 0.3, panSpread: 0, attack: 0.001, release: 0.03, center: 9000, q: 1.4, ring: 0.045 },
   hat_open: { kind: 'noise', gain: 0.26, reverb: 0.1, pan: 0.3, panSpread: 0, attack: 0.001, release: 0.08, center: 8500, q: 1.0, ring: 0.3 },
   ride: { kind: 'noise', gain: 0.42, reverb: 0.2, pan: -0.35, panSpread: 0, attack: 0.001, release: 0.3, center: 6000, q: 0.9, ring: 0.9 },
+  // Smithed sounds (src/audio/smith.js): rendered at startup and played by the
+  // sampler. These recipes only stand in for the first moments, until then.
+  strike_light: {
+    kind: 'modal', gain: 0.3, reverb: 0.35, pan: 0, panSpread: 0, attack: 0.001, release: 0.6,
+    ratios: [1, 2, 4], amps: [1, 0.6, 0.3], decays: [0.5, 0.9, 0.6], mallet: [0.4, 0.012],
+  },
+  strike_wood: {
+    kind: 'modal', gain: 0.35, reverb: 0.2, pan: 0, panSpread: 0, attack: 0.001, release: 0.3,
+    ratios: [1, 2.57, 4.6], amps: [1, 0.5, 0.25], decays: [0.25, 0.12, 0.08], mallet: [0.5, 0.01],
+  },
+  strike_arc: {
+    kind: 'modal', gain: 0.3, reverb: 0.3, pan: 0, panSpread: 0, attack: 0.001, release: 0.4,
+    ratios: [1, 4, 8.01], amps: [1, 0.5, 0.35], decays: [0.3, 0.35, 0.2], mallet: [0.5, 0.015],
+  },
+  gather_light: { kind: 'noise', gain: 0.12, reverb: 0.3, pan: 0, panSpread: 0, attack: 0.6, release: 0.05, center: 2500, q: 0.8, ring: 0.1 },
+  gather_wood: { kind: 'noise', gain: 0.12, reverb: 0.2, pan: 0, panSpread: 0, attack: 0.6, release: 0.05, center: 2000, q: 0.8, ring: 0.1 },
+  gather_arc: { kind: 'noise', gain: 0.12, reverb: 0.3, pan: 0, panSpread: 0, attack: 0.6, release: 0.05, center: 3000, q: 0.8, ring: 0.1 },
 }
 
 // Level of each recorded instrument (VSCO 2 CE pack), measured on a single
@@ -174,6 +191,8 @@ const SAMPLE_GAIN = {
   flute: 0.5, oboe: 0.61, clarinet: 0.97, horn: 0.85, trumpet: 0.38, trombone: 2.6,
   harp: 0.45, glass_piano: 1.95, timpani: 5.8, glockenspiel: 2.3, cymbal: 1, bass_drum: 1,
   cornet: 0.42, flugelhorn: 0.95, euphonium: 1, tuba: 1,
+  // Smithed sounds, set against the band they play with at an arrival.
+  strike_light: 1.8, strike_wood: 1.5, strike_arc: 1.35, gather_light: 1.8, gather_wood: 1.4, gather_arc: 1,
 }
 // Brightness of recorded instruments (scales the dynamics low-pass). Cornet
 // and flugelhorn reuse brighter recordings and are darkened to their own tone.
