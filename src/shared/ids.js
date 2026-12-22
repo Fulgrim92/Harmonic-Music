@@ -15,6 +15,8 @@ export const PATCHES = [
   'kick', 'snare', 'hat', 'hat_open', 'ride',
   // Combo and machine (Band cards; synthesized)
   'epiano', 'vibes', 'upright', 'saw_lead', 'synth_pad', 'synth_pluck', 'sub_bass',
+  // Smithed turning points, one pair per band (docs/design-cards/sound-smith.md)
+  'strike_light', 'strike_wood', 'strike_arc', 'gather_light', 'gather_wood', 'gather_arc',
 ]
 export const ROLES = ['lead', 'counter', 'pad', 'arp', 'bass', 'accent', 'inner', 'perc']
 export const ARTICULATIONS = ['sustain', 'legato', 'marcato', 'staccato', 'pizzicato', 'tremolo']
@@ -43,6 +45,11 @@ export const EVENT_STRIDE = 7
 // [root, lo, hi, velLo, velHi, start, length, loopStart, loopEnd, gain, articulation]
 // start/length/loop in frames; loop relative to start; -1 = one-shot.
 export const ZONE_STRIDE = 11
+
+// Smithed sounds (src/audio/smith-recipes.js): the MIDI note they are written
+// in, and how long a gather lasts there, in seconds, until the downbeat.
+export const SMITH_ROOT = 50
+export const SMITH_GATHER = 0.75
 
 // Pause and resume (main thread): the output gain falls with this time constant
 // (seconds) for PAUSE_FADE_MS before the context is suspended, and rises the

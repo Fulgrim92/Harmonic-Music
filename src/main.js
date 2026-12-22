@@ -1,22 +1,28 @@
-import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelIntent, requestTravel, cancelTravel, setMood, setAnswer, setSwell, setPulse, setBand, setDialect, chooseGate, releaseTarget, saveJourney, INTENTS, RELEASE } from './music/director.js'
+import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelIntent, requestTravel, cancelTravel, setMood, setAnswer, setSwell, setPeak, setPulse, setBand, setDialect, chooseGate, releaseTarget, saveJourney, createReplayDirector, INTENTS, RELEASE } from './music/director.js'
 import { PULSES } from './music/pulse.js'
 import { BANDS, PLAYER_VOICES } from './music/band.js'
 import { DIALECTS } from './music/dialect.js'
 import { leakBeat, LEAK_MAX, styleTitle, arrivalLine } from './music/gates.js'
-import { swayBeat, sweepRun, breakdown, pickup, PLAY_MAX } from './music/plays.js'
+import { swayBeat, sweepRun, dialChord, breakdown, pickup, PLAY_MAX } from './music/plays.js'
+import { BREATH_ROLES, breathLevel, addLayer, levelsOf } from './music/build.js'
+import { BLOOMS, BLOOM_IDS, BLOOM_PAIRS, BLOOM_KINDS, bloomClue, parseBlooms } from './music/blooms.js'
+import { makePiece, addPiece, parsePieces } from './game/pieces.js'
 import { RECIPES, RECIPE_IDS, parseAtlas, atlasJson } from './music/recipes.js'
 import { harmonyVoices, paceFor, responsePitch, echoPitch, flourishNotes, FLOURISH_PATCH_NAMES } from './game/flow.js'
 import { createScheduler, scheduleUntil, soundingAt, soundingInto } from './music/scheduler.js'
 import { chordAt } from './music/score.js'
-import { KIND_GATE, createWorld, updateWorld, writeInstances, unproject, ACTION_STRIDE, ACTION_INTENT, ACTION_CANCEL, ACTION_TRAVEL, ACTION_CANCEL_TRAVEL, ACTION_HARMONY, ACTION_PREVIEW, ACTION_CHOSEN, ACTION_SECTION, ACTION_CUE, ACTION_RESPONSE, ACTION_ECHO, ACTION_MILESTONE, ACTION_PICK, ACTION_LEAK, ACTION_SWAY, ACTION_SWEEP, ACTION_STILL, ACTION_RETURN, KIND_DIM, KIND_INTENT, KIND_FOUNDATION, KIND_TEXTURE, KIND_ORNAMENT } from './game/world.js'
-import { createRenderer, drawFrame, MAX_SPRITES, SPRITE_FLOATS, MAX_SCENERY, SKY_FLOATS, GRADE_FLOATS, MAX_STARS } from './gpu/renderer.js'
+import { KIND_GATE, createWorld, updateWorld, writeInstances, unproject, ACTION_STRIDE, ACTION_INTENT, ACTION_CANCEL, ACTION_TRAVEL, ACTION_CANCEL_TRAVEL, ACTION_HARMONY, ACTION_PREVIEW, ACTION_CHOSEN, ACTION_SECTION, ACTION_CUE, ACTION_RESPONSE, ACTION_ECHO, ACTION_MILESTONE, ACTION_PICK, ACTION_LEAK, ACTION_SWAY, ACTION_SWEEP, ACTION_STILL, ACTION_RETURN, ACTION_PEAK, ACTION_DIAL, KIND_DIM, KIND_LIGHT, KIND_INTENT, KIND_FOUNDATION, KIND_TEXTURE, KIND_ORNAMENT } from './game/world.js'
+import { createRenderer, drawFrame, MAX_SPRITES, SPRITE_FLOATS, MAX_SCENERY, GRADE_FLOATS, MAX_STARS } from './gpu/renderer.js'
+import { SKY_FLOATS } from './gpu/common.js'
+import { LOOKS, graceColour } from './game/looks.js'
 import { createScenery, updateScenery, writeScenery, SCN_FLOATS, REALMS } from './game/scenery.js'
 import { createGfx, updateGfx, gfxRung, pinGfx } from './game/quality.js'
 import { createBench, updateBench, benchOff, benchLines, parseOff, OFF_NAMES, OFF_SCENERY, OFF_STARS, OFF_BEINGS, OFF_GRADE } from './game/bench.js'
 import { createAwakening, updateAwakening, awakeStage, AWAKE_STAGES } from './game/awakening.js'
 import { createStarfield, updateStarfield, writeStars } from './game/starfield.js'
 import { createSynesthesia, updateSynesthesia } from './game/synesthesia.js'
-import { createTutorial, updateTutorial, announce } from './game/tutorial.js'
+import { createTutorial, updateTutorial, announce, explainRoom, explainFit, KNOWN_ALL } from './game/tutorial.js'
+import { createTilt, tiltEvent, updateTilt, leanOf, LEAN_LOW, LEAN_HIGH, lowGain, highGain } from './game/tilt.js'
 import { createCues, updateCues } from './game/cues.js'
 import { createPerformance, updatePerformance, writePerformance } from './game/performance.js'
 import { FAMILIES, FAMILY_ORDER } from './music/families.js'
@@ -24,6 +30,7 @@ import { nearestPcPitch } from './music/theory.js'
 import { EVENT_STRIDE, ROLES, PATCHES, ARTICULATIONS, CONTROL_PLAYER, CONTROL_PRESENCE, PAUSE_FADE_TAU, PAUSE_FADE_MS } from './shared/ids.js'
 import { exportSmf, createLiveMidi, liveMidiEvent } from './music/midi.js'
 import { loadSamplePack } from './audio/sample-loader.js'
+import { smithInstall } from './audio/smith.js'
 
 // Browser shell. The player steers a point of light through the world
 // (src/game/world.js): musical beings fly in before each phrase boundary and
@@ -70,7 +77,7 @@ const MAX_KEPT_PLANS = 2000
 
 const $ = (id) => document.getElementById(id)
 const ui = {
-  canvas: $('view'), overlay: $('overlay'), start: $('start'), note: $('note'), update: $('update'), relearn: $('relearn'), version: $('version'),
+  canvas: $('view'), overlay: $('overlay'), start: $('start'), note: $('note'), update: $('update'), relearn: $('relearn'), pieces: $('pieces'), tilt: $('tilt'), version: $('version'),
   pause: $('pause'), atlas: $('atlas'), auditionToggle: $('audition-toggle'), diagToggle: $('diag-toggle'),
   conductor: $('conductor'), travel: $('travel'), now: $('now'),
   audition: $('audition'), auditionInfo: $('audition-info'), mutes: $('mutes'), families: $('families'),
@@ -112,13 +119,6 @@ const playBatch = new Float64Array(PLAY_MAX * EVENT_STRIDE)
 
 // ---------- WebGPU and the world ----------
 
-// Realm looks: sky top, horizon glow, ground; then sprite colours per kind
-// (foundation, texture, ornament, gate, mote, conductor).
-const LOOKS = {
-  lumen: [0.07, 0.08, 0.18, 1.0, 0.62, 0.38, 0.02, 0.025, 0.04, 1, 0.55, 0.25, 0.55, 0.8, 1, 1, 0.95, 0.7, 0.9, 0.7, 1, 1, 0.85, 0.6, 1, 1, 1],
-  river: [0.015, 0.07, 0.08, 0.3, 0.95, 0.7, 0.01, 0.035, 0.03, 0.95, 0.6, 0.3, 0.4, 0.95, 0.85, 0.85, 1, 0.6, 0.7, 0.8, 1, 0.5, 1, 0.8, 0.9, 1, 0.95],
-  vault: [0.05, 0.03, 0.12, 0.75, 0.62, 1.0, 0.03, 0.02, 0.06, 1, 0.55, 0.35, 0.7, 0.75, 1, 1, 0.9, 1, 0.95, 0.8, 0.5, 0.85, 0.8, 1, 1, 0.95, 1],
-}
 // Emotion tint on the glow: [brightness, r, g, b] multipliers (film emotion system).
 const EMOTION_TINT = {
   serene: [1, 1, 1, 1], wonder: [1.3, 1, 1.05, 1.15], mystery: [0.7, 0.8, 0.95, 1.1],
@@ -134,6 +134,9 @@ const gfx = createGfx({ fixed: PARAMS.has('gfx') ? Number(PARAMS.get('gfx')) : -
 const OFF_FIXED = parseOff(PARAMS.get('off'))
 const bench = PARAMS.get('bench') === '1' ? createBench() : null
 let gpuSeq = 0
+let leanNow = 0
+let peakNow = 0
+let menuNow = 1 // the menu shows the world awake; it falls asleep when play begins
 const sceneryInst = new Float32Array(MAX_SCENERY * SCN_FLOATS)
 // Realm places: travels with the frame clock, reads the phrase that is heard.
 const scenery = createScenery({ seed: SEED, sampleRate: 1000, growth: PARAMS.has('grow') ? Number(PARAMS.get('grow')) : -1 })
@@ -165,8 +168,12 @@ const JOURNEY_KEY = 'qualia.journey'
 const ATLAS_OFF = PARAMS.get('atlas') === '0'
 const RECIPE_FORCE = RECIPE_IDS.includes(PARAMS.get('recipe')) ? PARAMS.get('recipe') : null
 let announcedPhrase = -1
-// Review aid: ?fork=1 brings the first gates in the second phrase, ?fork=3 three of them (such a journey is not saved).
+// Review aid: ?fork=1 brings the first gates in the third phrase, ?fork=3 three of them (such a journey is not saved).
 const FORK_SOON = PARAMS.get('fork') === '1' || PARAMS.get('fork') === '3'
+// Review aid: ?peak=1 starts with four layers and a full ring, so the light comes at once (not saved either). ?turn=0 plays by the rules before the turn.
+// ?peak=engine, choir or bells: the same with the layers of that bloom.
+const PEAK_LAYERS = { 1: ['foundation', 'texture', 'ornament', 'ornament'], ...Object.fromEntries(BLOOM_PAIRS.map((p) => [p, BLOOM_KINDS[p].concat(BLOOM_KINDS[p])])) }[PARAMS.get('peak')] || null
+const PEAK_SOON = PEAK_LAYERS !== null
 
 function loadAtlas() {
   if (ATLAS_OFF) return []
@@ -181,19 +188,87 @@ function rememberDiscovery(id) {
 }
 
 function saveLastJourney() {
-  if (audio === null || audio.director.baseline || ATLAS_OFF || RECIPE_FORCE || FORK_SOON) return
+  if (audio === null || audio.director.baseline || ATLAS_OFF || RECIPE_FORCE || FORK_SOON || PEAK_SOON) return
   try { localStorage.setItem(JOURNEY_KEY, JSON.stringify(saveJourney(audio.director))) } catch {}
 }
 
-// The atlas on the pause screen: discovered recipes by name, the rest as clues.
+// The blooms found so far, and the pieces of finished turns.
+const BLOOMS_KEY = 'qualia.blooms'
+const PIECES_KEY = 'qualia.pieces'
+const load = (key, parse) => { try { return parse(localStorage.getItem(key)) } catch { return [] } }
+let bloomsFound = ATLAS_OFF ? [] : load(BLOOMS_KEY, parseBlooms)
+let pieces = ATLAS_OFF ? [] : load(PIECES_KEY, parsePieces)
+// ?piece=<id>: listening to a finished piece instead of playing.
+const PIECE = pieces.find((p) => String(p.id) === PARAMS.get('piece')) || null
+let turnFrom = 0
+let readyShown = null
+let turnPeak = null
+
+function rememberBloom(id) {
+  if (bloomsFound.includes(id)) return
+  bloomsFound = bloomsFound.concat(id)
+  if (!ATLAS_OFF) try { localStorage.setItem(BLOOMS_KEY, JSON.stringify(bloomsFound)) } catch {}
+}
+
+// At the rest: the turn just heard becomes a piece.
+function keepPiece(info) {
+  const from = turnFrom
+  turnFrom = info.index + 1
+  if (audio.director.baseline || !audio.director.build || ATLAS_OFF || RECIPE_FORCE || FORK_SOON || PEAK_SOON || turnPeak === null) return
+  const p = makePiece({ journey: saveJourney(audio.director), from, to: info.index, bloom: turnPeak.bloom, peak: turnPeak.peak, place: FAMILIES[turnPeak.family].name, style: styleTitle(turnPeak), at: Date.now() })
+  turnPeak = null
+  if (p === null) return
+  // Another tab may have added pieces since.
+  pieces = addPiece(load(PIECES_KEY, parsePieces), p)
+  try { localStorage.setItem(PIECES_KEY, JSON.stringify(pieces)) } catch {}
+}
+
+function openPiece(id) {
+  const q = new URLSearchParams(location.search)
+  if (id === null) q.delete('piece')
+  else q.set('piece', String(id))
+  location.search = q.toString()
+}
+
+// The atlas on the pause screen and the menu: finished pieces to hear again,
+// then what has been found, by name, and the rest as clues.
 function showAtlas(on) {
   ui.atlas.classList.toggle('hidden', !on)
   if (!on) return
   const found = audio !== null && !audio.director.baseline ? audio.director.unlocked : loadAtlas()
   ui.atlas.replaceChildren()
-  const h = document.createElement('h2')
-  h.textContent = 'Atlas'
-  ui.atlas.append(h)
+  const heading = (text) => {
+    const h = document.createElement('h2')
+    h.textContent = text
+    ui.atlas.append(h)
+  }
+  const button = (text, act) => {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.textContent = text
+    b.addEventListener('click', act)
+    ui.atlas.append(b)
+  }
+  // On the menu the panel covers the button that opened it.
+  if (audio === null) button('Close', () => showAtlas(false))
+  if (PIECE !== null) button('Back to playing', () => openPiece(null))
+  if (pieces.length) {
+    heading('Your pieces')
+    for (const p of pieces) button(p.title, () => openPiece(p.id))
+  }
+  heading(`Peaks ${bloomsFound.length} of ${BLOOM_IDS.length}`)
+  for (const id of BLOOM_IDS) {
+    // Clues only for the band that plays; the others wait behind their gates.
+    if (!bloomsFound.includes(id) && !id.startsWith(`${audio !== null && audio.director.band ? audio.director.band : bandNow}-`)) continue
+    const p = document.createElement('p')
+    const known = bloomsFound.includes(id)
+    const b = document.createElement('b')
+    b.textContent = known ? BLOOMS[id].name : '?'
+    p.append(b, ' ', bloomClue(id))
+    if (!known) p.className = 'clue'
+    ui.atlas.append(p)
+  }
+  heading('Discoveries')
   for (const id of RECIPE_IDS) {
     const p = document.createElement('p')
     const known = found.includes(id)
@@ -203,6 +278,7 @@ function showAtlas(on) {
     if (!known) p.className = 'clue'
     ui.atlas.append(p)
   }
+  ui.atlas.scrollTop = 0
 }
 
 // The conducting lessons (cue, answer) have their own key, so players who
@@ -213,7 +289,7 @@ const LESSONS_KEY = 'qualia.conductingTaught'
 const KNOWN_KEY = 'qualia.known'
 function knownCaptions() {
   if (PARAMS.get('tutorial') === '1') return 0
-  if (PARAMS.get('tutorial') === '0') return 15
+  if (PARAMS.get('tutorial') === '0') return KNOWN_ALL
   try { return Number(localStorage.getItem(KNOWN_KEY)) || 0 } catch { return 0 }
 }
 
@@ -272,9 +348,46 @@ const instances = new Float32Array(MAX_SPRITES * SPRITE_FLOATS)
 const snd = { phrase: null, start: 0, fpt: 0, tick: 0 }
 const sndAt = { phrase: null, start: 0, fpt: 0, tick: 0 }
 const worldPhrase = { compiled: null, start: 0, fpt: 0 }
-const input = { x: 0, y: -0.35, active: false, held: false }
+const input = { x: 0, y: -0.35, active: false, held: false, tilt: false, roll: 0 }
 const tmp2 = new Float64Array(2)
 let world = null
+
+// The phone's rotation. Some browsers, an iPhone's among them, ask
+// for permission once, at Play. ?tilt=1: the A and D keys turn it instead, to try it on a computer.
+const TILT_KEY = 'qualia.tilt'
+const TILT_KEYS = PARAMS.get('tilt') === '1'
+const tilt = createTilt()
+try { tilt.enabled = PARAMS.get('tilt') !== '0' && localStorage.getItem(TILT_KEY) !== 'off' } catch {}
+if (TILT_KEYS) {
+  tilt.on = tilt.enabled = true
+  addEventListener('keydown', (e) => { if (e.key === 'a') tilt.target = -0.6; else if (e.key === 'd') tilt.target = 0.6 })
+  addEventListener('keyup', (e) => { if (e.key === 'a' || e.key === 'd') tilt.target = 0 })
+}
+function listenToTilt() {
+  if (TILT_KEYS || typeof DeviceOrientationEvent === 'undefined') return
+  // Listening does no harm where it is not allowed: nothing arrives. Newer
+  // browsers offer the question too, some answering neither yes nor no.
+  addEventListener('deviceorientation', (e) => tiltEvent(tilt, e.beta, e.gamma, screen.orientation ? screen.orientation.angle : 0))
+  if (typeof DeviceOrientationEvent.requestPermission === 'function') DeviceOrientationEvent.requestPermission().catch(() => {})
+}
+let leanSent = 0
+let leanSentAt = 0
+let leanBlocked = false
+// Leaning tips the balance between low and high. While something else holds the
+// instruments back it keeps out of the way, and speaks again afterwards.
+function sendLean(t) {
+  if (hushedLayer !== null || hushUntil >= 0 || world.still || world.hush > 0.01 || audio.director.baseline) { leanBlocked = true; return }
+  const lean = input.tilt && !world.dial ? leanOf(tilt.roll) : 0
+  if (t - leanSentAt < 80 || (!leanBlocked && (lean === leanSent || (Math.abs(lean - leanSent) < 0.04 && lean !== 0)))) return
+  // Nothing was tipped and nothing is: the levels others set are right.
+  const silent = leanBlocked && lean === 0 && leanSent === 0
+  leanBlocked = false
+  leanSentAt = t
+  leanSent = lean
+  if (silent) return
+  for (const r of LEAN_LOW) sendPresence(0, 0.15, lowGain(lean), ROLES.indexOf(r))
+  for (const r of LEAN_HIGH) sendPresence(0, 0.15, highGain(lean), ROLES.indexOf(r))
+}
 // The visible orchestra: the notes actually playing, as lights (src/game/performance.js).
 const orchestraLights = createPerformance()
 // Awakening: the place starts muted and misty and wakes as the player makes
@@ -405,6 +518,10 @@ function hushLayer(frame, layer) {
   if (layer !== null) for (const r of LAYER_ROLES[layer]) sendPresence(frame, 0.3, 0.2, ROLES.indexOf(r))
 }
 
+// Before the peak: the engine's numbers for the roles that hold their breath, and the boundary where they return (-1: they sound).
+const HUSH_ROLES = BREATH_ROLES.map((r) => ROLES.indexOf(r))
+let hushUntil = -1
+const PREVIEW_LIGHT = [PATCHES.indexOf('celesta'), 88, 1.6]
 const PREVIEW_DIM = [PATCHES.indexOf('choir_ooh'), 57, 1.1]
 
 function handleWorldActions(heardSeconds) {
@@ -488,7 +605,7 @@ function handleWorldActions(heardSeconds) {
       const kind = acts[o + 2]
       const pcs = soundingChordPcs(frame)
       if (pcs) {
-        const [patch, target, seconds] = kind === KIND_DIM ? PREVIEW_DIM : PREVIEW[kind]
+        const [patch, target, seconds] = kind === KIND_LIGHT ? PREVIEW_LIGHT : kind === KIND_DIM ? PREVIEW_DIM : PREVIEW[kind]
         const pitch = kind === KIND_FOUNDATION ? nearestPcPitch(target, [pcs[0]]) : nearestPcPitch(target, pcs)
         scheduleNote(frame, pitch, patch, acts[o + 3], seconds, ART_MARCATO)
       }
@@ -504,6 +621,10 @@ function handleWorldActions(heardSeconds) {
       if (soundingInto(audio.sched, acts[o + 1], sndAt)) postPlay(sweepRun(playBatch, sndAt.phrase, sndAt.start, sndAt.fpt, acts[o + 2] * 480, acts[o + 3], acts[o + 4]))
       pushOnset(acts[o + 1] / audio.sr, 0.7)
       if (navigator.vibrate) navigator.vibrate(12)
+    } else if (type === ACTION_DIAL) {
+      if (soundingInto(audio.sched, acts[o + 1] + 1, sndAt)) postPlay(dialChord(playBatch, sndAt.phrase, sndAt.start, sndAt.fpt, acts[o + 4] * 480, acts[o + 2], acts[o + 3]))
+      pushOnset(acts[o + 1] / audio.sr, 0.4 + 0.2 * acts[o + 3])
+      if (navigator.vibrate) navigator.vibrate(6 * acts[o + 3])
     } else if (type === ACTION_STILL) {
       postPlay(breakdown(playBatch, acts[o + 1], true, audio.sr))
     } else if (type === ACTION_RETURN) {
@@ -511,7 +632,18 @@ function handleWorldActions(heardSeconds) {
       if (acts[o + 2] > 0 && soundingInto(audio.sched, now, sndAt)) postPlay(pickup(playBatch, sndAt.phrase, sndAt.start, sndAt.fpt, acts[o + 2], (now + 64 - sndAt.start) / sndAt.fpt))
       postPlay(breakdown(playBatch, acts[o + 1], false, audio.sr))
       pushOnset(acts[o + 1] / audio.sr, 0.8)
+    } else if (type === ACTION_PEAK) {
+      // Steering into the light: the rhythm holds its breath until the peak.
+      const on = acts[o + 1] === 1
+      setPeak(d, on)
+      for (const r of HUSH_ROLES) sendPresence(0, on ? 0.4 : 0.1, on ? breathLevel(ROLES[r]) : 1, r)
+      hushUntil = on ? acts[o + 2] : -1
+      if (on && navigator.vibrate) navigator.vibrate(8)
     } else if (type === ACTION_CHOSEN) {
+      if (hushUntil >= 0) {
+        for (const r of HUSH_ROLES) sendPresence(hushUntil, 0.02, 1, r)
+        hushUntil = -1
+      }
       // The hushed layer is gone from the next phrase on, so its roles open again there.
       if (hushedLayer !== null) hushLayer(world.gBoundary, null)
       pushOnset(heardSeconds, 1)
@@ -558,11 +690,17 @@ async function startAudio() {
   }
   await ctx.resume()
   const sr = ctx.sampleRate
-  const director = BASELINE ? createBaselineDirector({ seed: SEED, family: START_FAMILY, ensemble: ENSEMBLE }) : createDirector({ seed: SEED, family: START_FAMILY, ensemble: ENSEMBLE, atlas: loadAtlas(), recipe: RECIPE_FORCE, pulse: pulseNow, band: bandNow, dialect: dialectNow })
-  if (FORK_SOON && !BASELINE) {
+  const director = PIECE !== null ? createReplayDirector(PIECE.journey, PIECE.from, PIECE.to) : BASELINE ? createBaselineDirector({ seed: SEED, family: START_FAMILY, ensemble: ENSEMBLE }) : createDirector({ seed: SEED, family: START_FAMILY, ensemble: ENSEMBLE, atlas: loadAtlas(), recipe: RECIPE_FORCE, pulse: pulseNow, band: bandNow, dialect: dialectNow, build: PARAMS.get('turn') !== '0' })
+  if (FORK_SOON && !director.baseline) {
     director.queue = ['Aq', 'C~']
     director.turnPhrases = 9
     if (PARAMS.get('fork') === '3') director.turns = 1
+  }
+  if (PEAK_SOON && director.build) {
+    for (const kind of PEAK_LAYERS) addLayer(director.layers, kind)
+    director.levels = levelsOf(director.layers)
+    director.chose = true
+    director.turnPhrases = 6
   }
   const plans = []
   const source = () => {
@@ -576,6 +714,7 @@ async function startAudio() {
   if (PARAMS.get('quality') === '0') setEconomy(true)
   // Recorded orchestra (VSCO 2 CE pack): plays synthesized until each instrument arrives.
   if (PARAMS.get('samples') === '0') setRecorded(false)
+  smithInstall(node.port)
   sampleStatus.state = 'loading'
   loadSamplePack(ctx, node.port, 'samples/', (p) => {
     sampleStatus.loaded = p.loaded
@@ -776,8 +915,17 @@ function updateNowPlaying() {
     const style = info.pulse ? styleTitle(info) : 'Symphonic'
     ui.now.textContent = `${fam.name} · ${slotName}${info.slot.endsWith('~') ? ' (varied)' : ''}${style !== 'Symphonic' ? ' · ' + style : ''}`
     if (info.arrive && tutorial !== null) announce(tutorial, now / audio.sr, arrivalLine(info, info.arrive))
+    if (info.dropped && tutorial !== null) explainRoom(tutorial, now / audio.sr)
     // The rest at the end of a turn is the natural place to stop: the journey is saved there.
-    if (info.gates) saveLastJourney()
+    if (info.peak) turnPeak = info
+    if (info.gates) { saveLastJourney(); keepPiece(info) }
+    if (info.gates && info.gates.some((g) => g.fit) && tutorial !== null) explainFit(tutorial, now / audio.sr)
+    if (info.bloom && !audio.director.baseline) {
+      if (tutorial !== null) announce(tutorial, now / audio.sr, `${bloomsFound.includes(info.bloom) ? '' : 'Discovered: '}${BLOOMS[info.bloom].line}`)
+      rememberBloom(info.bloom)
+    }
+    if (info.ready && info.ready !== readyShown && !bloomsFound.includes(info.ready) && tutorial !== null) announce(tutorial, now / audio.sr, 'Two layers doubled. The peak will be something new.')
+    readyShown = info.ready || null
     syncCards()
     renderConductor()
     if (!ui.audition.classList.contains('hidden')) renderAudition(snd)
@@ -917,6 +1065,9 @@ function frame(t) {
     const heard = (a.ctx.currentTime - (a.ctx.outputLatency || 0) - (a.ctx.baseLatency || 0)) * a.sr
     input.active = pointerDown || t - lastMouseMove < 300
     input.held = pointerDown && t - pointerDownAt > 350
+    updateTilt(tilt, Math.min(0.1, frameDt / 1000))
+    input.tilt = tilt.on && tilt.enabled
+    input.roll = input.tilt ? tilt.roll : 0
     const ok = soundingInto(a.sched, ahead, snd)
     worldPhrase.compiled = ok ? snd.phrase : null
     worldPhrase.start = snd.start
@@ -925,6 +1076,7 @@ function frame(t) {
     const offerGate = !d.baseline && d.phrasesInFamily >= 6 && !d.travelTarget
     const layer = d.baseline ? null : releaseTarget(d)
     world.release = layer === null ? -1 : INTENTS.indexOf(layer)
+    world.aspect = ui.canvas.width / Math.max(1, ui.canvas.height)
     updateWorld(world, heard, ahead, ok ? worldPhrase : null, offerGate, input)
     if (ok) updatePerformance(orchestraLights, worldPhrase, ahead, a.sr)
     if (!d.baseline) {
@@ -934,6 +1086,7 @@ function frame(t) {
       // Recipe inputs: an answer of 3+ notes in the quiet bar, and a held swell.
       if (world.respStart >= 0 && world.respCount >= 3) setAnswer(d)
       setSwell(d, world.held || world.dynamics > 0.78)
+      sendLean(t)
     }
     if (starfield !== null) updateStarfield(starfield, world)
     if (tutorial !== null) {
@@ -1000,6 +1153,7 @@ function frame(t) {
     if (running || audio === null) sceneryMs += Math.min(100, Math.max(0, frameDt))
     updateAwakening(awakening, Math.min(0.1, frameDt / 1000), info, progress, world)
     updateSynesthesia(synesthesia, Math.min(0.1, frameDt / 1000), info !== null ? sndAt.phrase : null, sndAt.tick, awakening.value, ABSTRACT_FIXED)
+    if (scenery.menu !== (audio === null)) { scenery.menu = audio === null; scenery.growthOverride = scenery.menu && !PARAMS.has('grow') ? 0.9 : PARAMS.has('grow') ? Number(PARAMS.get('grow')) : -1; scenery.started = false; scenery.count = 0 }
     // The journey rushes on transitions, and runs faster while the player flows.
     updateScenery(scenery, sceneryMs, info, bpm, world !== null ? world.dynamics : 0.5, 3 * awakening.rush + (world !== null ? paceFor(world.flow) - 0.55 * world.hush : 0))
     const off = OFF_FIXED | (bench !== null ? benchOff(bench) : 0)
@@ -1019,8 +1173,10 @@ function frame(t) {
       skyData[12 + c] = Math.max(0, graded[6 + c])
       skyData[16 + c] = scenery.weights[c]
     }
+    menuNow = audio === null ? 1 : Math.max(0, menuNow - Math.min(0.1, frameDt / 1000) / 4)
+    const awakeShown = Math.max(awakening.value, 0.85 * menuNow)
     // Unawakened, the place is muted: colour drains toward grey (the beings keep theirs).
-    const mistAmt = 1 - Math.max(0, Math.min(1, (awakening.value - 0.12) / 0.48))
+    const mistAmt = 1 - Math.max(0, Math.min(1, (awakeShown - 0.12) / 0.48))
     const sat = 1 - 0.72 * mistAmt
     // The rate of success colours the world: failing greys and dims it, flowing
     // makes it vivid and bright (the same mood the music follows).
@@ -1032,13 +1188,14 @@ function frame(t) {
       for (let c = 0; c < 3; c++) skyData[k + c] = (lum + (skyData[k + c] - lum) * sat * moodSat) * (k === 8 ? moodLight : 1)
     }
     skyData[19] = scenery.travel
-    skyData[24] = awakening.value
+    skyData[24] = awakeShown
     skyData[25] = awakening.rush
     for (let k = 0; k < 3; k++) {
       const o = k * 3
       const lum = 0.3 * synesthesia.colours[o] + 0.59 * synesthesia.colours[o + 1] + 0.11 * synesthesia.colours[o + 2]
       for (let c = 0; c < 3; c++) skyData[28 + k * 4 + c] = Math.max(0, (lum + (synesthesia.colours[o + c] - lum) * moodSat) * moodLight)
     }
+    for (let k = 28; k < 40; k += 4) graceColour(skyData, k)
     skyData[35] = world !== null ? world.flow : 0 // the streak: tunnel pulse (kiai)
     skyData[39] = world !== null ? world.cx : 0 // the tunnel leans as the player steers
     // Opening (recipe): the tunnel opens onto the place for the reprise's last bar.
@@ -1047,6 +1204,19 @@ function frame(t) {
     for (let c = 0; c < 3; c++) skyData[20 + c] = landmarks[c]
     skyData[23] = rung.detail
     skyData[26] = off & 3 // sky feature bits: colour field, place
+    // The horizon leans with the steering and along the path (small: comfort first).
+    const steer = world !== null ? world.cx : 0
+    leanNow += (-0.09 * steer - leanNow) * (1 - Math.exp(-Math.min(0.1, frameDt / 1000) * 1.6))
+    skyData[27] = leanNow + 0.045 * Math.sin(scenery.travel * 1.7) - 0.14 * leanOf(input.roll) // and with the phone, as through a window
+    // The conductor lights what it passes.
+    skyData[40] = steer
+    skyData[41] = world !== null ? world.cy : 0
+    skyData[42] = world !== null ? 0.35 + 0.65 * world.dynamics : 0
+    // The peak of a turn opens the sky, and it closes slowly over the phrase.
+    const peakTo = info !== null && info.peak ? 1 - 0.75 * progress : 0
+    peakNow += (peakTo - peakNow) * (1 - Math.exp(-Math.min(0.1, frameDt / 1000) * (peakTo > peakNow ? 5 : 1.2)))
+    skyData[43] = peakNow
+    gpu.samples = rung.msaa
     let grade = null
     // A milestone flashes the picture briefly, on its frame.
     const msAge = running && world !== null ? heardS - world.milestoneAt / audio.sr : 9
@@ -1177,15 +1347,33 @@ ui.relearn.addEventListener('click', () => {
   ui.relearn.textContent = 'Tutorial on next play'
 })
 
+const tiltLabel = () => { ui.tilt.textContent = tilt.enabled ? 'Tilt on' : 'Tilt off' }
+tiltLabel()
+ui.tilt.addEventListener('click', () => {
+  tilt.enabled = !tilt.enabled
+  tiltLabel()
+  try { localStorage.setItem(TILT_KEY, tilt.enabled ? 'on' : 'off') } catch {}
+})
+ui.pieces.hidden = pieces.length === 0 && bloomsFound.length === 0 && PIECE === null
+ui.pieces.addEventListener('click', () => showAtlas(ui.atlas.classList.contains('hidden')))
+if (PIECE !== null) {
+  ui.start.textContent = 'Listen'
+  ui.note.textContent = PIECE.title
+}
+
 // ---------- Boot ----------
 
 ui.start.addEventListener('click', async () => {
   ui.start.disabled = true
   try {
+    listenToTilt() // first: an iPhone allows asking only straight from the tap
     await startAudio()
     ui.overlay.classList.add('gone')
+    showAtlas(false)
     ui.pause.hidden = false
     world = createWorld({ seed: SEED, sampleRate: audio.sr })
+    if (PEAK_SOON) world.ring = 1
+    world.dialSoon = PARAMS.get('dial') === '1' // review aid: a dial in every phrase that has room
     starfield = createStarfield({ sampleRate: audio.sr })
     // Buttons remain only as a developer fallback (?buttons=1); play happens in the world.
     if (PARAMS.get('buttons') === '1') {
@@ -1255,6 +1443,7 @@ ui.pause.addEventListener('click', () => {
   audio.paused = !audio.paused
   ui.pause.textContent = audio.paused ? 'Resume' : 'Pause'
   showAtlas(audio.paused)
+  ui.tilt.hidden = !audio.paused || !tilt.on
   if (audio.paused) { saveLastJourney(); suspendFaded() } else resumeFaded()
 })
 

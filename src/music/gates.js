@@ -66,6 +66,29 @@ export function gateOffers(now, heard, count, rng) {
   return out
 }
 
+// How well each card suits a kind of layer: ground likes a beat, crystal space
+// and rich chords, the star quick notes and light swing.
+const CARD_SUITS = {
+  foundation: { four: 3, swing: 2, half: 1, machine: 2, combo: 1, modal: 1 },
+  texture: { drift: 3, half: 2, orchestra: 2, extended: 2, romantic: 1 },
+  ornament: { swing: 3, straight: 2, four: 1, combo: 2, machine: 1, modal: 2, extended: 1 },
+}
+const suits = (value, mix) => Object.keys(CARD_SUITS).reduce((n, k) => n + mix[k] * (CARD_SUITS[k][value] || 0), 0)
+
+// One of the gates answers how the player just built (mix: levels per kind at
+// the peak): the card that suits it most, if it suits better than the one that
+// plays. The other gates stay what they were, a way to something else.
+export function fitOffers(offers, now, mix) {
+  let best = null
+  offers.forEach((o, i) => {
+    for (const value of CARD_VALUES[o.kind]) {
+      const gain = suits(value, mix) - suits(now[o.kind], mix)
+      if (gain > 0 && (best === null || gain > best.gain)) best = { i, value, gain }
+    }
+  })
+  return best === null ? offers : offers.map((o, i) => (i === best.i ? { kind: o.kind, value: best.value, fit: true } : o))
+}
+
 // ---------- The leak: a gate's card, heard from its side ----------
 
 // Drum strokes per beat of the bar: [tick, patch, velocity]. Velocities are set

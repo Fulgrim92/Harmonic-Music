@@ -127,6 +127,23 @@ export function sweepRun(out, c, S, fpt, tick, count, ranks) {
   return n
 }
 
+// ---------- The dial ----------
+
+// The phone turned to a mark on a bar line: a rolled chord, fuller the closer it
+// was (grade 1..3), higher with each mark; the last one closes with an octave.
+export const DIAL_MARKS = 3
+export function dialChord(out, c, S, fpt, tick, k, grade) {
+  const who = runBand(c)
+  const patch = PLAY_PATCH[who.patch]
+  const pcs = chordAt(c, tick).pcs
+  const last = k === DIAL_MARKS - 1
+  const count = 1 + grade + (last ? 1 : 0)
+  let n = 0
+  for (let i = 0; i < count; i++) n = playNote(out, n, S + (tick + i * 30) * fpt, 900 * fpt, chordLadder(pcs, who.lo + 5 * k, i), who.vel + 4 * grade - 2 * i, patch, PLAY_ACCENT, PLAY_LEGATO)
+  if (last && grade === 3) n = playNote(out, n, S + (tick + count * 30) * fpt, 1200 * fpt, chordLadder(pcs, 72, 0) + 12, who.vel, patch, PLAY_ACCENT, PLAY_LEGATO)
+  return n
+}
+
 // ---------- Stillness ----------
 
 // The rhythm section and the moving lines; the harmony and the melody stay.

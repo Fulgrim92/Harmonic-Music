@@ -17,6 +17,7 @@ export const RANGES = {
   choir_aah: [48, 79], choir_ooh: [48, 77],
   timpani: [40, 55], celesta: [60, 108], glockenspiel: [79, 108], cymbal: [0, 127], bass_drum: [0, 127], kick: [0, 127], snare: [0, 127], hat: [0, 127], hat_open: [0, 127], ride: [0, 127],
   epiano: [28, 100], vibes: [53, 100], upright: [28, 62], saw_lead: [36, 100], synth_pad: [24, 100], synth_pluck: [36, 108], sub_bass: [24, 62],
+  strike_light: [44, 56], strike_wood: [44, 56], strike_arc: [44, 56], gather_light: [44, 56], gather_wood: [44, 56], gather_arc: [44, 56],
   cornet: [55, 86], flugelhorn: [53, 80], euphonium: [40, 72], tuba: [28, 58], // cornet includes the soprano cornet's top
 }
 

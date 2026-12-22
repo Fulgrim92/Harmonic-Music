@@ -1,24 +1,25 @@
 // Offline driver: the same director, scheduler and DSP engine the browser uses,
 // stepped faster than real time.
-import { createDirector, createBaselineDirector, nextFrom, setIntent, setPulse, setBand, setDialect, chooseGate, requestTravel } from '../../src/music/director.js'
+import { createDirector, createBaselineDirector, nextFrom, setIntent, setPulse, setBand, setDialect, chooseGate, requestTravel, setPeak, cancelIntent, INTENTS } from '../../src/music/director.js'
 import { createScheduler, scheduleUntil } from '../../src/music/scheduler.js'
 import { createEngine, enqueueEvents, renderBlock, setRoleMute } from '../../src/audio/engine.js'
-import { EVENT_STRIDE, ROLES } from '../../src/shared/ids.js'
-import { createWorld, updateWorld, ACTION_STRIDE, ACTION_PICK, ACTION_LEAK, ACTION_SWAY, ACTION_SWEEP, ACTION_STILL, ACTION_RETURN } from '../../src/game/world.js'
+import { BREATH_ROLES, breathLevel } from '../../src/music/build.js'
+import { EVENT_STRIDE, ROLES, CONTROL_PRESENCE } from '../../src/shared/ids.js'
+import { createWorld, updateWorld, ACTION_STRIDE, ACTION_PICK, ACTION_LEAK, ACTION_SWAY, ACTION_SWEEP, ACTION_STILL, ACTION_RETURN, ACTION_INTENT, ACTION_CANCEL, ACTION_CHOSEN, ACTION_PEAK, ACTION_DIAL, KIND_DIM } from '../../src/game/world.js'
 import { leakBeat, LEAK_MAX } from '../../src/music/gates.js'
-import { swayBeat, sweepRun, breakdown, pickup, PLAY_MAX } from '../../src/music/plays.js'
+import { swayBeat, sweepRun, dialChord, breakdown, pickup, PLAY_MAX } from '../../src/music/plays.js'
 import { soundingInto } from '../../src/music/scheduler.js'
 import { chordAt } from '../../src/music/score.js'
-import { installPack, packAvailable } from './samples-node.mjs'
+import { installPack, installSmith, packAvailable } from './samples-node.mjs'
 
 export const BLOCK = 128
 
 // actions: [{ at: seconds, intent } | { at: seconds, pulse, band, dialect } | { at: seconds, travel: true | familyId }], sorted by time.
 export function runOffline({
   seed = 1, seconds, sampleRate = 48000, collect = false, family = 'lumen', baseline = false,
-  autoTravel = true, actions = [], solo = null, render = true, onEvents = null, onPhrase = null, idioms = null, samples = 'auto', ensemble = 'orchestra', pulse = 'straight', band = 'orchestra', dialect = 'romantic', steer = null, leaks = true, plays = false,
+  autoTravel = true, actions = [], solo = null, render = true, onEvents = null, onPhrase = null, idioms = null, samples = 'auto', ensemble = 'orchestra', pulse = 'straight', band = 'orchestra', dialect = 'romantic', steer = null, leaks = true, plays = false, turn = false,
 }) {
-  const director = baseline ? createBaselineDirector({ seed, family, ensemble }) : createDirector({ seed, family, autoTravel, idioms, ensemble, pulse, band, dialect })
+  const director = baseline ? createBaselineDirector({ seed, family, ensemble }) : createDirector({ seed, family, autoTravel, idioms, ensemble, pulse, band, dialect, build: turn })
   const phrases = []
   let planMs = 0
   let planMaxMs = 0
@@ -36,6 +37,7 @@ export function runOffline({
   const eng = createEngine(sampleRate)
   // samples: 'auto' uses the recorded pack when it has been built, 'off' forces the synthesizer.
   const sampled = samples !== 'off' && packAvailable() ? installPack(eng) : 0
+  installSmith(eng)
   if (solo) for (let r = 0; r < ROLES.length; r++) setRoleMute(eng, r, ROLES[r] !== solo)
   const total = Math.ceil((seconds * sampleRate) / BLOCK) * BLOCK
   const left = collect ? new Float32Array(total) : null
@@ -54,6 +56,7 @@ export function runOffline({
   let blockMax = 0
   const applied = []
   // leaks: true, false, or 'only' (the gates alone, for measuring them).
+  // turn: the rules of the turn (src/music/build.js); the steering player's shapes and light count too.
   // plays: false, true, or 'only' (sway, sweep and stillness alone, without the score).
   // A player at the gates: steer(seconds, world) returns the light's input. The
   // world runs as in the browser; only its gate actions are applied (what is
@@ -67,10 +70,11 @@ export function runOffline({
   const played = []
   const play = new Float64Array(PLAY_MAX * EVENT_STRIDE)
   const playAction = (type, frame, a, b, c, e) => {
-    soundingInto(sched, type === ACTION_RETURN || type === ACTION_STILL ? frame : a, snd)
+    soundingInto(sched, type === ACTION_RETURN || type === ACTION_STILL ? frame : type === ACTION_DIAL ? a + 1 : a, snd)
     let n = 0
     if (type === ACTION_SWAY) n = swayBeat(play, snd.phrase, snd.start, snd.fpt, b, c)
     else if (type === ACTION_SWEEP) n = sweepRun(play, snd.phrase, snd.start, snd.fpt, b * 480, c, e)
+    else if (type === ACTION_DIAL) n = dialChord(play, snd.phrase, snd.start, snd.fpt, e * 480, b, c)
     else if (type === ACTION_STILL) n = breakdown(play, a, true, sampleRate)
     else {
       if (b > 0) n = pickup(play, snd.phrase, snd.start, snd.fpt, b, (frame + 64 - snd.start) / snd.fpt)
@@ -82,6 +86,21 @@ export function runOffline({
     for (let k = 0; k < n; k++) events.push(Array.from(play.subarray(k * EVENT_STRIDE, (k + 1) * EVENT_STRIDE)))
     played.push({ type, at: frame, frame: a, b, c, events, phrase: snd.phrase.info.index })
   }
+  let hushed = -1
+  const hush = (frame, seconds, on) => {
+    const e = new Float64Array(BREATH_ROLES.length * EVENT_STRIDE)
+    BREATH_ROLES.forEach((r, k) => e.set([frame, seconds * sampleRate, on ? breathLevel(r) : 1, 0, CONTROL_PRESENCE, ROLES.indexOf(r)], k * EVENT_STRIDE))
+    enqueueEvents(eng, e, BREATH_ROLES.length)
+  }
+  const turnAction = (type, frame, a, b) => {
+    if (type === ACTION_INTENT) setIntent(director, a === KIND_DIM ? 'release' : INTENTS[a])
+    else if (type === ACTION_CANCEL) cancelIntent(director)
+    else if (type === ACTION_PEAK) {
+      setPeak(director, a === 1)
+      hush(frame + 64, a ? 0.4 : 0.1, a === 1)
+      hushed = a ? b : -1
+    } else if (type === ACTION_CHOSEN && hushed >= 0) { hush(hushed, 0.02, false); hushed = -1 }
+  }
   const stepWorld = (frame) => {
     const ok = soundingInto(sched, frame, snd)
     seen.compiled = ok ? snd.phrase : null
@@ -90,7 +109,8 @@ export function runOffline({
     updateWorld(world, frame, frame, ok ? seen : null, false, steer(frame / sampleRate, world))
     for (let i = 0; i < world.actionCount; i++) {
       const [type, a, b, c, e] = world.actions.subarray(i * ACTION_STRIDE, (i + 1) * ACTION_STRIDE)
-      if (plays && type >= ACTION_SWAY && type <= ACTION_RETURN) playAction(type, frame, a, b, c, e)
+      if (turn) turnAction(type, frame, a, b)
+      if (plays && ((type >= ACTION_SWAY && type <= ACTION_RETURN) || type === ACTION_DIAL)) playAction(type, frame, a, b, c, e)
       if (type === ACTION_PICK) { chooseGate(director, a); picks.push({ at: frame / sampleRate, offer: a }) } else if (type === ACTION_LEAK) {
         soundingInto(sched, a, snd)
         const gates = snd.phrase.info.gates

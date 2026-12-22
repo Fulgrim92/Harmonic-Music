@@ -716,3 +716,96 @@ Details: [review packet](docs/reviews/2026-12-15-sway-sweep-stillness.md), [desi
 **Measured (desktop):** 300 tests; audio check on Lumen 196 pass, 0 warn, 0 fail; 292,826 bytes minified (285.96 KiB).
 
 **Unverified:** listening, play feel, the Poco.
+
+## 2026-12-22 — The turn: choices that count, a peak you set off
+
+Details: [review packet](docs/reviews/2026-12-22-the-turn.md), [design card](docs/design-cards/the-turn.md).
+
+**Director:** "Build both together".
+
+**Decisions**
+
+- Room for four layers, two of a kind. A fifth takes the place of the oldest; nothing decays within a turn; the rest clears them.
+- Shapes come every second phrase, and only those that would add something.
+- The reprise and triumph are kept for the peak (except a theme's first statement). The player sets it off by steering into the light of a full ring; otherwise a gentle one comes by itself.
+- Nothing drains the ring, it has no number and it is not saved.
+- Running figures (Alberti, nocturne, additive) belong to the second Ornament; before, they often hid what a pick had changed.
+- A director option, off by default, so older journeys replay exactly. No shader changes, to stay clear of the visual overhaul.
+- Review aids: `?peak=1`, `?turn=0`.
+
+**Measured (desktop):** 312 tests; 99% of scripted picks change what is played; every turn peaks before its rest; audio check on Lumen 219 pass, 2 warn, 0 fail; 302,977 bytes minified (295.88 KiB).
+
+**Unverified:** listening, play feel, the look, the Poco.
+
+## 2026-12-22 — The Sound Smith: strikes and gathers
+
+Details: [review packet](docs/reviews/2026-12-22-sound-smith.md), [design card](docs/design-cards/sound-smith.md).
+
+**Director:** "See if we can use the sound tool I have been building for you in the other project (equilibrium eternal) and use this for the style".
+
+**Decisions**
+
+- The tool's synthesis, recipes and rules are rewritten in JavaScript and run in the game; the tool itself (Python, tied to the other game's data) is not a dependency.
+- Its recordings are not used: §1 allows VSCO 2 CE only, and the Sonniss licence forbids passing sounds on loose. Using finished mixes would need the director's approval.
+- One pair of sounds per band (light, wood, electricity): a strike on arrivals and new style cards, a gather before arrivals and new realms. They are score events on the chord's root.
+- Rendered at startup and played by the existing sampler; no engine change. Validator track limit 23 → 25.
+
+**Measured (desktop):** 320 tests; audio check on Lumen 196 pass, 0 warn, 0 fail; every other note identical over 2,160 phrases; 305,025 bytes minified (297.88 KiB).
+
+**Found, not fixed:** the timpani often plays another chord tone than the root it is meant to (`rootAt` in `src/music/orchestrator.js` reads sorted pitches). Fixing it changes the plain game's sound.
+
+**Unverified:** listening, the Poco. **Next:** the director's ear; then perhaps the drum kit.
+
+## 2026-12-22 — Luminous depth: the visual overhaul
+
+Details: [review packet](docs/reviews/2026-12-22-luminous-depth.md), [design card](docs/design-cards/luminous-depth.md).
+
+**Director:** "improve visual style by moving also to three.js if needed".
+
+**Decisions**
+
+- **No three.js.** What was missing was depth, HDR light and bloom, which the own renderer now has. three.js would add about 840 KiB to a 286 KiB game, and the shaders would still have to be written. Design doc §1 is unchanged.
+- Scenery is real geometry built in code; reflections are a second, mirrored draw; bodies stay visible in the tunnel, edged in the chord's colours.
+- One file per realm (`src/gpu/realm-*.js`): sky, ground, landmark, meshes, material. `LOOKS` moved to `src/game/looks.js` and is read as linear light.
+- Quality rungs gained a sample count: 4x antialiasing on the two high rungs only.
+
+**Measured (desktop, software GPU):** 302 tests; no shader errors; 325,587 bytes minified (317.96 KiB).
+
+**Unverified:** the look, motion and comfort (director); frame time and the packed HDR format on the Poco.
+
+**Second pass (director: "improve further and also the style"):** gentler chord colours, silk instead of contour loops in the tunnel, an awake start menu, looks for the turn's light, ring and peak. Details in the same review packet.
+
+## 2026-12-22 — Blooms, gates that answer, pieces to keep
+
+Details: [review packet](docs/reviews/2026-12-22-the-turn.md) (second pass), [design card](docs/design-cards/blooms.md).
+
+**Director:** "improve further and also teh style".
+
+**Decisions**
+
+- Ideas 3 to 5 of the gameplay proposal are built, on the same branch as the turn. The style half is PR 2's second pass, merged here with PR 1, so there is one build to judge.
+- A bloom needs two kinds doubled, which fills the band: specialise and get something new, or spread and get the full band.
+- One gate per fork answers the player's layers; the others stay the least heard.
+- A piece is a journey plus a phrase range, so it replays from the seed instead of storing sound.
+- The light and the shapes alternate; before, a full ring ended all building.
+
+**Measured (desktop):** 343 tests; audio check on Lumen 218 pass, 3 warn, 0 fail; 361 KB minified.
+
+**Unverified:** listening, play feel, the look, the Poco. **Open:** the size budget (250 KiB) is exceeded by 41%.
+
+## 2026-12-22 — The dial: turning the phone
+
+Details: [review packet](docs/reviews/2026-12-22-the-turn.md) (third pass), [design card](docs/design-cards/dial.md).
+
+**Director:** "can we add some elements in which we assess the rotation of the phone".
+
+**Decisions**
+
+- Rotation is judged at bar lines (the dial) and felt all the time (leaning tips the balance and the view). It is always extra: no sensor, no switch or no wish to turn costs nothing.
+- Measured from where "up" is, not from the compass or the raw angles, so it works however the phone is held.
+- Marks stay within 30 degrees, below the point where screens usually flip.
+- The dial never shares a phrase with shapes, the light, gates or a sweep.
+
+**Measured (desktop):** 350 tests; audio check on Lumen 227 pass, 3 warn, 0 fail; 368,311 bytes minified.
+
+**Unverified:** everything on a real phone; listening, comfort, the look.
