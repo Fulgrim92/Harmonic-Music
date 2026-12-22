@@ -789,6 +789,6 @@ Details: [review packet](docs/reviews/2026-12-22-the-turn.md) (second pass), [de
 - A piece is a journey plus a phrase range, so it replays from the seed instead of storing sound.
 - The light and the shapes alternate; before, a full ring ended all building.
 
-**Measured (desktop):** 342 tests; audio check on Lumen 219 pass, 2 warn, 0 fail; 361 KB minified.
+**Measured (desktop):** 343 tests; audio check on Lumen 219 pass, 2 warn, 0 fail; 361 KB minified.
 
 **Unverified:** listening, play feel, the look, the Poco. **Open:** the size budget (250 KiB) is exceeded by 41%.

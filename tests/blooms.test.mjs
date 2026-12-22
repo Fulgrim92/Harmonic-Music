@@ -4,6 +4,8 @@ import { createDirector, nextCompiled, nextFrom, setIntent, setPeak, saveJourney
 import { BLOOMS, BLOOM_IDS, BLOOM_KINDS, bloomFor, bloomClue, parseBlooms } from '../src/music/blooms.js'
 import { fitOffers, CARD_VALUES } from '../src/music/gates.js'
 import { makePiece, addPiece, parsePieces, PIECES_MAX } from '../src/game/pieces.js'
+import { runOffline } from '../scripts/lib/offline.mjs'
+import { turnPlayer } from '../scripts/lib/player.mjs'
 import { FAMILY_ORDER } from '../src/music/families.js'
 import { PULSES } from '../src/music/pulse.js'
 import { BANDS } from '../src/music/band.js'
@@ -99,4 +101,11 @@ test('a turn is kept as a piece, survives storage, and the oldest makes room', (
   assert.equal(back[0].id, PIECES_MAX + 2)
   assert.deepEqual(parsePieces(JSON.stringify([{ ...p, to: 999 }, { ...p, journey: {} }, null, p])).length, 1)
   assert.equal(makePiece({ journey: { ...saveJourney(d), complete: false }, from: 0, to: 3, at: 1 }), null)
+})
+
+test('in the world: a complete pair is not broken by a light that rests at home', () => {
+  for (const [pair, kinds] of [['engine', [0, 2]], ['choir', [0, 1]], ['bells', [1, 2]]]) for (const seed of [5, 7, 22]) {
+    const run = runOffline({ seed, seconds: 175, render: false, turn: true, family: 'river', band: 'combo', pulse: 'swing', dialect: 'extended', steer: turnPlayer((n) => (n < 4 ? kinds[n % 2] : -1)) })
+    assert.equal(run.phrases.find((c) => c.info.peak).info.bloom, `combo-${pair}`, `seed ${seed}`)
+  }
 })

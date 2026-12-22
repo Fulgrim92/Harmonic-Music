@@ -126,7 +126,7 @@ const STILL_STEP = 0.05 // a resting finger trembles less than this
 // The light of the peak stands alone and high, clear of the light's home and of a sway.
 export const LIGHT_POS = [0, 0.55]
 // What fills the ring, as shares of it. Nothing drains it before the rest.
-const FILL_SHAPE = 0.08
+const FILL_SHAPE = 0.1
 const FILL_NOTE = 0.01
 const FILL_CUE = 0.05
 const FILL_ANSWER = 0.08
@@ -442,7 +442,10 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
         if (i >= 0) w.inGroup[i] = 1
       } else for (let k = 0; k < 3; k++) {
         if (!((w.shapes >> k) & 1)) continue
-        const i = spawnEntity(w, k, LANES[order[k]], KIND_HEIGHT[k], now, w.gArrive, 0)
+        // Once a pair is complete, what is offered would break it: keep it out of the
+        // light's own lane, so that nobody loses a bloom by resting.
+        const lane = w.ready && LANES[order[k]] === 0 ? LANES[2] : LANES[order[k]]
+        const i = spawnEntity(w, k, lane, KIND_HEIGHT[k], now, w.gArrive, 0)
         if (i >= 0) w.inGroup[i] = 1
       }
       if (w.release >= 0 && !w.light) {
