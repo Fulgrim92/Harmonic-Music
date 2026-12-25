@@ -231,6 +231,58 @@ export function reharmonize(sk, rng, { color = false } = {}) {
   return changed
 }
 
+// The earlier theme over new harmony (design doc §9): the melody keeps every
+// note, and every chord but the last tonic changes its root to another that
+// carries the melody's strong notes. No random draws.
+export function newHarmony(sk) {
+  const tonicPc = mod(sk.tonicMidi, 12)
+  const pcsOf = (c) => resolveChord(c, tonicPc, sk.mode).pcs
+  const cands = []
+  for (let deg = 0; deg < 7; deg++) {
+    const triad = diatonicQuality(sk.mode, deg, false)
+    if (triad !== 'dim') cands.push({ deg, alt: 0, q: triad }, { deg, alt: 0, q: diatonicQuality(sk.mode, deg, true) })
+  }
+  for (const b of BORROWED[sk.mode]) cands.push({ ...b, borrowed: true })
+  const last = sk.chords.length - 1
+  let borrowed = false
+  let changed = 0
+  for (let i = 0; i <= last; i++) {
+    const c = sk.chords[i]
+    if (c.res || (i === last && c.deg === 0)) continue
+    const start = chordTick(c)
+    const end = i < last ? chordTick(sk.chords[i + 1]) : sk.bars * TICKS_PER_BAR
+    const heard = sk.lead.filter((n) => n[0] < end && n[0] + n[1] > start)
+    const strong = heard.filter((n) => n[0] >= start && n[0] % HALF_BAR === 0).map((n) => notePc(sk, n))
+    const prev = i > 0 ? sk.chords[i - 1] : null
+    const home = i + 1 === last && sk.chords[last].deg === 0
+    let best = null
+    let bestScore = -Infinity
+    for (const cand of cands) {
+      if ((cand.deg === c.deg && cand.alt === (c.alt || 0)) || (prev && cand.deg === prev.deg && cand.alt === (prev.alt || 0))) continue
+      if (home && cand.deg === 0) continue // the last chord is the arrival
+      if (cand.borrowed && borrowed) continue
+      const pcs = pcsOf(cand)
+      if (!strong.every((pc) => pcs.includes(pc))) continue
+      let score = pcs.length > 3 ? 0.4 : 0
+      // The other notes count by how long they sound over the chord.
+      for (const n of heard) score += (pcs.includes(notePc(sk, n)) ? 1 : -1) * Math.min(2, (Math.min(end, n[0] + n[1]) - Math.max(start, n[0])) / PPQ)
+      if (prev && !prev.res) {
+        const motion = mod(cand.deg - prev.deg, 7)
+        if (motion === 3) score += 1
+        else if (motion === 1 || motion === 6) score += 0.5
+      }
+      if (home && (cand.deg === 4 || cand.deg === 3)) score += 1.5
+      if (cand.borrowed) score += 0.75
+      if (score > bestScore) { bestScore = score; best = cand }
+    }
+    if (best === null) continue
+    if (best.borrowed) borrowed = true
+    sk.chords[i] = { bar: c.bar, beat: c.beat || 0, deg: best.deg, alt: best.alt, q: best.q, inv: 0 }
+    changed++
+  }
+  return changed >= 2
+}
+
 export function registerShift(sk) {
   const mean = sk.lead.reduce((a, n) => a + noteMidi(sk, n), 0) / Math.max(1, sk.lead.length)
   const k = mean < 70 ? 7 : -7
@@ -324,7 +376,7 @@ export function liquidation(sk) {
 
 export const TRANSFORMS = {
   diminution, sequence, inversion, fragmentation, reharmonize, register: registerShift, breath, displacement, augmentation, harmonicRhythm,
-  circleOfFifths, liquidation,
+  circleOfFifths, liquidation, newHarmony,
 }
 
 export function applyTransform(sk, name, rng, opts) {

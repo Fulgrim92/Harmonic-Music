@@ -357,8 +357,21 @@ function showHint() {
   }, 450)
 }
 
+// The place the player is in, and the one they came from (Return brings its landmark back).
+let placeNow = null
+let placeBefore = null
+const RETURN_HUE = 0.85
+
 function updateLandmarks(info, dt) {
   for (let i = 0; i < 3; i++) landmarkTarget[i] = scenery.weights[i]
+  if (info !== null && info.realm !== placeNow) {
+    placeBefore = placeNow
+    placeNow = info.realm
+  }
+  if (world !== null && world.back > 0 && placeBefore !== null) {
+    const r = REALMS.indexOf(placeBefore)
+    if (r >= 0) landmarkTarget[r] = Math.max(landmarkTarget[r], world.back)
+  }
   const d = audio !== null ? audio.director : null
   if (d !== null && info !== null) {
     let amount = 0
@@ -1236,7 +1249,9 @@ function drawPicture(t) {
     skyData[2] = ui.canvas.width / ui.canvas.height
     skyData[3] = world !== null ? world.dynamics : 0.5
     // Cues bend the realm colours: hue (lift), light (riser, pedal), warmth (amen).
-    for (let i = 0; i < 3; i++) hueRotateInto(look, i * 3, cues.hue, graded, i * 3)
+    // Return (recipe): the place the theme comes home to has changed its colours.
+    const hue = cues.hue + (world !== null ? RETURN_HUE * world.back : 0)
+    for (let i = 0; i < 3; i++) hueRotateInto(look, i * 3, hue, graded, i * 3)
     const glowMax = Math.max(graded[3], graded[4], graded[5])
     for (let c = 0; c < 3; c++) {
       graded[3 + c] = (graded[3 + c] + (GOLD[c] * glowMax - graded[3 + c]) * cues.warm) * cues.light

@@ -2,7 +2,7 @@
 // combinations of the player's own acts that become a composition technique and
 // a world phenomenon. Pure: no DOM, no clock.
 
-export const RECIPE_IDS = ['counterpoint', 'mirror', 'opening']
+export const RECIPE_IDS = ['counterpoint', 'mirror', 'opening', 'echoes', 'undertow', 'return']
 
 export const RECIPES = {
   counterpoint: {
@@ -26,6 +26,27 @@ export const RECIPES = {
     line: 'Discovered: Opening. Held tension resolved, and the world opened.',
     idiom: 'suspension',
   },
+  echoes: {
+    name: 'Echoes',
+    clue: 'Let the star shine twice, then answer the quiet bar.',
+    how: 'An answer in the quiet bar with two stars: the harp repeats in time, arch behind arch.',
+    line: 'Discovered: Echoes. The harp repeats in time, arch behind arch.',
+    idiom: 'echoes',
+  },
+  undertow: {
+    name: 'Undertow',
+    clue: 'Deep ground and a star pull against each other.',
+    how: 'The low orb and the star together: the bass leaves the beat and pulls at the ground.',
+    line: 'Discovered: Undertow. The bass left the beat, and the ground pulls.',
+    idiom: 'offbeat',
+  },
+  return: {
+    name: 'Return',
+    clue: 'Hold the swell over the crystal as the theme comes home.',
+    how: 'The crystal and a held swell into a reprise: the same melody over new harmony.',
+    line: 'Discovered: Return. The same melody came home to a changed place.',
+    transform: 'newHarmony',
+  },
 }
 
 // The recipe the player's acts complete for this phrase, or null. intent: the
@@ -38,6 +59,33 @@ export function triggeredRecipe(slotBase, intent, levels, answer, swell) {
   if (slotBase === 'R' && levels.foundation > 0 && swell) return 'opening'
   return null
 }
+
+// Every recipe the player's acts complete for this phrase, the first three in
+// the order above. Journeys composed by the first rules know only that one.
+export function completedRecipes(slotBase, intent, levels, answer, swell) {
+  if (slotBase === 'T' || slotBase === 'C') return []
+  const out = []
+  const first = triggeredRecipe(slotBase, intent, levels, answer, swell)
+  if (first !== null) out.push(first)
+  if (answer && levels.ornament >= 2) out.push('echoes')
+  if ((intent === 'foundation' && levels.ornament > 0) || (intent === 'ornament' && levels.foundation > 0)) out.push('undertow')
+  if (slotBase === 'R' && levels.texture > 0 && swell) out.push('return')
+  return out
+}
+
+// One of the completed recipes: one not discovered yet, else the one heard
+// longest ago. at: phrase index of each recipe's last use.
+export function chooseRecipe(completed, unlocked, at) {
+  let best = null
+  for (const id of completed) {
+    if (!unlocked.includes(id)) return id
+    if (best === null || (at[id] ?? -99) < (at[best] ?? -99)) best = id
+  }
+  return best
+}
+
+// Undertow needs a beat to pull against; Drift has none.
+export const recipeFits = (id, pulse) => id !== 'undertow' || pulse !== 'drift'
 
 // Repertoire: in development phrases the composer may use a discovered recipe
 // on its own. r: a draw in [0, 1) from a stream separate from the phrase's own.
