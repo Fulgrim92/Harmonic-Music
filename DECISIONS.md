@@ -899,3 +899,13 @@ Details: [design card](docs/design-cards/collection-and-sharing.md), [review pac
 **Unverified:** everything on a real phone (share sheet, file speed and memory, the recorded instruments in the file); listening; the look. **Open:** the size budget (250 KiB) is exceeded by 52%.
 
 **Merged with the timpani, the first two minutes and phone speed** (director: "Merge"): 399 tests; 299,547 bytes minified (292.53 KiB), 17% over 250 KiB.
+
+## 2026-12-25 — Fault: the published build drew its scenery ten times too large
+
+**Found** while comparing screenshots of the readable and the minified build. The minifier shortened the `.0` in `${8}.0` to `0.`, so the shader read 80 instead of 8. Mesh sizes, normals and pivots were ten times too large, and the smooth noise of the sky read the wrong cells. Live since the phone speed change of 2026-12-22 (407b58c). Reviews since then compared readable builds, so they did not show it.
+
+**Fixed:** digits right after a `${...}` stay as they are. A test covers the case and the real bundle.
+
+**Measured (desktop, software GPU):** three scenes, minified and readable build: now identical pixel for pixel.
+
+**Open:** phone speed figures taken from a published build after that change were measured with the wrong scenery.
