@@ -36,9 +36,11 @@ export function encodePiece({ journey: j, from, to }, print) {
   const inputs = j.inputs.slice(0, to + 1)
   // Moods come in hundredths; pieces kept before that need all their digits.
   const exact = inputs.some((x) => Math.round(x.mood * 100) / 100 !== x.mood)
+  // The ridden half bars, for journeys that have any.
+  const rides = inputs.some((x) => x.ride)
   out.push(SHARE_VERSION)
   num(j.seed)
-  out.push((j.autoTravel ? 1 : 0) | (j.ensemble === 'brass' ? 2 : 0) | (j.build ? 4 : 0) | (exact ? 8 : 0), SHARE_FAMILIES.indexOf(j.family))
+  out.push((j.autoTravel ? 1 : 0) | (j.ensemble === 'brass' ? 2 : 0) | (j.build ? 4 : 0) | (exact ? 8 : 0) | (rides ? 64 : 0), SHARE_FAMILIES.indexOf(j.family))
   num(j.movementPhrases)
   // The discoveries in the order they were made: the composer picks by position.
   out.push(...styleBytes(j), j.atlas.length, ...j.atlas.map((id) => SHARE_RECIPES.indexOf(id)))
@@ -49,6 +51,7 @@ export function encodePiece({ journey: j, from, to }, print) {
   for (const x of inputs) {
     const style = styleBytes(x)
     const turned = style[0] !== last[0] || style[1] !== last[1]
+    if (rides) out.push(x.ride || 0)
     out.push(SHARE_PENDING.indexOf(x.pending) | (x.answer ? 8 : 0) | (x.swell ? 16 : 0) | (x.peak ? 32 : 0) | (turned ? 64 : 0) | (x.travel !== null ? 128 : 0))
     if (exact) out.push(...new Uint8Array(new Float64Array([x.mood]).buffer))
     else out.push(Math.round(x.mood * 100) + 100)
@@ -67,7 +70,7 @@ function encodesAll(j, inputs, back) {
   const b = back.journey
   const card = (x, y) => (x.pulse || 'straight') === y.pulse && (x.band || 'orchestra') === y.band && (x.dialect || 'romantic') === y.dialect
   return ['seed', 'family', 'autoTravel', 'movementPhrases', 'ensemble', 'idioms', 'recipe'].every((k) => j[k] === b[k]) && !!j.build === b.build && card(j, b) && j.atlas.join() === b.atlas.join() &&
-    inputs.every((x, i) => ['mood', 'pending', 'travel', 'answer', 'swell'].every((k) => x[k] === b.inputs[i][k]) && !!x.peak === !!b.inputs[i].peak && card(x, b.inputs[i]))
+    inputs.every((x, i) => ['mood', 'pending', 'travel', 'answer', 'swell'].every((k) => x[k] === b.inputs[i][k]) && !!x.peak === !!b.inputs[i].peak && (x.ride || 0) === (b.inputs[i].ride || 0) && card(x, b.inputs[i]))
 }
 
 // Text from a link: { journey, from, to, print }, or null when it is damaged.
@@ -104,11 +107,12 @@ export function decodePiece(text) {
   const to = num()
   let print = 0
   for (let k = 0; k < 4; k++) print += byte() * 256 ** k
-  if (bad || from > to || to - from >= SHARE_MAX_PHRASES || to >= JOURNEY_MAX_PHRASES || flags > 15) return null
+  if (bad || from > to || to - from >= SHARE_MAX_PHRASES || to >= JOURNEY_MAX_PHRASES || (flags & ~79) !== 0) return null
   const build = (flags & 4) !== 0
   const inputs = []
   let now = start
   for (let i = 0; i <= to && !bad; i++) {
+    const ride = flags & 64 ? byte() : 0
     const b = byte()
     let mood = 0
     if (flags & 8) {
@@ -118,7 +122,7 @@ export function decodePiece(text) {
     } else mood = (byte() - 100) / 100
     if (b & 64) now = style()
     const travel = b & 128 ? pick(SHARE_FAMILIES, byte()) : null
-    inputs.push({ pending: pick(SHARE_PENDING, b & 7), travel, mood, answer: (b & 8) !== 0, swell: (b & 16) !== 0, ...now, ...(build ? { peak: (b & 32) !== 0 } : {}) })
+    inputs.push({ pending: pick(SHARE_PENDING, b & 7), travel, mood, answer: (b & 8) !== 0, swell: (b & 16) !== 0, ...now, ...(build ? { peak: (b & 32) !== 0 } : {}), ...(ride ? { ride } : {}) })
   }
   if (bad || at !== bytes.length) return null
   const journey = {

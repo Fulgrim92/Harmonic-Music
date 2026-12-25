@@ -165,7 +165,7 @@ test('the leak plays tones of the chord or the key, in range, on the pulse it an
       for (const ch of c.chordTimeline) for (const kind of CARD_KINDS) for (const value of CARD_VALUES[kind]) for (const band of CARD_VALUES.band) {
         let total = 0
         for (let beat = 0; beat < 4; beat++) {
-          const n = leakBeat(out, { kind, value }, beat, 1000, FPT, 1, 0.5, ch.pcs, key, band)
+          const n = leakBeat(out, { kind, value }, beat, 1000, FPT, 1, 0.5, ch, key, band)
           assert.ok(n <= LEAK_MAX)
           total += n
           for (let k = 0; k < n; k++) {
@@ -186,7 +186,7 @@ test('the leak plays tones of the chord or the key, in range, on the pulse it an
     const d = createDirector({ seed: 1, family: 'river', autoTravel: false, pulse })
     for (let i = 0; i < 12; i++) for (const t of nextCompiled(d).plan.tracks) if (drums.includes(t.patch)) for (const n of t.notes) real.add(`${t.patch}@${n[0] % 1920}`)
     for (let beat = 0; beat < 4; beat++) {
-      const n = leakBeat(out, { kind: 'pulse', value: pulse }, beat, 0, 1, 2, 1, [0, 4, 7], { tonicMidi: 60, mode: 'major' }, 'orchestra')
+      const n = leakBeat(out, { kind: 'pulse', value: pulse }, beat, 0, 1, 2, 1, { pcs: [0, 4, 7], root: 0 }, { tonicMidi: 60, mode: 'major' }, 'orchestra')
       for (let k = 0; k < n; k++) assert.ok(real.has(`${PATCHES[out[k * EVENT_STRIDE + 4]]}@${beat * 480 + out[k * EVENT_STRIDE]}`), `${pulse} beat ${beat}`)
     }
   }
@@ -197,7 +197,7 @@ test('a leak is heard from its own side', () => {
   const level = (kind, value, seat) => {
     const eng = createEngine(SR)
     const out = new Float64Array(LEAK_MAX * EVENT_STRIDE)
-    const n = leakBeat(out, { kind, value }, 0, 100, 60, seat, 1, [0, 4, 7], { tonicMidi: 60, mode: 'major' }, 'orchestra')
+    const n = leakBeat(out, { kind, value }, 0, 100, 60, seat, 1, { pcs: [0, 4, 7], root: 0 }, { tonicMidi: 60, mode: 'major' }, 'orchestra')
     enqueueEvents(eng, out, n)
     const L = new Float32Array(128)
     const R = new Float32Array(128)

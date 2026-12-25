@@ -899,3 +899,20 @@ Details: [design card](docs/design-cards/collection-and-sharing.md), [review pac
 **Unverified:** everything on a real phone (share sheet, file speed and memory, the recorded instruments in the file); listening; the look. **Open:** the size budget (250 KiB) is exceeded by 52%.
 
 **Merged with the timpani, the first two minutes and phone speed** (director: "Merge"): 399 tests; 299,547 bytes minified (292.53 KiB), 17% over 250 KiB.
+
+## 2026-12-25 — Leaning, echoes and the gates' root
+
+Details: [design card](docs/design-cards/leaning.md), [review packet](docs/reviews/2026-12-25-leaning.md).
+
+**Director:** "Try to improve everything based on the initial design vision". This part is increment 6 of the Infinite Score.
+
+**Decisions**
+
+- One gate follows how you played, one is its neighbour in a named style, one is a surprise. Movement counts fully, the layers you built half.
+- Riding the path is most of the game, so the other three manners weigh more; otherwise everybody would lean to calm.
+- An echo is the composer's own melody, cut to the half bars that were ridden, so a saved piece needs one number per phrase.
+- Gates leak the chord from its real root (reported with the timpani on 2026-12-22).
+
+**Measured (desktop):** see the packet; journeys and links from before replay note for note.
+
+**Unverified:** listening; whether real players fall into the four manners; the Poco. **Open:** the size budget (250 KiB) stays exceeded; this adds about 5 KiB.

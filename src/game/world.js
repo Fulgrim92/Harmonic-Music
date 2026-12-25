@@ -202,7 +202,7 @@ export function createWorld({ seed = 1, sampleRate = 48000 } = {}) {
     ready: false, // these layers would make the peak something new
     gateFit: -1, // the gate that answers how the player just built, or -1
     gates: 0, gateSign: new Uint8Array(3), gateStart: 0, gateBar: 1,
-    lastPhraseStart: -1, lastMoteFrame: -Infinity, moteCount: 0,
+    lastPhraseStart: -1, phraseBar: 1, lastMoteFrame: -Infinity, moteCount: 0,
     // Discovery recipe of the sounding phrase (docs/design-cards/discovery-recipes.md):
     // RECIPE_* or -1, its frames, and the opening's 0..1 (read by the sky).
     recipe: -1, recipeStart: 0, recipeEnd: 0, recipeBar: 0, open: 0,
@@ -224,6 +224,7 @@ export function createWorld({ seed = 1, sampleRate = 48000 } = {}) {
     // the path point at the player's depth, and whether the light rides it.
     link: new Int16Array(MAX_E).fill(-1), lastMote: new Int16Array(2).fill(-1),
     pathOn: false, pathX: 0, pathY: 0, riding: 0,
+    ride: 0, rideAt: -1, // half bars of the melody ridden in phrase rideAt, a bit each (the echo of the next turn)
     combo: 0, bestCombo: 0, flow: 0, mood: 0, lastAcc: 0,
     flowStats: { perfect: 0, caught: 0, missed: 0, above: 0, below: 0 },
     // Conducting play: challenge, the waiting section and its two cue bar
@@ -398,7 +399,10 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
     // The melody of each new phrase becomes a ribbon of motes.
     if (S !== w.lastPhraseStart) {
       w.lastPhraseStart = S
+      w.phraseBar = barFrames
       w.phrases++
+      w.ride = 0
+      w.rideAt = c.info ? c.info.index : -1
       w.recipe = c.info ? RECIPE_KEYS.indexOf(c.info.recipe) : -1
       w.recipeStart = S
       w.recipeEnd = boundary
@@ -667,6 +671,7 @@ function catchNote(w, i, radius) {
     const hold = j >= 0 ? w.arrive[j] - w.arrive[i] : Math.max(w.dur[i], 0.3 * w.sr)
     emit(w, ACTION_HARMONY, w.arrive[i], w.pitch[i], acc + (below ? 2 : 0), Math.min(PATH_GAP, hold / w.sr))
     w.stats.harmonies++
+    w.ride |= 1 << Math.max(0, Math.min(7, Math.floor(((w.arrive[i] - w.lastPhraseStart) / w.phraseBar) * 2 + 0.05)))
   }
   w.combo++
   fillRing(w, FILL_NOTE, w.x[i], w.y[i], w.arrive[i], KIND_MOTE)

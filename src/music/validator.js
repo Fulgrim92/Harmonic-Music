@@ -85,8 +85,9 @@ export function checkStructure(p) {
     p.tracks.forEach((t, i) => {
       const path = `tracks[${i}]`
       if (!isObj(t)) return e.push(`${path}: object required`)
-      unknownKeys(t, ['role', 'patch', 'notes', 'articulation', 'dynamics'], path, e)
+      unknownKeys(t, ['role', 'patch', 'notes', 'articulation', 'dynamics', 'seat'], path, e)
       if ('articulation' in t && !ARTICULATIONS.includes(t.articulation)) e.push(`${path}.articulation: one of ${ARTICULATIONS.join(', ')}`)
+      if ('seat' in t && ![1, 2, 3].includes(t.seat)) e.push(`${path}.seat: 1 left, 2 middle, 3 right`)
       if ('dynamics' in t) {
         const d = t.dynamics
         const ok = Array.isArray(d) && d.length >= 1 && d.length <= LIMITS.maxDynamics &&

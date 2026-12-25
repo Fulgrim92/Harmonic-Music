@@ -1,4 +1,4 @@
-import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelIntent, requestTravel, cancelTravel, setMood, setAnswer, setSwell, setPeak, setPulse, setBand, setDialect, chooseGate, releaseTarget, saveJourney, replayJourney, createReplayDirector, INTENTS, RELEASE } from './music/director.js'
+import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelIntent, requestTravel, cancelTravel, setMood, setAnswer, setSwell, setPeak, setManner, setRide, setPulse, setBand, setDialect, chooseGate, releaseTarget, saveJourney, replayJourney, createReplayDirector, INTENTS, RELEASE } from './music/director.js'
 import { PULSES } from './music/pulse.js'
 import { BANDS, PLAYER_VOICES } from './music/band.js'
 import { DIALECTS } from './music/dialect.js'
@@ -8,6 +8,7 @@ import { BREATH_ROLES, breathLevel, addLayer, levelsOf } from './music/build.js'
 import { BLOOMS, BLOOM_IDS, BLOOM_PAIRS, BLOOM_KINDS, parseBlooms } from './music/blooms.js'
 import { makePiece, addPiece, parsePieces, pieceTitle } from './game/pieces.js'
 import { drawAtlas } from './game/atlas.js'
+import { createManner, updateManner } from './game/manner.js'
 import { SHARE_KEY, encodePiece, decodePiece, scorePrint } from './game/share.js'
 import { exportAudio } from './audio/export.js'
 import { RECIPES, RECIPE_IDS, parseAtlas, atlasJson } from './music/recipes.js'
@@ -396,6 +397,7 @@ const worldPhrase = { compiled: null, start: 0, fpt: 0 }
 const input = { x: 0, y: -0.35, active: false, held: false, tilt: false, roll: 0 }
 const tmp2 = new Float64Array(2)
 let world = null
+let manner = null
 
 // The phone's rotation. Some browsers, an iPhone's among them, ask
 // for permission once, at Play. ?tilt=1: the A and D keys turn it instead, to try it on a computer.
@@ -547,11 +549,10 @@ function playerPatches() {
 // One beat of a gate's card from its side of the stereo field (src/music/gates.js).
 function playLeak(offer, frame, level, beat) {
   const a = audio
-  const pcs = soundingChordPcs(frame)
-  if (!pcs || !sndAt.phrase.info.gates) return
+  if (!soundingInto(a.sched, frame, sndAt) || !sndAt.phrase.info.gates) return
   const gates = sndAt.phrase.info.gates
   const seat = offer === 0 ? 1 : offer === gates.length - 1 ? 3 : 2
-  const n = leakBeat(leakBatch, gates[offer], beat, Math.max(frame, a.ctx.currentTime * a.sr + 64), sndAt.fpt, seat, level, pcs, sndAt.phrase.plan, sndAt.phrase.info.band)
+  const n = leakBeat(leakBatch, gates[offer], beat, Math.max(frame, a.ctx.currentTime * a.sr + 64), sndAt.fpt, seat, level, chordAt(sndAt.phrase, sndAt.tick), sndAt.phrase.plan, sndAt.phrase.info.band)
   a.node.port.postMessage({ type: 'events', events: leakBatch, count: n })
 }
 
@@ -1155,6 +1156,10 @@ function drawPicture(t) {
       handleWorldActions(heard / a.sr)
       // The rate of success sets the mood the composer plans the next phrase with.
       setMood(d, world.mood)
+      // How they play decides what the gates offer; the path they ride returns a turn later.
+      updateManner(manner, world)
+      setManner(d, manner.ready ? manner.share : null)
+      setRide(d, world.rideAt, world.ride)
       // Recipe inputs: an answer of 3+ notes in the quiet bar, and a held swell.
       if (world.respStart >= 0 && world.respCount >= 3) setAnswer(d)
       setSwell(d, world.held || world.dynamics > 0.78)
@@ -1455,6 +1460,7 @@ ui.start.addEventListener('click', async () => {
     showAtlas(false)
     ui.pause.hidden = false
     world = createWorld({ seed: SEED, sampleRate: audio.sr })
+    manner = createManner()
     if (PEAK_SOON) world.ring = 1
     world.dialSoon = PARAMS.get('dial') === '1' // review aid: a dial in every phrase that has room
     starfield = createStarfield({ sampleRate: audio.sr })

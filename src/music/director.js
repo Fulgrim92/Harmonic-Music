@@ -7,7 +7,8 @@ import { EMOTIONS, targetEmotion, techniqueFor, applyEmotionToSkeleton, shapeTen
 import { validatePhrase, contourOf } from './validator.js'
 import { compilePhrase } from './score.js'
 import { BANDS, bandArrange, handOver } from './band.js'
-import { CARD_KINDS, gateOffers, fitOffers } from './gates.js'
+import { CARD_KINDS, gateOffers, fitOffers, leanOffers } from './gates.js'
+import { RIDE_ALL, ridden, bestRidden, addEcho } from './echo.js'
 import { DIALECTS, speak } from './dialect.js'
 import { PULSES, PULSE_TEMPO, stepTempo, pulseArrangement, pulseFunctional, pulseFinish } from './pulse.js'
 import { strikeFinish } from './strikes.js'
@@ -107,6 +108,11 @@ export function createDirector({ seed = 1, family = 'lumen', autoTravel = true, 
     // Gates: the turn so far, the offers of the last rest, the gate chosen (or
     // -1), how often each card was heard, the last phrase's cards and tempo feel.
     turnPhrases: 0, turns: 0, offers: null, gate: -1, heard: {}, was: null, tempo: PULSE_TEMPO[pulse],
+    // Leaning (docs/design-cards/leaning.md): how the turn is being played, or null.
+    manner: null,
+    // Echoes: which half bars of phrase rideAt were ridden (a bit each), the last
+    // phrase's melody, this turn's ridden lines and those of the turn before.
+    ride: 0, rideAt: -1, melody: null, rides: [], echoes: [],
     prev: { voicing: null, bassPitch: null, counterPitch: null, lastLeadPitch: null, bpm: null },
     recent: {},
     log: [], diagnostics: [],
@@ -149,6 +155,19 @@ export function setAnswer(d) {
 // next phrase is planned.
 export function setSwell(d, on) {
   d.swell = !!on
+}
+
+// How the turn is being played, shares per manner (src/game/manner.js), or null
+// for someone who hardly plays. It decides only what the next gates offer, so a
+// saved journey needs just the card that was taken.
+export function setManner(d, manner) {
+  d.manner = manner
+}
+
+// The half bars of phrase `index` whose melody the player rode, a bit each.
+export function setRide(d, index, bits) {
+  d.rideAt = index
+  d.ride = bits & RIDE_ALL
 }
 
 // The Pulse card (src/music/pulse.js) for the phrases planned from now on.
@@ -489,6 +508,8 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
   if (pulse !== 'straight') pulseFunctional(functional, pulse)
   const tempo = stepTempo(d.tempo, pulse)
   if (tempo !== 1) functional.bpm = Math.round(functional.bpm * tempo * 10) / 10
+  const melody = functional.tracks.find((t) => t.role === 'lead')
+  const line = melody ? { index: idx, tonicMidi: sk.tonicMidi, mode: sk.mode, notes: melody.notes.map((n) => n.slice()) } : null
   let colour = fallbackSlot || sparse ? null : chooseColour(d, fam, slot, slotBase, tension, idx, rng, intent)
   // An emotion can call for its own colour (melancholy solo, triumphant low brass).
   if (!colour && !fallbackSlot && !sparse && d.ensemble !== 'brass' && EMOTIONS[emotion].colour && idx - d.lastColourPhrase >= 3) colour = EMOTIONS[emotion].colour
@@ -498,6 +519,8 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
   if (lines) buildVoices(plan, lines, { levels, pulse, band, ensemble: d.ensemble, peak })
   const bloom = peak === PEAK_SET && lines && d.ensemble !== 'brass' ? bloomFor(d.levels, band) : null
   if (bloom) applyBloom(plan, bloom, lines)
+  // A path ridden a turn ago returns, far away (before the pulse, so it moves in the new style).
+  const echo = slotBase === 'Dev' && !fallbackSlot && !sparse && d.echoes.length > 0 && d.quiet.texture === 0 && technique !== 'drop' && line !== null && addEcho(plan, d.echoes[0], line.notes, d.ensemble === 'brass' ? 'brass' : band) ? d.echoes[0].index : null
   const arrive = d.was === null ? null : CARD_KINDS.find((k) => d.was[k] !== d[k]) || null
   if (arrive !== null && d.was.band !== band) handOver(plan, functional, d.was.band)
   // The pulse draws from its own stream, so 'straight' leaves every other draw as it was.
@@ -509,7 +532,7 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
     const took = r.idiom ? applied.includes(r.idiom) : sk.transforms.includes(r.transform)
     if (!took) { recipe = null; discovered = false }
   }
-  return { slot, slotBase, fam, sk, plan, prev, arr, idioms: applied, colour, emotion, technique, recipe, discovered, pulse, band, dialect, tempo, arrive, peak, bloom }
+  return { slot, slotBase, fam, sk, plan, prev, arr, idioms: applied, colour, emotion, technique, recipe, discovered, pulse, band, dialect, tempo, arrive, peak, bloom, line, echo }
 }
 
 // Plans, validates and compiles the next phrase. Commits any pending intent.
@@ -518,8 +541,11 @@ export function nextCompiled(d) {
   if (d.gate >= 0) d[d.offers[d.gate].kind] = d.offers[d.gate].value
   d.gate = -1
   d.offers = null
+  const ride = d.rideAt === idx - 1 ? d.ride : 0
+  const path = ride && d.melody ? ridden(d.melody, ride) : null
+  if (path) d.rides.push(path)
   // Every input the plan depends on, for saving and replaying the journey.
-  d.inputs.push({ pending: d.pending, travel: d.travelTarget, mood: d.mood, answer: d.answer, swell: d.swell, pulse: d.pulse, band: d.band, dialect: d.dialect, ...(d.build ? { peak: d.peak } : {}) })
+  d.inputs.push({ pending: d.pending, travel: d.travelTarget, mood: d.mood, answer: d.answer, swell: d.swell, pulse: d.pulse, band: d.band, dialect: d.dialect, ...(d.build ? { peak: d.peak } : {}), ...(ride ? { ride } : {}) })
   let intent = null
   let released = null
   let dropped = null
@@ -629,10 +655,13 @@ export function nextCompiled(d) {
     layers: d.build ? d.layers.map((l) => l.kind) : null, // the band so far, in order
     dropped, // the layer that made room for a new one, or null
     auto, // the layer the composer added, or null
+    echo: built.echo, // the phrase whose ridden path returns in this one, or null
     gates: null, // what the gates offer at the end of this phrase
   }
   d.was = { pulse: built.pulse, band: built.band, dialect: built.dialect }
   d.tempo = built.tempo
+  d.melody = built.line
+  if (built.echo !== null) d.echoes.shift()
   for (const k of CARD_KINDS) d.heard[d.was[k]] = (d.heard[d.was[k]] || 0) + 1
   if (d.build) {
     // What comes at the end of this phrase: shapes every second phrase, and
@@ -648,7 +677,10 @@ export function nextCompiled(d) {
   }
   if (built.slotBase === 'C' && (d.build || d.turnPhrases >= TURN_MIN)) {
     d.offers = gateOffers(d.was, d.heard, d.turns === 0 ? 2 : 3, createRng(phraseSeed(d.seed, idx) ^ 0x6a7e))
-    if (d.build && d.mix) d.offers = fitOffers(d.offers, d.was, d.mix)
+    if (d.manner) d.offers = leanOffers(d.offers, d.was, d.heard, d.manner, d.build ? d.mix : null)
+    else if (d.build && d.mix) d.offers = fitOffers(d.offers, d.was, d.mix)
+    d.echoes = bestRidden(d.rides)
+    d.rides = []
     compiled.info.gates = d.offers
     d.turns++
     d.turnPhrases = 0
@@ -738,6 +770,7 @@ export function journeyError(j) {
     if (x.travel !== null && !FAMILIES[x.travel]) return 'travel'
     if (typeof x.mood !== 'number' || !(Math.abs(x.mood) <= 1)) return 'mood'
     if (x.peak !== undefined && typeof x.peak !== 'boolean') return 'peak'
+    if (x.ride !== undefined && !(Number.isInteger(x.ride) && x.ride > 0 && x.ride <= RIDE_ALL)) return 'ride'
     if (typeof x.answer !== 'boolean' || typeof x.swell !== 'boolean') return 'flags'
     // Journeys saved before the style cards existed have none: they replay as the plain game.
     if (x.pulse !== undefined && !PULSES.includes(x.pulse)) return 'pulse'
@@ -763,6 +796,7 @@ export function replayJourney(j) {
     d.band = x.band || 'orchestra'
     d.dialect = x.dialect || 'romantic'
     d.peak = x.peak === true
+    setRide(d, d.phraseIndex - 1, x.ride || 0) // journeys saved before the echoes have none, and get none
     out.push(nextCompiled(d))
   }
   return out

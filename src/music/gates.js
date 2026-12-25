@@ -89,6 +89,45 @@ export function fitOffers(offers, now, mix) {
   return best === null ? offers : offers.map((o, i) => (i === best.i ? { kind: o.kind, value: best.value, fit: true } : o))
 }
 
+// How well each card suits a way of playing (docs/design-cards/leaning.md):
+// arcs, long calm lines; weave, side to side with the beat; low, low and still;
+// high, reaching up, sweeping, answering.
+export const MANNERS = ['arcs', 'weave', 'low', 'high']
+const MANNER_SUITS = {
+  arcs: { drift: 2, straight: 3, orchestra: 3, modal: 3, romantic: 1 },
+  weave: { swing: 3, four: 3, combo: 3, machine: 3, extended: 1 },
+  low: { half: 3, drift: 3, combo: 2, machine: 1, modal: 2 },
+  high: { extended: 3, four: 2, swing: 2, straight: 1, orchestra: 2, machine: 1, romantic: 2 },
+}
+const LAYERS_WEIGHT = 0.5 // what was built counts half as much as how the light moved
+const FRESH = 2 // what a card loses if it has played all along: nobody is offered the same two for ever
+
+// The gates after a turn that was played: one card the playing leaned toward
+// (fit), one that goes with it in a named style, and, of three, one surprise:
+// the least heard, as gateOffers drew it. manner: shares per MANNERS, together
+// 1; mix: levels per kind of layer, or null; heard: as in gateOffers.
+export function leanOffers(offers, now, heard, manner, mix) {
+  const layers = mix ? Object.values(mix).reduce((a, b) => a + b, 0) : 0
+  const phrases = Math.max(1, CARD_VALUES.pulse.reduce((n, v) => n + (heard[v] || 0), 0))
+  const score = (v) => MANNERS.reduce((n, k) => n + manner[k] * (MANNER_SUITS[k][v] || 0), 0) + (layers ? (LAYERS_WEIGHT * suits(v, mix)) / layers : 0) - (FRESH * (heard[v] || 0)) / phrases
+  const best = (skip, ok) => {
+    let top = null
+    offers.forEach((o, i) => {
+      if (i === skip) return
+      for (const value of CARD_VALUES[o.kind]) {
+        if (value === now[o.kind] || !ok(o.kind, value)) continue
+        const gain = score(value) - score(now[o.kind])
+        if (top === null || gain > top.gain) top = { i, value, gain }
+      }
+    })
+    return top
+  }
+  const lean = best(-1, () => true)
+  const kind = offers[lean.i].kind
+  const next = best(lean.i, (k, v) => NAMED_STYLES.some((s) => s[kind] === lean.value && s[k] === v)) || best(lean.i, () => true)
+  return offers.map((o, i) => (i === lean.i ? { kind, value: lean.value, fit: true } : i === next.i ? { kind: o.kind, value: next.value } : o))
+}
+
 // ---------- The leak: a gate's card, heard from its side ----------
 
 // Drum strokes per beat of the bar: [tick, patch, velocity]. Velocities are set
@@ -138,14 +177,21 @@ function stepPitch(rootPc, step, key, base) {
   return root + scale[(i + step) % 7] + 12 * Math.floor((i + step) / 7) - scale[i]
 }
 
+// A third, fifth or seventh of the key gives way to the chord's own beside it.
+function asSounding(p, step, root, pcs) {
+  if (![2, 4, 6].includes(step) || pcs.includes(mod(p, 12))) return p
+  for (const q of [p + 1, p - 1]) if (mod(q, 12) !== root && pcs.includes(mod(q, 12))) return q
+  return p
+}
+
 // Writes one beat of a gate's leak into `out` (events as in shared/ids.js, in
 // frames) and returns the count. offer: { kind, value }; beat 0..3 of the bar
 // at `frame`; seat 1 left, 2 middle, 3 right; level 0..1 scales
-// the velocity field, which a seated note reads as distance; pcs: the sounding
-// chord, root first; key: the plan's tonicMidi and mode; band: who plays now.
-export function leakBeat(out, offer, beat, frame, fpt, seat, level, pcs, key, band) {
+// the velocity field, which a seated note reads as distance; chord: the sounding
+// one ({ pcs, root }, src/music/score.js: its pitch classes are not in order); key: the plan's tonicMidi and mode; band: who plays now.
+export function leakBeat(out, offer, beat, frame, fpt, seat, level, chord, key, band) {
   let n = 0
-  const root = pcs[0]
+  const { pcs, root } = chord
   level *= LEAK_GAIN[offer.kind === 'dialect' ? `dialect/${band}` : offer.value]
   if (offer.kind === 'pulse') {
     const drums = LEAK_DRUMS[offer.value]
@@ -184,7 +230,11 @@ export function leakBeat(out, offer, beat, frame, fpt, seat, level, pcs, key, ba
     const steps = LEAK_STEPS[offer.value]
     for (let k = 0; k < steps.length; k++) {
       let p = stepPitch(root, steps[k], key, 55)
-      if (p < 0) { if (k >= pcs.length) break; p = nearestPcPitch(58 + 5 * k, [pcs[k]]) }
+      if (p < 0) {
+        // A root outside the key: the chord's own tones, upward from it.
+        if (k >= pcs.length) break
+        p = 55 + mod(root - 55, 12) + pcs.map((pc) => mod(pc - root, 12)).sort((a, b) => a - b)[k]
+      } else p = asSounding(p, steps[k], root, pcs)
       // A flat ninth grates against the root: leave it out.
       if (steps[k] % 7 === 1 && p >= 0 && mod(p - root, 12) === 1) continue
       n = leakNote(out, n, frame, fpt, seat, level, k * 40, 880 - k * 40, p, LEAK_CHORD[band] || 'harp', band === 'machine' ? 96 : 62, 'legato')
