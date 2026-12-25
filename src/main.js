@@ -18,13 +18,14 @@ import { createScheduler, scheduleUntil, soundingAt, soundingInto } from './musi
 import { chordAt } from './music/score.js'
 import { KIND_GATE, createWorld, updateWorld, writeInstances, unproject, ACTION_STRIDE, ACTION_INTENT, ACTION_CANCEL, ACTION_TRAVEL, ACTION_CANCEL_TRAVEL, ACTION_HARMONY, ACTION_PREVIEW, ACTION_CHOSEN, ACTION_SECTION, ACTION_CUE, ACTION_RESPONSE, ACTION_ECHO, ACTION_MILESTONE, ACTION_PICK, ACTION_LEAK, ACTION_SWAY, ACTION_SWEEP, ACTION_STILL, ACTION_RETURN, ACTION_PEAK, ACTION_DIAL, KIND_DIM, KIND_LIGHT, KIND_INTENT, KIND_FOUNDATION, KIND_TEXTURE, KIND_ORNAMENT } from './game/world.js'
 import { createRenderer, drawFrame, MAX_SPRITES, SPRITE_FLOATS, MAX_SCENERY, GRADE_FLOATS, MAX_STARS } from './gpu/renderer.js'
-import { SKY_FLOATS } from './gpu/common.js'
+import { SKY_FLOATS, STYLE_AT } from './gpu/common.js'
 import { LOOKS, graceColour } from './game/looks.js'
 import { createScenery, updateScenery, writeScenery, SCN_FLOATS, REALMS } from './game/scenery.js'
 import { createGfx, updateGfx, gfxRung, GFX_RUNGS, GFX_PHONE } from './game/quality.js'
 import { createPacer, paceFrame } from './game/pacer.js'
-import { createBench, updateBench, benchOff, benchFull, benchAuto, benchLines, parseOff, OFF_NAMES, OFF_SCENERY, OFF_STARS, OFF_BEINGS, OFF_GRADE, OFF_MIRROR, OFF_SMOOTH } from './game/bench.js'
+import { createBench, updateBench, benchOff, benchFull, benchAuto, benchLines, parseOff, OFF_NAMES, OFF_SCENERY, OFF_STARS, OFF_BEINGS, OFF_GRADE, OFF_MIRROR, OFF_SMOOTH, OFF_STYLE } from './game/bench.js'
 import { createAwakening, updateAwakening, awakeStage, AWAKE_STAGES } from './game/awakening.js'
+import { createStyleView, updateStyleView } from './game/styleview.js'
 import { createStarfield, updateStarfield, writeStars } from './game/starfield.js'
 import { createSynesthesia, updateSynesthesia } from './game/synesthesia.js'
 import { createTutorial, updateTutorial, announce, explainRoom, explainFit, KNOWN_ALL } from './game/tutorial.js'
@@ -140,7 +141,7 @@ const skyData = new Float32Array(SKY_FLOATS)
 // always measures the same rung.
 const GFX_KEY = 'qualia.gfxRung'
 const gfx = createGfx({ fixed: PARAMS.has('gfx') ? Number(PARAMS.get('gfx')) : -1, start: PARAMS.get('bench') === '1' ? GFX_PHONE : loadGfxRung() })
-// Feature switches (?off=field,place,scenery,stars,beings,grade,mirror,smooth) and the
+// Feature switches (?off=field,place,scenery,stars,beings,grade,mirror,smooth,style) and the
 // feature benchmark (?bench=1), design card docs/design-cards/lean-colour.md.
 const OFF_FIXED = parseOff(PARAMS.get('off'))
 const bench = PARAMS.get('bench') === '1' ? createBench() : null
@@ -150,6 +151,8 @@ let gpuSeq = 0
 let scriptMs = 0 // the last frame's own script time, measured for the bench only
 let leanNow = 0
 let peakNow = 0
+// How the sounding style looks; ?calm=1 or the system's reduced motion setting calms it.
+const styleView = createStyleView({ calm: PARAMS.get('calm') === '1' || matchMedia('(prefers-reduced-motion: reduce)').matches })
 let menuNow = 1 // the menu shows the world awake; it falls asleep when play begins
 const sceneryInst = new Float32Array(MAX_SCENERY * SCN_FLOATS)
 // Realm places: travels with the frame clock, reads the phrase that is heard.
@@ -1257,12 +1260,11 @@ function drawPicture(t) {
     updateSynesthesia(synesthesia, Math.min(0.1, frameDt / 1000), info !== null ? sndAt.phrase : null, sndAt.tick, awakening.value, ABSTRACT_FIXED)
     if (scenery.menu !== (audio === null)) { scenery.menu = audio === null; scenery.growthOverride = scenery.menu && !PARAMS.has('grow') ? 0.9 : PARAMS.has('grow') ? Number(PARAMS.get('grow')) : -1; scenery.started = false; scenery.count = 0 }
     // The journey rushes on transitions, and runs faster while the player flows.
-    updateScenery(scenery, sceneryMs, info, bpm, world !== null ? world.dynamics : 0.5, 3 * awakening.rush + (world !== null ? paceFor(world.flow) - 0.55 * world.hush : 0))
+    updateScenery(scenery, sceneryMs, info, bpm, world !== null ? world.dynamics : 0.5, 3 * awakening.rush + (world !== null ? paceFor(world.flow) - 0.55 * world.hush : 0) + styleView.surge)
     const off = OFF_FIXED | (bench !== null ? benchOff(bench) : 0)
     const rung = gfxRung(gfx)
     const sceneryCount = SCENERY_ON && (off & OFF_SCENERY) === 0 ? writeScenery(scenery, sceneryInst, MAX_SCENERY, rung.thin) : 0
     skyData[0] = t / 1000
-    skyData[1] = scorePulse()
     skyData[2] = ui.canvas.width / ui.canvas.height
     skyData[3] = world !== null ? world.dynamics : 0.5
     // Cues bend the realm colours: hue (lift), light (riser, pedal), warmth (amen).
@@ -1312,7 +1314,10 @@ function drawPicture(t) {
     // The horizon leans with the steering and along the path (small: comfort first).
     const steer = world !== null ? world.cx : 0
     leanNow += (-0.09 * steer - leanNow) * (1 - Math.exp(-Math.min(0.1, frameDt / 1000) * 1.6))
-    skyData[27] = leanNow + 0.045 * Math.sin(scenery.travel * 1.7) - 0.14 * leanOf(input.roll) // and with the phone, as through a window
+    skyData[27] = leanNow + 0.045 * Math.sin(scenery.travel * 1.7) - 0.14 * leanOf(input.roll) + styleView.lilt // and with the phone, as through a window
+    updateStyleView(styleView, Math.min(0.1, frameDt / 1000), info, info !== null ? sndAt.tick : 0, scorePulse(), instances, count, skyData[27], skyData[2], ui.canvas.height, skyData, 28)
+    skyData[1] = styleView.light
+    skyData.set(styleView.data, STYLE_AT)
     // The conductor lights what it passes.
     skyData[40] = steer
     skyData[41] = world !== null ? world.cy : 0
@@ -1341,7 +1346,7 @@ function drawPicture(t) {
     if (starfield !== null && running && (off & OFF_STARS) === 0) {
       starCount = writeStars(starfield, heardS * audio.sr, starInst, MAX_STARS, 0.6 + 0.4 * palette[12], 0.6 + 0.4 * palette[13], 0.6 + 0.4 * palette[14], skyData[1], awakening.value, t / 1000, 0.35 + 0.65 * synesthesia.abstract)
     }
-    drawFrame(gpu, skyData, sceneryInst, sceneryCount, instances, (off & OFF_BEINGS) === 0 ? count : 0, skyData[2], t / 1000, grade, starInst, starCount)
+    drawFrame(gpu, skyData, sceneryInst, sceneryCount, instances, (off & OFF_BEINGS) === 0 ? count : 0, skyData[2], t / 1000, grade, starInst, starCount, (off & OFF_STYLE) === 0 ? styleView : null)
   }
 }
 

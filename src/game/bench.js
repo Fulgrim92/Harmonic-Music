@@ -13,7 +13,8 @@ export const OFF_BEINGS = 16
 export const OFF_GRADE = 32
 export const OFF_MIRROR = 64
 export const OFF_SMOOTH = 128
-export const OFF_NAMES = ['field', 'place', 'scenery', 'stars', 'beings', 'grade', 'mirror', 'smooth']
+export const OFF_STYLE = 256
+export const OFF_NAMES = ['field', 'place', 'scenery', 'stars', 'beings', 'grade', 'mirror', 'smooth', 'style']
 
 export function parseOff(text) {
   let bits = 0
@@ -33,6 +34,7 @@ export const BENCH_STEPS = [
   { name: 'no scenery', off: OFF_SCENERY },
   { name: 'no beings', off: OFF_BEINGS },
   { name: 'no reflections', off: OFF_MIRROR },
+  { name: 'no style look', off: OFF_STYLE },
   { name: '4x antialiasing', off: 0, full: true },
 ]
 
@@ -47,7 +49,7 @@ const AUTO = BENCH_STEPS.length // the last row: the automatic quality, after th
 // The steps run in several short rounds, so that a change in the music, the place
 // or the phone's temperature touches all of them alike. Then the quality ladder
 // is let go (main.js reads benchAuto) and the second half of that time is measured.
-export function createBench({ settleMs = 600, measureMs = 1800, rounds = 3, autoMs = 24000 } = {}) {
+export function createBench({ settleMs = 600, measureMs = 1700, rounds = 3, autoMs = 24000 } = {}) {
   const rows = BENCH_STEPS.length + 1
   const hists = () => Array.from({ length: rows }, () => new Uint32Array(BINS))
   return {

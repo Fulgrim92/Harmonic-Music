@@ -9,6 +9,7 @@ import { SINGULARITY_WGSL, SINGULARITY_MESHES } from './realm-singularity.js'
 import { MIND_WGSL, MIND_MESHES } from './realm-mind.js'
 import { TRANSCENDENCE_WGSL, TRANSCENDENCE_MESHES } from './realm-transcendence.js'
 import { TUNNEL_WGSL } from './tunnel.js'
+import { STYLE_WGSL } from './style.js'
 
 // In the order of REALMS (src/game/scenery.js).
 export const REALM_ART = [
@@ -56,7 +57,7 @@ fn lit(m: Mat, albedo: vec3f, rough: f32) -> vec3f {
 }
 `
 
-export const SKY_WGSL = U_SKY_WGSL + REALM_API_WGSL + /* wgsl */ `
+export const SKY_WGSL = U_SKY_WGSL + STYLE_WGSL + REALM_API_WGSL + /* wgsl */ `
 struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) @interpolate(flat) air: vec4f }
 // The low-resolution colour field (f, g) from the field pass, and its sampler.
 @group(0) @binding(1) var fieldTex: texture_2d<f32>;
@@ -75,6 +76,7 @@ override WORLDS: u32 = 3u;
 @fragment fn fs(v: VO) -> @location(0) vec4f {
   fogV = v.air.rgb;
   mistV = v.air.w;
+  if (STYLED) { styleAt(v.pos.xy); }
   let px = fwidth(v.uv.y); // one pixel in screen heights
   let y = v.uv.y - 0.42;
   let persp = max(-2.5 * y, 0.0);
@@ -124,6 +126,7 @@ override WORLDS: u32 = 3u;
       col = mix(base, mix(s.rgb, fogC, fog), placeK);
       mirror = s.a * (1.0 - fog) * placeK * (1.0 - 0.8 * ab);
     }
+    if (STYLED) { col += styleGround(g.X, g.Z, d, persp, px) * (1.0 - ab); }
   } else if (placeK > 0.001) {
     var s = vec3f(0.0);
     if ((WORLDS & 1u) != 0u) {
@@ -168,6 +171,11 @@ override WORLDS: u32 = 3u;
   }
   // Horizon glow follows the music.
   col += u.glow.rgb * exp(-abs(y) * 16.0 - x * x * 5.0) * (0.05 + 0.2 * u.pulse + 0.06 * u.energy + 0.5 * rush) * (1.0 - 0.6 * ab);
+  if (STYLED) {
+    col = styleGrade(col, 0.0, 0.0);
+    // The sky's rings keep the colours of their own turns.
+    if (u.sx.x > 0.5 && y > 0.25) { col += skyRings(x, y, px); }
+  }
   return vec4f(col, 1.0 - mirror);
 }
 `
@@ -175,7 +183,7 @@ override WORLDS: u32 = 3u;
 // One mesh shader per realm. Instance layout: src/game/scenery.js writeScenery();
 // vertex layout: src/gpu/meshkit.js.
 export function meshWgsl(art) {
-  return U_WGSL + REALM_API_WGSL + art.wgsl + /* wgsl */ `
+  return U_WGSL + STYLE_WGSL + REALM_API_WGSL + art.wgsl + /* wgsl */ `
 override MIRROR: bool = false;
 struct MO {
   @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) n: vec3f, @location(2) q: vec3f,
@@ -190,6 +198,7 @@ struct MO {
   var grow = 1.0;
   if (vp.w >= 0.0) { grow = sstep(vp.w, vp.w + 0.3, ext.w); }
   var l = ${art.prefix}_move(mix(piv.xyz, vp.xyz, grow), piv.w, va);
+  if (STYLED) { l = styleMove(l, pos.z); }
   var n = vn.xyz;
   var sx = 0.75 / u.aspect;
   if (kind == 1) {
@@ -244,6 +253,10 @@ struct MO {
   let rim = pow(1.0 - abs(dot(m.n, m.v)), 2.5);
   c = mix(c, c * 0.35 + chordTint(m.va) * (lum(c) * 0.8 + rim * (0.7 + 1.2 * u.pulse)), ab);
   c = mix(c, fogColour(), max(fogAt(m.d), 1.0 - v.fade.x));
+  if (STYLED) {
+    styleAt(v.pos.xy);
+    c = styleGrade(c, 1.0 - fogAt(m.d), rim);
+  }
   return vec4f(c, 1.0);
 }
 `
