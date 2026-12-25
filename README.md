@@ -71,7 +71,7 @@ The old buttons are available for development with `?buttons=1` (keys 1, 2, 3, T
 
 URL options:
 - `?audition=1` opens the audition panel and hides the scene.
-- `&family=lumen|river|vault` picks the starting realm.
+- `&family=lumen|river|vault|knot|abyss|weave|home` picks the starting realm (Genesis, Living Forest, Crystalline Cathedral, Impossible Garden, Singularity, Infinite Mind, Transcendence). Realms already reached can also be picked on the start screen.
 - `&seed=N` sets the seed.
 - `&baseline=1` plays the random baseline for comparison.
 - `&diag=1` opens diagnostics.

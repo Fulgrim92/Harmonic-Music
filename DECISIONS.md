@@ -909,3 +909,21 @@ Details: [design card](docs/design-cards/collection-and-sharing.md), [review pac
 **Measured (desktop, software GPU):** three scenes, minified and readable build: now identical pixel for pixel.
 
 **Open:** phone speed figures taken from a published build after that change were measured with the wrong scenery.
+
+## 2026-12-25 — Seven worlds
+
+Details: [design card](docs/design-cards/seven-worlds.md), [review packet](docs/reviews/2026-12-25-seven-worlds.md).
+
+**Director:** "Try to improve everything based on the initial design vision".
+
+**Decisions**
+
+- The largest gap to the design document was that four of its seven realms did not exist and the journey had no destination. Both are built.
+- Old pieces and links keep their three worlds and every note; the game itself asks the director for seven (`worlds`, flag 32 in a link).
+- Reached worlds are lights on the start screen. Unreached ones are shown without a name.
+- Only the first world's shaders are waited for at the start.
+- Contains the minifier fix described above (PR 9): without it the new scenery was ten times too large in the built page.
+
+**Measured (desktop):** 408 tests; causality OK; a 20-minute soak through all seven worlds without late or dropped notes; 334,234 bytes minified (326.40 KiB), 31% over 250 KiB. Audio check: Knot and Abyss 0 fail, Weave and Home 1 fail each, explained in the review.
+
+**Unverified:** listening, look and motion in the running game, every phone speed.
