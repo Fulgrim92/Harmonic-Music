@@ -1,6 +1,6 @@
 // Renders the director's music offline to out/<name>.wav plus out/<name>.json
 // (accepted phrase plans), and prints objective checks.
-// Usage: npm run render -- [--seed 1] [--seconds 60] [--family lumen|river|vault]
+// Usage: npm run render -- [--seed 1] [--seconds 60] [--family lumen|river|vault|knot|abyss|weave|home]
 //          [--actions texture@10,ornament@30,travel@60] [--baseline] [--solo lead] [--name x]
 // WAVs are development previews: git-ignored and never bundled.
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -10,6 +10,7 @@ import { runOffline, toDbfs, parseActions } from './lib/offline.mjs'
 import { analyzePhrases } from './lib/analyze.mjs'
 import { encodeWav } from './lib/wav.mjs'
 import { ROOT } from './lib/build-html.mjs'
+import { FAMILY_ORDER } from '../src/music/families.js'
 import { exportSmf } from '../src/music/midi.js'
 
 const { values } = parseArgs({
@@ -32,7 +33,7 @@ const actions = parseActions(values.actions)
 const name = values.name || `${values.baseline ? 'baseline' : values.family}-seed${seed}${values.actions ? '-' + values.actions.replace(/[@,]/g, '_') : ''}${values.solo ? '-solo-' + values.solo : ''}`
 
 const t0 = performance.now()
-const r = runOffline({ seed, seconds, collect: true, family: values.family, baseline: values.baseline, actions, solo: values.solo || null, autoTravel: !values['no-travel'], samples: values.synth ? 'off' : 'auto', ensemble: values.ensemble })
+const r = runOffline({ seed, seconds, collect: true, family: values.family, baseline: values.baseline, actions, solo: values.solo || null, autoTravel: !values['no-travel'], samples: values.synth ? 'off' : 'auto', ensemble: values.ensemble, worlds: FAMILY_ORDER.length })
 const ms = performance.now() - t0
 
 let sumSq = 0

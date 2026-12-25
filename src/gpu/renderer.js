@@ -16,7 +16,7 @@ import { SCN_FLOATS, SCN_DUST, SCN_FIREFLY } from '../game/scenery.js'
 import { bakeNoise, bakeLattice, toHalfArray, NOISE_SIZE, LATTICE_SIZE } from './noisetex.js'
 import { SKY_FLOATS } from './common.js'
 import { MESH_BYTES, packMeshes } from './meshkit.js'
-import { REALM_ART, SKY_WGSL, meshWgsl } from './scene.js'
+import { REALM_ART, SKY_WGSL, SKY_EARLY, SKY_LATE, SKY_ALL, meshWgsl } from './scene.js'
 import { FIELD_WGSL } from './tunnel.js'
 import { AIR_WGSL } from './air.js'
 import { SPRITE_WGSL } from './beings.js'
@@ -40,27 +40,49 @@ const DEPTH_FRONT = [1, 1]
 const ADD_BLEND = { color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' } }
 const OVER_BLEND = { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' } }
 
-// The world pass's pipelines for one sample count.
-async function createWorldPipelines(device, modules, layouts, format, count) {
+// The world pass's pipelines for one sample count. Waits only for what the
+// first picture needs (first: its realm); the other realms' follow in the
+// background, one after another, and stay null until then.
+async function createWorldPipelines(device, modules, layouts, format, count, first) {
   const depth = (write, compare) => ({ format: 'depth24plus', depthWriteEnabled: write, depthCompare: compare })
   const multisample = { count }
-  const make = (module, buffers, blend, depthStencil, constants, layout) => device.createRenderPipelineAsync({
+  const make = (module, buffers, blend, depthStencil, constants, layout, shading = undefined) => device.createRenderPipelineAsync({
     layout,
     vertex: { module, entryPoint: 'vs', buffers, constants },
-    fragment: { module, entryPoint: 'fs', targets: [blend === null ? { format } : { format, blend }], constants: undefined },
+    fragment: { module, entryPoint: 'fs', targets: [blend === null ? { format } : { format, blend }], constants: shading },
     primitive: { topology: 'triangle-list' }, depthStencil, multisample,
   })
   const sprite = (mirror) => make(modules.sprite, [layouts.instance], ADD_BLEND, depth(false, 'greater-equal'), { MIRROR: mirror }, layouts.spritePipe)
-  const [sky, air, sprites, spritesMirror, ...meshes] = await Promise.all([
-    make(modules.sky, [], OVER_BLEND, depth(false, 'greater-equal'), {}, layouts.skyPipe),
-    make(modules.air, [layouts.instance], ADD_BLEND, depth(false, 'greater-equal'), {}, layouts.plainPipe),
-    sprite(0), sprite(1),
-    ...modules.meshes.flatMap((mod) => [0, 1].map((mirror) => make(mod, [layouts.instance, layouts.mesh], null, depth(true, 'greater'), { MIRROR: mirror }, layouts.plainPipe))),
+  const sky = (worlds) => make(modules.sky, [], OVER_BLEND, depth(false, 'greater-equal'), {}, layouts.skyPipe, { WORLDS: worlds })
+  const mesh = (realm, mirror) => make(modules.meshes[realm], [layouts.instance, layouts.mesh], null, depth(true, 'greater'), { MIRROR: mirror }, layouts.plainPipe)
+  const none = () => modules.meshes.map(() => null)
+  const set = { skies: [null, null, null, null], air: null, sprites: null, spritesMirror: null, meshes: none(), meshesMirror: none() }
+  const skyOf = (worlds) => sky(worlds).then((p) => { set.skies[worlds] = p })
+  const realmOf = (realm) => Promise.all([mesh(realm, 0), mesh(realm, 1)]).then(([a, b]) => { set.meshes[realm] = a; set.meshesMirror[realm] = b })
+  const group = first < 3 ? SKY_EARLY : SKY_LATE
+  await Promise.all([
+    skyOf(group), realmOf(first),
+    make(modules.air, [layouts.instance], ADD_BLEND, depth(false, 'greater-equal'), {}, layouts.plainPipe).then((p) => { set.air = p }),
+    sprite(0).then((p) => { set.sprites = p }), sprite(1).then((p) => { set.spritesMirror = p }),
   ])
-  return { sky, air, sprites, spritesMirror, meshes: meshes.filter((_, i) => i % 2 === 0), meshesMirror: meshes.filter((_, i) => i % 2 === 1) }
+  const rest = async () => {
+    for (let k = 1; k < modules.meshes.length; k++) await realmOf((first + k) % modules.meshes.length)
+    await skyOf(SKY_ALL)
+    await skyOf(SKY_EARLY + SKY_LATE - group)
+  }
+  rest().catch((e) => console.error('pipelines', e))
+  return set
 }
 
-export async function createRenderer(canvas) {
+// The smallest sky that has every world now in sight, or any that is ready.
+function skyFor(set, u) {
+  const early = u[16] + u[17] + u[18] + u[20] + u[21] + u[22] > 0.004
+  const late = u[44] + u[45] + u[46] + u[47] + u[48] + u[49] + u[50] + u[51] > 0.004
+  return set.skies[(early ? SKY_EARLY : 0) + (late ? SKY_LATE : 0)] || set.skies[SKY_ALL] || set.skies[SKY_EARLY] || set.skies[SKY_LATE]
+}
+
+// realm: the one the first picture shows (index into REALM_ART).
+export async function createRenderer(canvas, realm = 0) {
   if (!('gpu' in navigator)) throw new Error('navigator.gpu missing: this browser does not expose WebGPU')
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })
   if (!adapter) throw new Error('requestAdapter() returned null: WebGPU blocked or unsupported on this GPU/driver')
@@ -96,7 +118,7 @@ export async function createRenderer(canvas) {
     })
   }
   const [set4, field, bloomFirst, bloomDown, bloomUp, composite] = await Promise.all([
-    createWorldPipelines(device, modules, layouts, hdr, 4),
+    createWorldPipelines(device, modules, layouts, hdr, 4, realm),
     post(FIELD_WGSL, 'rg16float'),
     post(BLOOM_DOWN_WGSL, hdr, { FIRST: 1 }),
     post(BLOOM_DOWN_WGSL, hdr, { FIRST: 0 }),
@@ -107,10 +129,10 @@ export async function createRenderer(canvas) {
   // Meshes: built once, all in one buffer. meshOf[realm][kind] = [first mesh, variants].
   const built = []
   const meshOf = REALM_ART.map(() => Array.from({ length: MESH_KINDS }, () => null))
-  REALM_ART.forEach((art, realm) => {
+  REALM_ART.forEach((art, k) => {
     for (const spec of art.meshes) {
-      meshOf[realm][spec.kind] = [built.length, spec.variants]
-      for (let v = 0; v < spec.variants; v++) built.push({ realm, mesh: spec.build(v) })
+      meshOf[k][spec.kind] = [built.length, spec.variants]
+      for (let v = 0; v < spec.variants; v++) built.push({ realm: k, mesh: spec.build(v) })
     }
   })
   const packed = packMeshes(built.map((b) => b.mesh))
@@ -175,7 +197,7 @@ export async function createRenderer(canvas) {
     skyBind: null, compositeBind: null, downPasses: [], downBinds: [], upPasses: [], upBinds: [],
   }
   // The low rungs draw without antialiasing; their pipelines compile in the background.
-  createWorldPipelines(device, modules, layouts, hdr, 1).then((s) => { r.sets[1] = s }).catch(() => {})
+  createWorldPipelines(device, modules, layouts, hdr, 1, realm).then((s) => { r.sets[1] = s }).catch(() => {})
   r.info = {
     adapter: [info.vendor, info.architecture, info.device, info.description].filter(Boolean).join(' / ') || 'not reported',
     features: ['timestamp-query', 'shader-f16', 'rg11b10ufloat-renderable'].filter((f) => adapter.features.has(f)).join(', ') || 'none of interest',
@@ -254,7 +276,7 @@ function drawMeshes(r, pass, pipes) {
   pass.setIndexBuffer(r.meshIndices, 'uint16')
   let realm = -1
   for (let m = 0; m < r.ranges.length; m++) {
-    if (r.batchCount[m] === 0) continue
+    if (r.batchCount[m] === 0 || pipes[r.meshRealm[m]] === null) continue
     if (r.meshRealm[m] !== realm) { realm = r.meshRealm[m]; pass.setPipeline(pipes[realm]) }
     pass.drawIndexed(r.ranges[m].count, r.batchCount[m], r.ranges[m].first, r.ranges[m].base, r.batchFirst[m])
   }
@@ -327,7 +349,7 @@ export function drawFrame(r, skyData, sceneryData, sceneryCount, instanceData, c
   }
   setDepthSlice(r, pass, DEPTH_SKY)
   if (mirrored) drawSprites(r, pass, set.spritesMirror, r.instances, count)
-  pass.setPipeline(set.sky)
+  pass.setPipeline(skyFor(set, skyData))
   pass.setBindGroup(0, r.skyBind)
   pass.draw(3)
   drawSprites(r, pass, set.sprites, r.starInstances, starCount)

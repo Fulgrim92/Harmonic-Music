@@ -3,9 +3,9 @@
 import { HORIZON_CLIP_Y } from '../game/world.js'
 import { LATTICE_SIZE } from './noisetex.js'
 
-export const SKY_FLOATS = 44
+export const SKY_FLOATS = 52
 
-// U (176 bytes), filled by main.js: time, pulse, aspect, energy; sky top, horizon
+// U (208 bytes), filled by main.js: time, pulse, aspect, energy; sky top, horizon
 // glow, ground colours; realm weights (genesis, forest, cathedral) and the
 // travelled distance in w; landmark weights (the current realm's, plus the next
 // realm's when a journey nears) and, in lm.w, the sky detail of the quality level
@@ -14,9 +14,10 @@ export const SKY_FLOATS = 44
 // and the horizon's sideways lean in clip units; c0..c2: the sounding chord's
 // colours, abstraction in c0.w (src/game/synesthesia.js), the streak in c1.w, the
 // player's x in c2.w; pl: the conductor's position on the player plane (x, y),
-// its light 0..1, and the turn's peak 0..1 in w.
+// its light 0..1, and the turn's peak 0..1 in w; rw2 and lm2: the realm and
+// landmark weights of the later worlds (garden, singularity, mind, transcendence).
 const BASE_WGSL = /* wgsl */ `
-struct U { time: f32, pulse: f32, aspect: f32, energy: f32, top: vec4f, glow: vec4f, ground: vec4f, rw: vec4f, lm: vec4f, fx: vec4f, c0: vec4f, c1: vec4f, c2: vec4f, pl: vec4f }
+struct U { time: f32, pulse: f32, aspect: f32, energy: f32, top: vec4f, glow: vec4f, ground: vec4f, rw: vec4f, lm: vec4f, fx: vec4f, c0: vec4f, c1: vec4f, c2: vec4f, pl: vec4f, rw2: vec4f, lm2: vec4f }
 @group(0) @binding(0) var<uniform> u: U;
 const HORIZON: f32 = ${HORIZON_CLIP_Y};
 // Random numbers come from a baked table (src/gpu/noisetex.js); only the sky binds it.

@@ -8,6 +8,7 @@ import { BREATH_ROLES, breathLevel, addLayer, levelsOf } from './music/build.js'
 import { BLOOMS, BLOOM_IDS, BLOOM_PAIRS, BLOOM_KINDS, parseBlooms } from './music/blooms.js'
 import { makePiece, addPiece, parsePieces, pieceTitle } from './game/pieces.js'
 import { drawAtlas } from './game/atlas.js'
+import { parseWorlds, drawWorlds } from './game/worlds.js'
 import { SHARE_KEY, encodePiece, decodePiece, scorePrint } from './game/share.js'
 import { exportAudio } from './audio/export.js'
 import { RECIPES, RECIPE_IDS, parseAtlas, atlasJson } from './music/recipes.js'
@@ -29,7 +30,7 @@ import { createTutorial, updateTutorial, announce, explainRoom, explainFit, KNOW
 import { createTilt, tiltEvent, updateTilt, leanOf, LEAN_LOW, LEAN_HIGH, lowGain, highGain } from './game/tilt.js'
 import { createCues, updateCues } from './game/cues.js'
 import { createPerformance, updatePerformance, writePerformance } from './game/performance.js'
-import { FAMILIES, FAMILY_ORDER } from './music/families.js'
+import { FAMILIES, FAMILY_ORDER, nextFamily } from './music/families.js'
 import { nearestPcPitch } from './music/theory.js'
 import { EVENT_STRIDE, ROLES, PATCHES, ARTICULATIONS, CONTROL_PLAYER, CONTROL_PRESENCE, PAUSE_FADE_TAU, PAUSE_FADE_MS } from './shared/ids.js'
 import { exportSmf, createLiveMidi, liveMidiEvent } from './music/midi.js'
@@ -44,7 +45,8 @@ import { smithInstall } from './audio/smith.js'
 
 const PARAMS = new URLSearchParams(location.search)
 const SEED = Number(PARAMS.get('seed')) || 1
-const START_FAMILY = FAMILIES[PARAMS.get('family')] ? PARAMS.get('family') : 'lumen'
+// Where the journey begins: ?family=, or a light touched on the start screen (src/game/worlds.js).
+let startFamily = FAMILIES[PARAMS.get('family')] ? PARAMS.get('family') : 'lumen'
 const BASELINE = PARAMS.get('baseline') === '1'
 const ENSEMBLE = PARAMS.get('ensemble') === 'brass' ? 'brass' : 'orchestra'
 // The style cards (docs/design-cards/infinite-score.md). Gates change them in play;
@@ -83,7 +85,7 @@ const MAX_KEPT_PLANS = 2000
 const $ = (id) => document.getElementById(id)
 const ui = {
   canvas: $('view'), overlay: $('overlay'), start: $('start'), note: $('note'), update: $('update'), relearn: $('relearn'), pieces: $('pieces'), tilt: $('tilt'), version: $('version'),
-  pause: $('pause'), atlas: $('atlas'), auditionToggle: $('audition-toggle'), diagToggle: $('diag-toggle'),
+  worlds: $('worlds'), pause: $('pause'), atlas: $('atlas'), auditionToggle: $('audition-toggle'), diagToggle: $('diag-toggle'),
   conductor: $('conductor'), travel: $('travel'), now: $('now'),
   audition: $('audition'), auditionInfo: $('audition-info'), mutes: $('mutes'), families: $('families'),
   midiDownload: $('midi-download'), midiLive: $('midi-live'), midiPort: $('midi-port'), synthOn: $('synth-on'), economy: $('economy'), recorded: $('recorded'), ensemble: $('ensemble'), pulse: $('pulse'), band: $('band'), colour: $('colour'),
@@ -129,8 +131,8 @@ const EMOTION_TINT = {
   serene: [1, 1, 1, 1], wonder: [1.3, 1, 1.05, 1.15], mystery: [0.7, 0.8, 0.95, 1.1],
   tension: [1.1, 1.25, 0.82, 0.75], triumph: [1.6, 1.2, 1.05, 0.8], melancholy: [0.55, 0.85, 0.9, 1.05],
 }
-const look = Float32Array.from(LOOKS.lumen)
-const lookTarget = Float32Array.from(LOOKS.lumen)
+const look = Float32Array.from(LOOKS[startFamily])
+const lookTarget = Float32Array.from(LOOKS[startFamily])
 const skyData = new Float32Array(SKY_FLOATS)
 // Graphics rung: automatic from measured frames, starting where this device
 // ended last time (a touch device one below the top), or ?gfx=0|1|2. The bench
@@ -151,6 +153,7 @@ let menuNow = 1 // the menu shows the world awake; it falls asleep when play beg
 const sceneryInst = new Float32Array(MAX_SCENERY * SCN_FLOATS)
 // Realm places: travels with the frame clock, reads the phrase that is heard.
 const scenery = createScenery({ seed: SEED, sampleRate: 1000, growth: PARAMS.has('grow') ? Number(PARAMS.get('grow')) : -1 })
+scenery.start = REALMS.indexOf(FAMILIES[startFamily].realm)
 let sceneryMs = 0
 const SCENERY_ON = PARAMS.get('scenery') !== '0'
 // Score-driven cues (film techniques and emotions) on the realm colours and the grade pass.
@@ -161,8 +164,8 @@ const GOLD = [1.0, 0.78, 0.45]
 // Review aid: ?cue=riser|hit|drop|lift|pedal|amen applies that technique's visuals to every phrase.
 const CUE_FORCE = PARAMS.get('cue')
 // Landmarks: the current realm's, plus the next realm's rising as a journey nears.
-const landmarks = new Float32Array(3)
-const landmarkTarget = new Float32Array(3)
+const landmarks = new Float32Array(REALMS.length)
+const landmarkTarget = new Float32Array(REALMS.length)
 // The tutorial is the first turn of play; it runs once unless ?tutorial=1.
 const TUTORIAL_KEY = 'qualia.tutorialDone'
 let tutorial = null
@@ -206,9 +209,16 @@ function saveLastJourney() {
 // The blooms found so far, and the pieces of finished turns.
 const BLOOMS_KEY = 'qualia.blooms'
 const PIECES_KEY = 'qualia.pieces'
+const WORLDS_KEY = 'qualia.worlds'
 const load = (key, parse) => { try { return parse(localStorage.getItem(key)) } catch { return [] } }
 let bloomsFound = ATLAS_OFF ? [] : load(BLOOMS_KEY, parseBlooms)
 let pieces = ATLAS_OFF ? [] : load(PIECES_KEY, parsePieces)
+let worldsReached = ATLAS_OFF ? [] : load(WORLDS_KEY, parseWorlds)
+function rememberWorld(id) {
+  if (worldsReached.includes(id) || PIECE !== null || audio.director.baseline) return
+  worldsReached = parseWorlds(JSON.stringify([...worldsReached, ...(ATLAS_OFF ? [] : load(WORLDS_KEY, parseWorlds)), id]))
+  if (!ATLAS_OFF) try { localStorage.setItem(WORLDS_KEY, JSON.stringify(worldsReached)) } catch {}
+}
 // #piece=<text>: listening to a piece someone sent; ?piece=<id>: to one of your own.
 const SHARED = location.hash.startsWith(SHARE_KEY)
 const PIECE = SHARED ? openShared(location.hash.slice(SHARE_KEY.length)) : pieces.find((p) => String(p.id) === PARAMS.get('piece')) || null
@@ -358,20 +368,20 @@ function showHint() {
 }
 
 function updateLandmarks(info, dt) {
-  for (let i = 0; i < 3; i++) landmarkTarget[i] = scenery.weights[i]
+  for (let i = 0; i < REALMS.length; i++) landmarkTarget[i] = scenery.weights[i]
   const d = audio !== null ? audio.director : null
   if (d !== null && info !== null) {
     let amount = 0
     if (d.travelTarget || info.slot === 'T') amount = 1
     else if (world !== null) for (let i = 0; i < world.kind.length; i++) if (world.kind[i] === KIND_GATE && world.state[i] === 1) { amount = 0.4; break }
     if (amount > 0) {
-      const nextFam = d.travelTarget || FAMILY_ORDER[(FAMILY_ORDER.indexOf(info.family) + 1) % FAMILY_ORDER.length]
+      const nextFam = d.travelTarget || nextFamily(info.family, d.worlds)
       const r = REALMS.indexOf(FAMILIES[nextFam].realm)
       if (r >= 0) landmarkTarget[r] = Math.max(landmarkTarget[r], amount)
     }
   }
   const k = 1 - Math.exp(-dt * 0.5)
-  for (let i = 0; i < 3; i++) landmarks[i] += (landmarkTarget[i] - landmarks[i]) * k
+  for (let i = 0; i < REALMS.length; i++) landmarks[i] += (landmarkTarget[i] - landmarks[i]) * k
 }
 const cueInfo = { index: -1, emotion: 'serene', technique: null }
 
@@ -456,7 +466,7 @@ let lastLookT = 0
 
 async function initGpu() {
   if (!caps.secure) throw new Error('not a secure context (use https or localhost)')
-  const r = await createRenderer(ui.canvas)
+  const r = await createRenderer(ui.canvas, REALMS.indexOf(FAMILIES[startFamily].realm))
   caps.adapter = true
   caps.adapterInfo = r.info.adapter
   caps.features = r.info.features
@@ -714,7 +724,7 @@ function handleWorldActions(heardSeconds) {
 function updateLook(t) {
   const dt = lastLookT ? Math.min(0.1, (t - lastLookT) / 1000) : 0
   lastLookT = t
-  let fam = 'lumen'
+  let fam = startFamily
   let emotion = 'serene'
   if (audio !== null && soundingInto(audio.sched, audio.ctx.currentTime * audio.sr, snd)) {
     fam = snd.phrase.info.family
@@ -749,7 +759,7 @@ async function startAudio() {
   }
   await ctx.resume()
   const sr = ctx.sampleRate
-  const director = PIECE !== null ? createReplayDirector(PIECE.journey, PIECE.from, PIECE.to) : BASELINE ? createBaselineDirector({ seed: SEED, family: START_FAMILY, ensemble: ENSEMBLE }) : createDirector({ seed: SEED, family: START_FAMILY, ensemble: ENSEMBLE, atlas: loadAtlas(), recipe: RECIPE_FORCE, pulse: pulseNow, band: bandNow, dialect: dialectNow, build: PARAMS.get('turn') !== '0' })
+  const director = PIECE !== null ? createReplayDirector(PIECE.journey, PIECE.from, PIECE.to) : BASELINE ? createBaselineDirector({ seed: SEED, family: startFamily, ensemble: ENSEMBLE }) : createDirector({ seed: SEED, family: startFamily, ensemble: ENSEMBLE, atlas: loadAtlas(), recipe: RECIPE_FORCE, pulse: pulseNow, band: bandNow, dialect: dialectNow, build: PARAMS.get('turn') !== '0', worlds: FAMILY_ORDER.length })
   if (FORK_SOON && !director.baseline) {
     director.queue = ['Aq', 'C~']
     director.turnPhrases = 9
@@ -1081,7 +1091,7 @@ function buildAuditionControls() {
   ui.restart.addEventListener('click', () => {
     const q = new URLSearchParams()
     q.set('seed', String(Number(ui.seed.value) || 1))
-    q.set('family', START_FAMILY)
+    q.set('family', startFamily)
     if (ui.baseline.checked) q.set('baseline', '1')
     if (ui.ensemble.value === 'brass') q.set('ensemble', 'brass')
     if (pulseNow !== 'straight') q.set('pulse', pulseNow)
@@ -1216,6 +1226,8 @@ function drawPicture(t) {
       ci = cueInfo
     }
     updateCues(cues, heardS, ci, progress, bars)
+    // On the way to a world is not yet there.
+    if (info !== null && info.slot !== 'T') rememberWorld(info.family)
     // A discovery is named when its phrase is heard, and remembered for good.
     if (info !== null && info.discovered && info.index !== announcedPhrase) {
       announcedPhrase = info.index
@@ -1275,6 +1287,7 @@ function drawPicture(t) {
     updateLandmarks(info, Math.min(0.1, frameDt / 1000))
     for (let c = 0; c < 3; c++) skyData[20 + c] = landmarks[c]
     skyData[23] = rung.detail
+    for (let c = 0; c < 4; c++) { skyData[44 + c] = scenery.weights[3 + c]; skyData[48 + c] = landmarks[3 + c] }
     skyData[26] = off & 3 // sky feature bits: colour field, place
     // The horizon leans with the steering and along the path (small: comfort first).
     const steer = world !== null ? world.cx : 0
@@ -1431,6 +1444,16 @@ ui.tilt.addEventListener('click', () => {
 ui.pieces.hidden = pieces.length === 0 && bloomsFound.length === 0 && PIECE === null
 ui.pieces.addEventListener('click', () => { if (SHARED && PIECE !== null) openPiece(null); else showAtlas(ui.atlas.classList.contains('hidden')) })
 if (bloomsFound.length > 0) ui.pieces.textContent = `Your peaks: ${bloomsFound.length} of ${BLOOM_IDS.length}`
+// A touched light shows its world behind the menu at once.
+if (PIECE === null && !SHARED) {
+  drawWorlds(ui.worlds, worldsReached, startFamily, (id) => {
+    startFamily = id
+    scenery.start = REALMS.indexOf(FAMILIES[id].realm)
+    scenery.started = false
+    scenery.count = 0
+    look.set(LOOKS[id]) // the place changes at once, so its colours do too
+  })
+}
 if (PIECE !== null) {
   ui.start.textContent = 'Listen'
   ui.note.textContent = PIECE.title

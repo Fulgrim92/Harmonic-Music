@@ -4,6 +4,10 @@ import { MESH_RANGE } from './meshkit.js'
 import { GENESIS_WGSL, GENESIS_MESHES } from './realm-genesis.js'
 import { FOREST_WGSL, FOREST_MESHES } from './realm-forest.js'
 import { CATHEDRAL_WGSL, CATHEDRAL_MESHES } from './realm-cathedral.js'
+import { GARDEN_WGSL, GARDEN_MESHES } from './realm-garden.js'
+import { SINGULARITY_WGSL, SINGULARITY_MESHES } from './realm-singularity.js'
+import { MIND_WGSL, MIND_MESHES } from './realm-mind.js'
+import { TRANSCENDENCE_WGSL, TRANSCENDENCE_MESHES } from './realm-transcendence.js'
 import { TUNNEL_WGSL } from './tunnel.js'
 
 // In the order of REALMS (src/game/scenery.js).
@@ -11,7 +15,18 @@ export const REALM_ART = [
   { prefix: 'gen', wgsl: GENESIS_WGSL, meshes: GENESIS_MESHES },
   { prefix: 'for', wgsl: FOREST_WGSL, meshes: FOREST_MESHES },
   { prefix: 'cat', wgsl: CATHEDRAL_WGSL, meshes: CATHEDRAL_MESHES },
+  { prefix: 'gar', wgsl: GARDEN_WGSL, meshes: GARDEN_MESHES },
+  { prefix: 'grv', wgsl: SINGULARITY_WGSL, meshes: SINGULARITY_MESHES },
+  { prefix: 'mnd', wgsl: MIND_WGSL, meshes: MIND_MESHES },
+  { prefix: 'tra', wgsl: TRANSCENDENCE_WGSL, meshes: TRANSCENDENCE_MESHES },
 ]
+
+// The sky shader exists three times, so that a phone never compiles or carries
+// worlds it does not show: with the first three, the later four, and all (for
+// the ways between the two groups).
+export const SKY_EARLY = 1
+export const SKY_LATE = 2
+export const SKY_ALL = 3
 
 // What the realm functions receive, and the shared lighting.
 const REALM_API_WGSL = /* wgsl */ `
@@ -54,7 +69,8 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) 
   o.air = vec4f(fogNow(), mistNow());
   return o;
 }
-` + GENESIS_WGSL + FOREST_WGSL + CATHEDRAL_WGSL + TUNNEL_WGSL + /* wgsl */ `
+` + GENESIS_WGSL + FOREST_WGSL + CATHEDRAL_WGSL + GARDEN_WGSL + SINGULARITY_WGSL + MIND_WGSL + TRANSCENDENCE_WGSL + TUNNEL_WGSL + /* wgsl */ `
+override WORLDS: u32 = 3u;
 // rgb: light; a: 1 covers the mirrored world drawn before, less lets it through.
 @fragment fn fs(v: VO) -> @location(0) vec4f {
   fogV = v.air.rgb;
@@ -94,20 +110,44 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) 
     laneK = max(laneK, sstep(1.3, 0.9, abs(g.X)));
     if (placeK > 0.001) {
       var s = vec4f(0.0);
-      if (u.rw.x > 0.001) { s += gen_ground(g) * u.rw.x; }
-      if (u.rw.y > 0.001) { s += for_ground(g) * u.rw.y; }
-      if (u.rw.z > 0.001) { s += cat_ground(g) * u.rw.z; }
+      if ((WORLDS & 1u) != 0u) {
+        if (u.rw.x > 0.001) { s += gen_ground(g) * u.rw.x; }
+        if (u.rw.y > 0.001) { s += for_ground(g) * u.rw.y; }
+        if (u.rw.z > 0.001) { s += cat_ground(g) * u.rw.z; }
+      }
+      if ((WORLDS & 2u) != 0u) {
+        if (u.rw2.x > 0.001) { s += gar_ground(g) * u.rw2.x; }
+        if (u.rw2.y > 0.001) { s += grv_ground(g) * u.rw2.y; }
+        if (u.rw2.z > 0.001) { s += mnd_ground(g) * u.rw2.z; }
+        if (u.rw2.w > 0.001) { s += tra_ground(g) * u.rw2.w; }
+      }
       col = mix(base, mix(s.rgb, fogC, fog), placeK);
       mirror = s.a * (1.0 - fog) * placeK * (1.0 - 0.8 * ab);
     }
   } else if (placeK > 0.001) {
     var s = vec3f(0.0);
-    if (u.rw.x > 0.001) { s += gen_sky(x, y, detail) * u.rw.x; }
-    if (u.rw.y > 0.001) { s += for_sky(x, y, detail) * u.rw.y; }
-    if (u.rw.z > 0.001) { s += cat_sky(x, y, detail) * u.rw.z; }
-    if (u.lm.x > 0.001) { s = gen_landmark(s, x, y); }
-    if (u.lm.y > 0.001) { s = for_landmark(s, x, y); }
-    if (u.lm.z > 0.001) { s = cat_landmark(s, x, y); }
+    if ((WORLDS & 1u) != 0u) {
+      if (u.rw.x > 0.001) { s += gen_sky(x, y, detail) * u.rw.x; }
+      if (u.rw.y > 0.001) { s += for_sky(x, y, detail) * u.rw.y; }
+      if (u.rw.z > 0.001) { s += cat_sky(x, y, detail) * u.rw.z; }
+    }
+    if ((WORLDS & 2u) != 0u) {
+      if (u.rw2.x > 0.001) { s += gar_sky(x, y, detail) * u.rw2.x; }
+      if (u.rw2.y > 0.001) { s += grv_sky(x, y, detail) * u.rw2.y; }
+      if (u.rw2.z > 0.001) { s += mnd_sky(x, y, detail) * u.rw2.z; }
+      if (u.rw2.w > 0.001) { s += tra_sky(x, y, detail) * u.rw2.w; }
+    }
+    if ((WORLDS & 1u) != 0u) {
+      if (u.lm.x > 0.001) { s = gen_landmark(s, x, y); }
+      if (u.lm.y > 0.001) { s = for_landmark(s, x, y); }
+      if (u.lm.z > 0.001) { s = cat_landmark(s, x, y); }
+    }
+    if ((WORLDS & 2u) != 0u) {
+      if (u.lm2.x > 0.001) { s = gar_landmark(s, x, y); }
+      if (u.lm2.y > 0.001) { s = grv_landmark(s, x, y); }
+      if (u.lm2.z > 0.001) { s = mnd_landmark(s, x, y); }
+      if (u.lm2.w > 0.001) { s = tra_landmark(s, x, y); }
+    }
     col = mix(base, mix(s, fogC, exp(-y * mix(60.0, 9.0, mist()))), placeK);
   }
   // The journey rush: light streaks out of the horizon toward the viewer.

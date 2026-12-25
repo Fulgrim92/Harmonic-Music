@@ -8,6 +8,7 @@ import { analyzePhrases } from './lib/analyze.mjs'
 import { EVENT_CAP, MAX_VOICES } from '../src/audio/engine.js'
 import { INTENTS } from '../src/music/director.js'
 import { EVENT_STRIDE } from '../src/shared/ids.js'
+import { FAMILY_ORDER } from '../src/music/families.js'
 import { createRng, rngNext } from '../src/music/rng.js'
 
 const { values } = parseArgs({ options: { minutes: { type: 'string', default: '30' }, seed: { type: 'string', default: '1' }, idle: { type: 'boolean', default: false } } })
@@ -33,7 +34,7 @@ const onEvents = (batch, n) => {
 }
 
 const t0 = performance.now()
-const r = runOffline({ seed, seconds: minutes * 60, actions, onEvents })
+const r = runOffline({ seed, seconds: minutes * 60, actions, onEvents, worlds: FAMILY_ORDER.length })
 const ms = performance.now() - t0
 const s = r.stats
 const a = analyzePhrases(r.phrases)
