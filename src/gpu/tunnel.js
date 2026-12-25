@@ -50,8 +50,15 @@ fn silk(f: f32, as1: f32, n: f32, fine: f32) -> f32 {
   let body = sstep(0.42, 0.9, f);
   let c1 = 0.5 + 0.5 * cos((as1 * n + f * 2.2) * 6.2831853);
   let c5 = c1 * c1 * c1 * c1 * c1;
-  let fibre = c5 * c5;
-  return body * (0.3 + fine * 1.1 * fibre) + 0.03 * f;
+  // The band's light: silk, a wide soft glow of lamps, or hair-thin lines.
+  var fibre = c5 * c5;
+  var veil = 0.3;
+  if (STYLED) {
+    let st = sStuff();
+    fibre = mix(mix(fibre, 0.55 * c1, st.x), 1.7 * fibre * fibre * fibre, st.y);
+    veil -= 0.2 * st.y;
+  }
+  return body * (veil + fine * 1.1 * fibre) + 0.03 * f;
 }
 // Lays the tunnel over base. x, y: screen heights from the vanishing point; laneK:
 // 1 where the beings arrive and must stand out; ab: abstraction 0..1. At low
@@ -115,6 +122,8 @@ fn tunnel(base: vec3f, x: f32, y: f32, laneK: f32, ab: f32, px: f32) -> vec3f {
     let far = 1.0 - sstep(0.25, 0.7, rw);
     wall += mix(k1, k2, as1) * ring * far * (0.16 + 0.55 * u.pulse) * (1.0 + 0.6 * flow);
     wall += tint * line * 0.12 + mix(k0, k2, 0.5) * edge * (0.1 + 0.12 * u.pulse);
+    // The pulse's wave runs along the walls.
+    if (STYLED && sMotion().w > 0.0) { wall += mix(k1, k2, as1) * styleWave(z * 0.3) * 0.7; }
     light += wall * glass * fog * calm;
   }
   var col = base * (1.0 - 0.95 * glass) + light * (1.0 + 0.35 * flow * u.pulse) * sstep(0.0, 0.15, ab);

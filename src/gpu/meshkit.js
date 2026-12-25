@@ -92,6 +92,16 @@ export function addCrystal(m, base, h, hs, r0, r1, sides, lean = [0, 0], o = {},
   }
 }
 
+// A box: c its centre, h its half extents.
+export function addBox(m, c, h, o = {}) {
+  const at = (x, y, z) => [c[0] + x * h[0], c[1] + y * h[1], c[2] + z * h[2]]
+  for (const s of [-1, 1]) {
+    addFace(m, [at(s, -1, -s), at(s, 1, -s), at(s, 1, s), at(s, -1, s)], o)
+    addFace(m, [at(-s, s, -1), at(-s, s, 1), at(s, s, 1), at(s, s, -1)], o)
+    addFace(m, [at(-s, -1, s), at(s, -1, s), at(s, 1, s), at(-s, 1, s)], o)
+  }
+}
+
 // A low-poly ellipsoid; bump(dir) scales the radius (rocks, buds, canopies).
 export function addBlob(m, c, r, rows, cols, o = {}, bump = null) {
   const first = m.v.length / MESH_FLOATS

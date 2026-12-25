@@ -1,4 +1,4 @@
-import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelIntent, requestTravel, cancelTravel, setMood, setAnswer, setSwell, setPeak, setPulse, setBand, setDialect, chooseGate, releaseTarget, saveJourney, replayJourney, createReplayDirector, INTENTS, RELEASE } from './music/director.js'
+import { createDirector, createBaselineDirector, nextFrom, setIntent, cancelIntent, requestTravel, cancelTravel, setMood, setAnswer, setSwell, setPeak, setManner, setRide, setPulse, setBand, setDialect, chooseGate, releaseTarget, saveJourney, replayJourney, createReplayDirector, INTENTS, RELEASE } from './music/director.js'
 import { PULSES } from './music/pulse.js'
 import { BANDS, PLAYER_VOICES } from './music/band.js'
 import { DIALECTS } from './music/dialect.js'
@@ -8,6 +8,8 @@ import { BREATH_ROLES, breathLevel, addLayer, levelsOf } from './music/build.js'
 import { BLOOMS, BLOOM_IDS, BLOOM_PAIRS, BLOOM_KINDS, parseBlooms } from './music/blooms.js'
 import { makePiece, addPiece, parsePieces, pieceTitle } from './game/pieces.js'
 import { drawAtlas } from './game/atlas.js'
+import { parseWorlds, drawWorlds } from './game/worlds.js'
+import { createManner, updateManner } from './game/manner.js'
 import { SHARE_KEY, encodePiece, decodePiece, scorePrint } from './game/share.js'
 import { exportAudio } from './audio/export.js'
 import { RECIPES, RECIPE_IDS, parseAtlas, atlasJson } from './music/recipes.js'
@@ -16,20 +18,21 @@ import { createScheduler, scheduleUntil, soundingAt, soundingInto } from './musi
 import { chordAt } from './music/score.js'
 import { KIND_GATE, createWorld, updateWorld, writeInstances, unproject, ACTION_STRIDE, ACTION_INTENT, ACTION_CANCEL, ACTION_TRAVEL, ACTION_CANCEL_TRAVEL, ACTION_HARMONY, ACTION_PREVIEW, ACTION_CHOSEN, ACTION_SECTION, ACTION_CUE, ACTION_RESPONSE, ACTION_ECHO, ACTION_MILESTONE, ACTION_PICK, ACTION_LEAK, ACTION_SWAY, ACTION_SWEEP, ACTION_STILL, ACTION_RETURN, ACTION_PEAK, ACTION_DIAL, KIND_DIM, KIND_LIGHT, KIND_INTENT, KIND_FOUNDATION, KIND_TEXTURE, KIND_ORNAMENT } from './game/world.js'
 import { createRenderer, drawFrame, MAX_SPRITES, SPRITE_FLOATS, MAX_SCENERY, GRADE_FLOATS, MAX_STARS } from './gpu/renderer.js'
-import { SKY_FLOATS } from './gpu/common.js'
+import { SKY_FLOATS, STYLE_AT } from './gpu/common.js'
 import { LOOKS, graceColour } from './game/looks.js'
 import { createScenery, updateScenery, writeScenery, SCN_FLOATS, REALMS } from './game/scenery.js'
 import { createGfx, updateGfx, gfxRung, GFX_RUNGS, GFX_PHONE } from './game/quality.js'
 import { createPacer, paceFrame } from './game/pacer.js'
-import { createBench, updateBench, benchOff, benchFull, benchAuto, benchLines, parseOff, OFF_NAMES, OFF_SCENERY, OFF_STARS, OFF_BEINGS, OFF_GRADE, OFF_MIRROR, OFF_SMOOTH } from './game/bench.js'
+import { createBench, updateBench, benchOff, benchFull, benchAuto, benchLines, parseOff, OFF_NAMES, OFF_SCENERY, OFF_STARS, OFF_BEINGS, OFF_GRADE, OFF_MIRROR, OFF_SMOOTH, OFF_STYLE } from './game/bench.js'
 import { createAwakening, updateAwakening, awakeStage, AWAKE_STAGES } from './game/awakening.js'
+import { createStyleView, updateStyleView } from './game/styleview.js'
 import { createStarfield, updateStarfield, writeStars } from './game/starfield.js'
 import { createSynesthesia, updateSynesthesia } from './game/synesthesia.js'
 import { createTutorial, updateTutorial, announce, explainRoom, explainFit, KNOWN_ALL } from './game/tutorial.js'
 import { createTilt, tiltEvent, updateTilt, leanOf, LEAN_LOW, LEAN_HIGH, lowGain, highGain } from './game/tilt.js'
 import { createCues, updateCues } from './game/cues.js'
 import { createPerformance, updatePerformance, writePerformance } from './game/performance.js'
-import { FAMILIES, FAMILY_ORDER } from './music/families.js'
+import { FAMILIES, FAMILY_ORDER, nextFamily } from './music/families.js'
 import { nearestPcPitch } from './music/theory.js'
 import { EVENT_STRIDE, ROLES, PATCHES, ARTICULATIONS, CONTROL_PLAYER, CONTROL_PRESENCE, PAUSE_FADE_TAU, PAUSE_FADE_MS } from './shared/ids.js'
 import { exportSmf, createLiveMidi, liveMidiEvent } from './music/midi.js'
@@ -44,7 +47,8 @@ import { smithInstall } from './audio/smith.js'
 
 const PARAMS = new URLSearchParams(location.search)
 const SEED = Number(PARAMS.get('seed')) || 1
-const START_FAMILY = FAMILIES[PARAMS.get('family')] ? PARAMS.get('family') : 'lumen'
+// Where the journey begins: ?family=, or a light touched on the start screen (src/game/worlds.js).
+let startFamily = FAMILIES[PARAMS.get('family')] ? PARAMS.get('family') : 'lumen'
 const BASELINE = PARAMS.get('baseline') === '1'
 const ENSEMBLE = PARAMS.get('ensemble') === 'brass' ? 'brass' : 'orchestra'
 // The style cards (docs/design-cards/infinite-score.md). Gates change them in play;
@@ -83,7 +87,7 @@ const MAX_KEPT_PLANS = 2000
 const $ = (id) => document.getElementById(id)
 const ui = {
   canvas: $('view'), overlay: $('overlay'), start: $('start'), note: $('note'), update: $('update'), relearn: $('relearn'), pieces: $('pieces'), tilt: $('tilt'), version: $('version'),
-  pause: $('pause'), atlas: $('atlas'), auditionToggle: $('audition-toggle'), diagToggle: $('diag-toggle'),
+  worlds: $('worlds'), pause: $('pause'), atlas: $('atlas'), auditionToggle: $('audition-toggle'), diagToggle: $('diag-toggle'),
   conductor: $('conductor'), travel: $('travel'), now: $('now'),
   audition: $('audition'), auditionInfo: $('audition-info'), mutes: $('mutes'), families: $('families'),
   midiDownload: $('midi-download'), midiLive: $('midi-live'), midiPort: $('midi-port'), synthOn: $('synth-on'), economy: $('economy'), recorded: $('recorded'), ensemble: $('ensemble'), pulse: $('pulse'), band: $('band'), colour: $('colour'),
@@ -129,15 +133,15 @@ const EMOTION_TINT = {
   serene: [1, 1, 1, 1], wonder: [1.3, 1, 1.05, 1.15], mystery: [0.7, 0.8, 0.95, 1.1],
   tension: [1.1, 1.25, 0.82, 0.75], triumph: [1.6, 1.2, 1.05, 0.8], melancholy: [0.55, 0.85, 0.9, 1.05],
 }
-const look = Float32Array.from(LOOKS.lumen)
-const lookTarget = Float32Array.from(LOOKS.lumen)
+const look = Float32Array.from(LOOKS[startFamily])
+const lookTarget = Float32Array.from(LOOKS[startFamily])
 const skyData = new Float32Array(SKY_FLOATS)
 // Graphics rung: automatic from measured frames, starting where this device
 // ended last time (a touch device one below the top), or ?gfx=0|1|2. The bench
 // always measures the same rung.
 const GFX_KEY = 'qualia.gfxRung'
 const gfx = createGfx({ fixed: PARAMS.has('gfx') ? Number(PARAMS.get('gfx')) : -1, start: PARAMS.get('bench') === '1' ? GFX_PHONE : loadGfxRung() })
-// Feature switches (?off=field,place,scenery,stars,beings,grade,mirror,smooth) and the
+// Feature switches (?off=field,place,scenery,stars,beings,grade,mirror,smooth,style) and the
 // feature benchmark (?bench=1), design card docs/design-cards/lean-colour.md.
 const OFF_FIXED = parseOff(PARAMS.get('off'))
 const bench = PARAMS.get('bench') === '1' ? createBench() : null
@@ -147,10 +151,13 @@ let gpuSeq = 0
 let scriptMs = 0 // the last frame's own script time, measured for the bench only
 let leanNow = 0
 let peakNow = 0
+// How the sounding style looks; ?calm=1 or the system's reduced motion setting calms it.
+const styleView = createStyleView({ calm: PARAMS.get('calm') === '1' || matchMedia('(prefers-reduced-motion: reduce)').matches })
 let menuNow = 1 // the menu shows the world awake; it falls asleep when play begins
 const sceneryInst = new Float32Array(MAX_SCENERY * SCN_FLOATS)
 // Realm places: travels with the frame clock, reads the phrase that is heard.
 const scenery = createScenery({ seed: SEED, sampleRate: 1000, growth: PARAMS.has('grow') ? Number(PARAMS.get('grow')) : -1 })
+scenery.start = REALMS.indexOf(FAMILIES[startFamily].realm)
 let sceneryMs = 0
 const SCENERY_ON = PARAMS.get('scenery') !== '0'
 // Score-driven cues (film techniques and emotions) on the realm colours and the grade pass.
@@ -161,8 +168,8 @@ const GOLD = [1.0, 0.78, 0.45]
 // Review aid: ?cue=riser|hit|drop|lift|pedal|amen applies that technique's visuals to every phrase.
 const CUE_FORCE = PARAMS.get('cue')
 // Landmarks: the current realm's, plus the next realm's rising as a journey nears.
-const landmarks = new Float32Array(3)
-const landmarkTarget = new Float32Array(3)
+const landmarks = new Float32Array(REALMS.length)
+const landmarkTarget = new Float32Array(REALMS.length)
 // The tutorial is the first turn of play; it runs once unless ?tutorial=1.
 const TUTORIAL_KEY = 'qualia.tutorialDone'
 let tutorial = null
@@ -206,9 +213,16 @@ function saveLastJourney() {
 // The blooms found so far, and the pieces of finished turns.
 const BLOOMS_KEY = 'qualia.blooms'
 const PIECES_KEY = 'qualia.pieces'
+const WORLDS_KEY = 'qualia.worlds'
 const load = (key, parse) => { try { return parse(localStorage.getItem(key)) } catch { return [] } }
 let bloomsFound = ATLAS_OFF ? [] : load(BLOOMS_KEY, parseBlooms)
 let pieces = ATLAS_OFF ? [] : load(PIECES_KEY, parsePieces)
+let worldsReached = ATLAS_OFF ? [] : load(WORLDS_KEY, parseWorlds)
+function rememberWorld(id) {
+  if (worldsReached.includes(id) || PIECE !== null || audio.director.baseline) return
+  worldsReached = parseWorlds(JSON.stringify([...worldsReached, ...(ATLAS_OFF ? [] : load(WORLDS_KEY, parseWorlds)), id]))
+  if (!ATLAS_OFF) try { localStorage.setItem(WORLDS_KEY, JSON.stringify(worldsReached)) } catch {}
+}
 // #piece=<text>: listening to a piece someone sent; ?piece=<id>: to one of your own.
 const SHARED = location.hash.startsWith(SHARE_KEY)
 const PIECE = SHARED ? openShared(location.hash.slice(SHARE_KEY.length)) : pieces.find((p) => String(p.id) === PARAMS.get('piece')) || null
@@ -357,21 +371,34 @@ function showHint() {
   }, 450)
 }
 
+// The place the player is in, and the one they came from (Return brings its landmark back).
+let placeNow = null
+let placeBefore = null
+const RETURN_HUE = 0.85
+
 function updateLandmarks(info, dt) {
-  for (let i = 0; i < 3; i++) landmarkTarget[i] = scenery.weights[i]
+  for (let i = 0; i < REALMS.length; i++) landmarkTarget[i] = scenery.weights[i]
+  if (info !== null && info.realm !== placeNow) {
+    placeBefore = placeNow
+    placeNow = info.realm
+  }
+  if (world !== null && world.back > 0 && placeBefore !== null) {
+    const r = REALMS.indexOf(placeBefore)
+    if (r >= 0) landmarkTarget[r] = Math.max(landmarkTarget[r], world.back)
+  }
   const d = audio !== null ? audio.director : null
   if (d !== null && info !== null) {
     let amount = 0
     if (d.travelTarget || info.slot === 'T') amount = 1
     else if (world !== null) for (let i = 0; i < world.kind.length; i++) if (world.kind[i] === KIND_GATE && world.state[i] === 1) { amount = 0.4; break }
     if (amount > 0) {
-      const nextFam = d.travelTarget || FAMILY_ORDER[(FAMILY_ORDER.indexOf(info.family) + 1) % FAMILY_ORDER.length]
+      const nextFam = d.travelTarget || nextFamily(info.family, d.worlds)
       const r = REALMS.indexOf(FAMILIES[nextFam].realm)
       if (r >= 0) landmarkTarget[r] = Math.max(landmarkTarget[r], amount)
     }
   }
   const k = 1 - Math.exp(-dt * 0.5)
-  for (let i = 0; i < 3; i++) landmarks[i] += (landmarkTarget[i] - landmarks[i]) * k
+  for (let i = 0; i < REALMS.length; i++) landmarks[i] += (landmarkTarget[i] - landmarks[i]) * k
 }
 const cueInfo = { index: -1, emotion: 'serene', technique: null }
 
@@ -396,6 +423,7 @@ const worldPhrase = { compiled: null, start: 0, fpt: 0 }
 const input = { x: 0, y: -0.35, active: false, held: false, tilt: false, roll: 0 }
 const tmp2 = new Float64Array(2)
 let world = null
+let manner = null
 
 // The phone's rotation. Some browsers, an iPhone's among them, ask
 // for permission once, at Play. ?tilt=1: the A and D keys turn it instead, to try it on a computer.
@@ -456,7 +484,7 @@ let lastLookT = 0
 
 async function initGpu() {
   if (!caps.secure) throw new Error('not a secure context (use https or localhost)')
-  const r = await createRenderer(ui.canvas)
+  const r = await createRenderer(ui.canvas, REALMS.indexOf(FAMILIES[startFamily].realm))
   caps.adapter = true
   caps.adapterInfo = r.info.adapter
   caps.features = r.info.features
@@ -547,11 +575,10 @@ function playerPatches() {
 // One beat of a gate's card from its side of the stereo field (src/music/gates.js).
 function playLeak(offer, frame, level, beat) {
   const a = audio
-  const pcs = soundingChordPcs(frame)
-  if (!pcs || !sndAt.phrase.info.gates) return
+  if (!soundingInto(a.sched, frame, sndAt) || !sndAt.phrase.info.gates) return
   const gates = sndAt.phrase.info.gates
   const seat = offer === 0 ? 1 : offer === gates.length - 1 ? 3 : 2
-  const n = leakBeat(leakBatch, gates[offer], beat, Math.max(frame, a.ctx.currentTime * a.sr + 64), sndAt.fpt, seat, level, pcs, sndAt.phrase.plan, sndAt.phrase.info.band)
+  const n = leakBeat(leakBatch, gates[offer], beat, Math.max(frame, a.ctx.currentTime * a.sr + 64), sndAt.fpt, seat, level, chordAt(sndAt.phrase, sndAt.tick), sndAt.phrase.plan, sndAt.phrase.info.band)
   a.node.port.postMessage({ type: 'events', events: leakBatch, count: n })
 }
 
@@ -714,7 +741,7 @@ function handleWorldActions(heardSeconds) {
 function updateLook(t) {
   const dt = lastLookT ? Math.min(0.1, (t - lastLookT) / 1000) : 0
   lastLookT = t
-  let fam = 'lumen'
+  let fam = startFamily
   let emotion = 'serene'
   if (audio !== null && soundingInto(audio.sched, audio.ctx.currentTime * audio.sr, snd)) {
     fam = snd.phrase.info.family
@@ -749,7 +776,7 @@ async function startAudio() {
   }
   await ctx.resume()
   const sr = ctx.sampleRate
-  const director = PIECE !== null ? createReplayDirector(PIECE.journey, PIECE.from, PIECE.to) : BASELINE ? createBaselineDirector({ seed: SEED, family: START_FAMILY, ensemble: ENSEMBLE }) : createDirector({ seed: SEED, family: START_FAMILY, ensemble: ENSEMBLE, atlas: loadAtlas(), recipe: RECIPE_FORCE, pulse: pulseNow, band: bandNow, dialect: dialectNow, build: PARAMS.get('turn') !== '0' })
+  const director = PIECE !== null ? createReplayDirector(PIECE.journey, PIECE.from, PIECE.to) : BASELINE ? createBaselineDirector({ seed: SEED, family: startFamily, ensemble: ENSEMBLE }) : createDirector({ seed: SEED, family: startFamily, ensemble: ENSEMBLE, atlas: loadAtlas(), recipe: RECIPE_FORCE, pulse: pulseNow, band: bandNow, dialect: dialectNow, build: PARAMS.get('turn') !== '0', worlds: FAMILY_ORDER.length })
   if (FORK_SOON && !director.baseline) {
     director.queue = ['Aq', 'C~']
     director.turnPhrases = 9
@@ -1081,7 +1108,7 @@ function buildAuditionControls() {
   ui.restart.addEventListener('click', () => {
     const q = new URLSearchParams()
     q.set('seed', String(Number(ui.seed.value) || 1))
-    q.set('family', START_FAMILY)
+    q.set('family', startFamily)
     if (ui.baseline.checked) q.set('baseline', '1')
     if (ui.ensemble.value === 'brass') q.set('ensemble', 'brass')
     if (pulseNow !== 'straight') q.set('pulse', pulseNow)
@@ -1155,6 +1182,10 @@ function drawPicture(t) {
       handleWorldActions(heard / a.sr)
       // The rate of success sets the mood the composer plans the next phrase with.
       setMood(d, world.mood)
+      // How they play decides what the gates offer; the path they ride returns a turn later.
+      updateManner(manner, world)
+      setManner(d, manner.ready ? manner.share : null)
+      setRide(d, world.rideAt, world.ride)
       // Recipe inputs: an answer of 3+ notes in the quiet bar, and a held swell.
       if (world.respStart >= 0 && world.respCount >= 3) setAnswer(d)
       setSwell(d, world.held || world.dynamics > 0.78)
@@ -1216,6 +1247,8 @@ function drawPicture(t) {
       ci = cueInfo
     }
     updateCues(cues, heardS, ci, progress, bars)
+    // On the way to a world is not yet there.
+    if (info !== null && info.slot !== 'T') rememberWorld(info.family)
     // A discovery is named when its phrase is heard, and remembered for good.
     if (info !== null && info.discovered && info.index !== announcedPhrase) {
       announcedPhrase = info.index
@@ -1227,16 +1260,17 @@ function drawPicture(t) {
     updateSynesthesia(synesthesia, Math.min(0.1, frameDt / 1000), info !== null ? sndAt.phrase : null, sndAt.tick, awakening.value, ABSTRACT_FIXED)
     if (scenery.menu !== (audio === null)) { scenery.menu = audio === null; scenery.growthOverride = scenery.menu && !PARAMS.has('grow') ? 0.9 : PARAMS.has('grow') ? Number(PARAMS.get('grow')) : -1; scenery.started = false; scenery.count = 0 }
     // The journey rushes on transitions, and runs faster while the player flows.
-    updateScenery(scenery, sceneryMs, info, bpm, world !== null ? world.dynamics : 0.5, 3 * awakening.rush + (world !== null ? paceFor(world.flow) - 0.55 * world.hush : 0))
+    updateScenery(scenery, sceneryMs, info, bpm, world !== null ? world.dynamics : 0.5, 3 * awakening.rush + (world !== null ? paceFor(world.flow) - 0.55 * world.hush : 0) + styleView.surge)
     const off = OFF_FIXED | (bench !== null ? benchOff(bench) : 0)
     const rung = gfxRung(gfx)
     const sceneryCount = SCENERY_ON && (off & OFF_SCENERY) === 0 ? writeScenery(scenery, sceneryInst, MAX_SCENERY, rung.thin) : 0
     skyData[0] = t / 1000
-    skyData[1] = scorePulse()
     skyData[2] = ui.canvas.width / ui.canvas.height
     skyData[3] = world !== null ? world.dynamics : 0.5
     // Cues bend the realm colours: hue (lift), light (riser, pedal), warmth (amen).
-    for (let i = 0; i < 3; i++) hueRotateInto(look, i * 3, cues.hue, graded, i * 3)
+    // Return (recipe): the place the theme comes home to has changed its colours.
+    const hue = cues.hue + (world !== null ? RETURN_HUE * world.back : 0)
+    for (let i = 0; i < 3; i++) hueRotateInto(look, i * 3, hue, graded, i * 3)
     const glowMax = Math.max(graded[3], graded[4], graded[5])
     for (let c = 0; c < 3; c++) {
       graded[3 + c] = (graded[3 + c] + (GOLD[c] * glowMax - graded[3 + c]) * cues.warm) * cues.light
@@ -1275,11 +1309,15 @@ function drawPicture(t) {
     updateLandmarks(info, Math.min(0.1, frameDt / 1000))
     for (let c = 0; c < 3; c++) skyData[20 + c] = landmarks[c]
     skyData[23] = rung.detail
+    for (let c = 0; c < 4; c++) { skyData[44 + c] = scenery.weights[3 + c]; skyData[48 + c] = landmarks[3 + c] }
     skyData[26] = off & 3 // sky feature bits: colour field, place
     // The horizon leans with the steering and along the path (small: comfort first).
     const steer = world !== null ? world.cx : 0
     leanNow += (-0.09 * steer - leanNow) * (1 - Math.exp(-Math.min(0.1, frameDt / 1000) * 1.6))
-    skyData[27] = leanNow + 0.045 * Math.sin(scenery.travel * 1.7) - 0.14 * leanOf(input.roll) // and with the phone, as through a window
+    skyData[27] = leanNow + 0.045 * Math.sin(scenery.travel * 1.7) - 0.14 * leanOf(input.roll) + styleView.lilt // and with the phone, as through a window
+    updateStyleView(styleView, Math.min(0.1, frameDt / 1000), info, info !== null ? sndAt.tick : 0, scorePulse(), instances, count, skyData[27], skyData[2], ui.canvas.height, skyData, 28)
+    skyData[1] = styleView.light
+    skyData.set(styleView.data, STYLE_AT)
     // The conductor lights what it passes.
     skyData[40] = steer
     skyData[41] = world !== null ? world.cy : 0
@@ -1308,7 +1346,7 @@ function drawPicture(t) {
     if (starfield !== null && running && (off & OFF_STARS) === 0) {
       starCount = writeStars(starfield, heardS * audio.sr, starInst, MAX_STARS, 0.6 + 0.4 * palette[12], 0.6 + 0.4 * palette[13], 0.6 + 0.4 * palette[14], skyData[1], awakening.value, t / 1000, 0.35 + 0.65 * synesthesia.abstract)
     }
-    drawFrame(gpu, skyData, sceneryInst, sceneryCount, instances, (off & OFF_BEINGS) === 0 ? count : 0, skyData[2], t / 1000, grade, starInst, starCount)
+    drawFrame(gpu, skyData, sceneryInst, sceneryCount, instances, (off & OFF_BEINGS) === 0 ? count : 0, skyData[2], t / 1000, grade, starInst, starCount, (off & OFF_STYLE) === 0 ? styleView : null)
   }
 }
 
@@ -1431,6 +1469,16 @@ ui.tilt.addEventListener('click', () => {
 ui.pieces.hidden = pieces.length === 0 && bloomsFound.length === 0 && PIECE === null
 ui.pieces.addEventListener('click', () => { if (SHARED && PIECE !== null) openPiece(null); else showAtlas(ui.atlas.classList.contains('hidden')) })
 if (bloomsFound.length > 0) ui.pieces.textContent = `Your peaks: ${bloomsFound.length} of ${BLOOM_IDS.length}`
+// A touched light shows its world behind the menu at once.
+if (PIECE === null && !SHARED) {
+  drawWorlds(ui.worlds, worldsReached, startFamily, (id) => {
+    startFamily = id
+    scenery.start = REALMS.indexOf(FAMILIES[id].realm)
+    scenery.started = false
+    scenery.count = 0
+    look.set(LOOKS[id]) // the place changes at once, so its colours do too
+  })
+}
 if (PIECE !== null) {
   ui.start.textContent = 'Listen'
   ui.note.textContent = PIECE.title
@@ -1455,6 +1503,7 @@ ui.start.addEventListener('click', async () => {
     showAtlas(false)
     ui.pause.hidden = false
     world = createWorld({ seed: SEED, sampleRate: audio.sr })
+    manner = createManner()
     if (PEAK_SOON) world.ring = 1
     world.dialSoon = PARAMS.get('dial') === '1' // review aid: a dial in every phrase that has room
     starfield = createStarfield({ sampleRate: audio.sr })

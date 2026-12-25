@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createScenery, updateScenery, writeScenery, SCN_FLOATS, SCN_TREE, SCN_ARCH, SCN_SHARD, SCN_DUST, SCN_FILAMENT, SCN_TUFT, SCN_FIREFLY, CLEAR_X } from '../src/game/scenery.js'
+import { createScenery, updateScenery, writeScenery, SCN_FLOATS, SCN_TREE, SCN_ARCH, SCN_SHARD, SCN_DUST, SCN_FILAMENT, SCN_TUFT, SCN_FIREFLY, CLEAR_X, REALMS } from '../src/game/scenery.js'
 
 const SR = 48000
 const FRAME = SR / 60
@@ -35,7 +35,7 @@ function instances(s, thin = 0) {
 const forest = (n, seconds = 8, extra = {}) => Array.from({ length: n }, () => ({ realm: 'forest', family: 'river', seconds, ...extra }))
 
 test('the view is filled from the first frame', () => {
-  for (const realm of ['genesis', 'forest', 'cathedral']) {
+  for (const realm of REALMS) {
     const list = instances(run([{ realm, seconds: 0.02 }]))
     assert.ok(list.length >= 6, `${realm}: ${list.length}`)
   }
@@ -104,7 +104,7 @@ test('texture choices unfold the cathedral', () => {
 })
 
 test('the play lanes stay clear except for the nave arches and dust', () => {
-  for (const realm of ['genesis', 'forest', 'cathedral']) {
+  for (const realm of REALMS) {
     const s = run(Array.from({ length: 8 }, () => ({ realm, seconds: 8 })))
     for (const e of instances(s)) {
       if (e.kind === SCN_ARCH) assert.equal(e.x, 0)
@@ -137,7 +137,7 @@ test('the first phrase heard sets the place at once, even after idling', () => {
 })
 
 test('every realm has air, ground detail close by, and the forest has fireflies', () => {
-  for (const realm of ['genesis', 'forest', 'cathedral']) {
+  for (const realm of REALMS) {
     const list = instances(run(Array.from({ length: 4 }, () => ({ realm, seconds: 8 }))))
     assert.ok(list.some((e) => e.kind === SCN_DUST), `${realm} air`)
     assert.ok(list.some((e) => e.kind === SCN_TUFT && e.d < 0.5), `${realm} ground detail near`)
@@ -161,4 +161,14 @@ test('lower quality levels thin only air, ground detail and fireflies', () => {
   assert.ok(low.length < mid.length && mid.length < full.length)
   // The same pieces are dropped every frame: thinning is stable, never flickering.
   assert.deepEqual(instances(s, 2).map((x) => x.x), low.map((x) => x.x))
+})
+
+test('before play the view shows the world the journey will begin in', () => {
+  for (let r = 0; r < REALMS.length; r++) {
+    const s = createScenery({ seed: 1, sampleRate: SR })
+    s.start = r
+    for (let f = 0; f < SR; f += FRAME) updateScenery(s, f, null, 80, 0.5)
+    const list = instances(s)
+    assert.ok(list.length >= 6 && list.every((e) => e.raw[10] === r), REALMS[r])
+  }
 })

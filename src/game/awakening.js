@@ -1,3 +1,4 @@
+import { REALMS } from './scenery.js'
 import { ACTION_HARMONY, ACTION_CHOSEN, ACTION_STRIDE } from './world.js'
 
 // Awakening (design card docs/design-cards/awakening.md): the place starts
@@ -14,7 +15,6 @@ const AWAKE_HARMONY = 0.005
 const AWAKE_HARMONY_PER_PHRASE = 0.015 // touching every light is not faster than playing along
 const AWAKE_CHOICE = 0.02
 const AWAKE_REALM = 0.15
-const AWAKE_REALMS = ['genesis', 'forest', 'cathedral']
 const RUSH_SETTLE = 1.0 // per second, after the arrival
 
 // fixed: 0..1 pins the awakening (review aid, ?awake=). fixedRush likewise (?rush=).
@@ -41,7 +41,7 @@ export function updateAwakening(a, dt, info, progress, w) {
       a.lastIndex = info.index
       a.target += AWAKE_PHRASE
       a.phraseHarmony = 0
-      const r = AWAKE_REALMS.indexOf(info.realm)
+      const r = REALMS.indexOf(info.realm)
       if (r >= 0 && !(a.realms & (1 << r))) {
         if (a.realms !== 0) a.target += AWAKE_REALM // the starting realm is not a discovery
         a.realms |= 1 << r

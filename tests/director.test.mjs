@@ -27,13 +27,15 @@ test('every authored phrase of every family realizes into a valid plan with no w
   }
 })
 
-test('the three families are musically distinct', () => {
+test('the families are musically distinct', () => {
   const keys = FAMILY_ORDER.map((id) => `${mod(FAMILIES[id].tonicMidi, 12)}-${FAMILIES[id].mode}`)
-  assert.equal(new Set(keys).size, 3)
+  assert.equal(new Set(keys).size, FAMILY_ORDER.length)
   const bpms = FAMILY_ORDER.map((id) => FAMILIES[id].bpm)
-  assert.equal(new Set(bpms).size, 3)
+  assert.equal(new Set(bpms).size, FAMILY_ORDER.length)
   const motifs = FAMILY_ORDER.map((id) => JSON.stringify(contourOf(FAMILIES[id].motifs.a)))
-  assert.equal(new Set(motifs).size, 3)
+  // Home is the first theme come back; every other theme is its own.
+  assert.equal(new Set(motifs).size, FAMILY_ORDER.length - 1)
+  assert.equal(motifs[FAMILY_ORDER.indexOf('home')], motifs[FAMILY_ORDER.indexOf('lumen')])
 })
 
 test('the director plays the exposition faithfully, then develops', () => {

@@ -19,11 +19,16 @@ export const IDIOMS = {
   nocturne: { category: 'accomp', after: 'Frédéric Chopin' },
   additive: { category: 'accomp', after: 'Philip Glass, Steve Reich' },
   ground: { category: 'bass', after: 'Purcell, Pachelbel' },
+  // The discovery recipes' own (src/music/recipes.js); no realm chooses them by itself.
+  echoes: { category: 'accomp', after: 'the tape echo of dub and minimal music' },
+  offbeat: { category: 'bass', after: 'the anticipated bass of Cuban son' },
   // Skeleton-level (see transform.js): change harmony or melody before realization.
   circleOfFifths: { category: 'harmony', after: 'Vivaldi, Bach (Fortspinnung)' },
   liquidation: { category: 'melody', after: 'Beethoven (after Schoenberg)' },
 }
 export const PLAN_IDIOMS = ['tintinnabuli', 'canon', 'chorale', 'suspension', 'planing', 'alberti', 'nocturne', 'additive', 'ground']
+// Written after the pulse has shaped the phrase, which would thin or replace them.
+export const LATE_IDIOMS = ['echoes', 'offbeat']
 export const SKELETON_IDIOMS = ['circleOfFifths', 'liquidation']
 
 function track(plan, role) {
@@ -290,7 +295,69 @@ export function ground(plan, ctx) {
   return true
 }
 
-export const PLAN_IDIOM_FNS = { tintinnabuli, canon, chorale, suspension, planing, alberti, nocturne, additive, ground }
+// Echoes: in each bar the harp plucks an arch of four quarter notes, and each
+// pluck repeats every dotted eighth, softer each time. A repeat that would
+// clash with a new chord stays silent.
+export const ECHO_TICKS = 360
+export const ECHO_REPEATS = 3
+export const ECHO_FEEDBACK = 0.62
+export function echoes(plan, ctx) {
+  const notes = []
+  const taken = new Set()
+  const pluck = (t, p, v) => {
+    if (taken.has(`${t}/${p}`)) return
+    taken.add(`${t}/${p}`)
+    notes.push([t, Math.min(ECHO_TICKS, ctx.end - t), p, idVel(v)])
+  }
+  const source = []
+  for (let t = 0; t < ctx.end; t += PPQ) {
+    const pcs = spanAt(ctx.spans, t).pcs
+    const pool = []
+    for (let p = 62; p <= 86; p++) if (pcs.includes(mod(p, 12))) pool.push(p)
+    const top = Math.min(pool.length - 1, 4)
+    const p = pool[[0, Math.ceil(top / 2), top, Math.ceil(top / 2)][(t % TICKS_PER_BAR) / PPQ]]
+    source.push([t, p])
+    pluck(t, p, t % TICKS_PER_BAR === 0 ? 68 : 60)
+  }
+  for (let k = 1; k <= ECHO_REPEATS; k++) {
+    for (const [from, p] of source) {
+      const t = from + k * ECHO_TICKS
+      if (t < ctx.end && spanAt(ctx.spans, t).pcs.includes(mod(p, 12))) pluck(t, p, 62 * ECHO_FEEDBACK ** k)
+    }
+  }
+  setTrack(plan, 'arp', 'harp', notes.sort((a, b) => a[0] - b[0] || a[2] - b[2]))
+  return true
+}
+
+// Rhythmic displacement: after the first downbeat the bass only speaks between
+// the beats, and its last note of a bar is already the root of the next chord,
+// held over the bar line. The other voices keep the meter. ctx.held: the bass
+// is a pedal point, which keeps its one note and only moves in time.
+export function offbeat(plan, ctx) {
+  const bass = track(plan, 'bass')
+  if (!bass || !bass.notes.length) return false
+  const vel = avgVel(bass, 60)
+  const low = (pc) => { const p = pcAtOrAbove(pc, 33); return p > 45 ? p - 12 : p }
+  // A bass that already leaves out the downbeat (four on the floor) still does.
+  const first = bass.notes.some((n) => n[0] < 24) ? 0 : PPQ / 2
+  const at = []
+  for (let bar = 0; bar * TICKS_PER_BAR < ctx.end; bar++) for (const x of bar === 0 ? [first, 720, 1200, 1680] : [720, 1200, 1680]) at.push(bar * TICKS_PER_BAR + x)
+  // The last bar comes to rest instead of leaning into a phrase not yet written.
+  at.pop()
+  const notes = at.map((t, i) => {
+    const ahead = t % TICKS_PER_BAR === 1680
+    const s = spanAt(ctx.spans, ahead ? t + PPQ / 2 : t)
+    const root = ctx.held ? bass.notes[0][2] : low(s.bassPc)
+    // The middle note of a chord that lasts moves to its fifth.
+    const fifth = !ctx.held && t % TICKS_PER_BAR === 1200 && s.start <= t - PPQ ? s.pcs[2 % s.pcs.length] : -1
+    const p = fifth < 0 ? root : pcAtOrAbove(fifth, root)
+    return [t, (i + 1 < at.length ? at[i + 1] : ctx.end) - t - 30, p, idVel(vel + (ahead || i === 0 ? 8 : 0))]
+  })
+  setTrack(plan, 'bass', bass.patch, notes)
+  return true
+}
+
+export const PLAN_IDIOM_FNS = { tintinnabuli, canon, chorale, suspension, planing, alberti, nocturne, additive, ground, echoes, offbeat }
 
 export function applyPlanIdiom(plan, name, ctx) {
   const fn = PLAN_IDIOM_FNS[name]

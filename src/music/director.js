@@ -1,13 +1,14 @@
-import { FAMILIES, FAMILY_ORDER } from './families.js'
+import { FAMILIES, FAMILY_ORDER, FIRST_WORLDS, nextFamily } from './families.js'
 import { cloneSkeleton, applyTransform, repairLead } from './transform.js'
 import { realize, chordSpans } from './arranger.js'
-import { IDIOMS, SKELETON_IDIOMS, applyPlanIdiom } from './idioms.js'
+import { IDIOMS, SKELETON_IDIOMS, LATE_IDIOMS, applyPlanIdiom } from './idioms.js'
 import { orchestrate, tierFor } from './orchestrator.js'
 import { EMOTIONS, targetEmotion, techniqueFor, applyEmotionToSkeleton, shapeTension, applyPedal, moodEmotion } from './emotion.js'
 import { validatePhrase, contourOf } from './validator.js'
 import { compilePhrase } from './score.js'
 import { BANDS, bandArrange, handOver } from './band.js'
-import { CARD_KINDS, gateOffers, fitOffers } from './gates.js'
+import { CARD_KINDS, gateOffers, fitOffers, leanOffers } from './gates.js'
+import { RIDE_ALL, ridden, bestRidden, addEcho } from './echo.js'
 import { DIALECTS, speak } from './dialect.js'
 import { PULSES, PULSE_TEMPO, stepTempo, pulseArrangement, pulseFunctional, pulseFinish } from './pulse.js'
 import { strikeFinish } from './strikes.js'
@@ -16,7 +17,7 @@ import { resolveChord, diatonicQuality, degreePc, degreeToMidi, mod } from './th
 import { TICKS_PER_BAR } from './transport.js'
 import { PEAK_SET, PEAK_GENTLE, AUTO_MAX, peakFrom, peakBy, openShapes, addLayer, levelsOf, buildLevels, buildArrangement, buildFunctional, buildVoices } from './build.js'
 import { bloomFor, applyBloom } from './blooms.js'
-import { RECIPES, RECIPE_IDS, triggeredRecipe, repertoireRecipe } from './recipes.js'
+import { RECIPES, RECIPE_IDS, triggeredRecipe, completedRecipes, chooseRecipe, recipeFits, repertoireRecipe } from './recipes.js'
 
 // The local musical director (design doc §4.2): form, motif memory, player
 // intents, arrangement and realm transitions. Deterministic for a seed and a
@@ -28,6 +29,9 @@ export const INTENTS = ['foundation', 'texture', 'ornament']
 export const RELEASE = 'release'
 const QUIET_PHRASES = 4
 const RECIPE_GAP = 3
+// The composer's rules. A journey keeps the ones it was composed by, so that
+// saved pieces and links replay the same notes. 1: three discovery recipes; 2: six.
+export const RULES = 2
 const INTENT_TRANSFORM = { foundation: 'harmonicRhythm', texture: 'reharmonize', ornament: 'diminution' }
 
 // Composer idioms per realm (weights) and the idioms each intent favours. See
@@ -36,6 +40,10 @@ const STYLES = {
   lumen: { tintinnabuli: 3, planing: 3, nocturne: 2, suspension: 2, chorale: 1, alberti: 1, liquidation: 1 },
   river: { additive: 3, ground: 3, planing: 2, canon: 2, alberti: 2, circleOfFifths: 1 },
   vault: { chorale: 3, canon: 3, suspension: 3, circleOfFifths: 2, liquidation: 2, nocturne: 1 },
+  knot: { canon: 4, additive: 2, planing: 2, alberti: 2, tintinnabuli: 1 },
+  abyss: { ground: 4, suspension: 3, tintinnabuli: 2, liquidation: 1 },
+  weave: { canon: 4, additive: 4, circleOfFifths: 3, alberti: 1 },
+  home: { chorale: 3, suspension: 3, planing: 2, nocturne: 2, tintinnabuli: 1 },
 }
 const INTENT_IDIOMS = { ornament: ['canon', 'alberti', 'additive', 'nocturne'], texture: ['chorale', 'planing', 'suspension'], foundation: ['ground', 'nocturne'] }
 const SKELETON_SLOTS = { circleOfFifths: ['Dev', 'B'], liquidation: ['Dev', 'Aq'] }
@@ -85,15 +93,17 @@ function clamp(x, lo, hi) {
 // idioms: null = chosen by style; an array forces those idioms where applicable (showcase, tests).
 // ensemble: 'orchestra' (default) or 'brass' (brass band).
 // build: the rules of the turn (src/music/build.js): room for four layers, a peak, a rest.
+// worlds: how many of FAMILY_ORDER the journey circles through; three unless asked, so older pieces replay exactly.
+// rules: see RULES.
 // atlas: ids of recipes discovered in earlier journeys (src/music/recipes.js).
-export function createDirector({ seed = 1, family = 'lumen', autoTravel = true, movementPhrases = 10, idioms = null, ensemble = 'orchestra', atlas = [], recipe = null, pulse = 'straight', band = 'orchestra', dialect = 'romantic', build = false } = {}) {
+export function createDirector({ seed = 1, family = 'lumen', autoTravel = true, movementPhrases = 10, idioms = null, ensemble = 'orchestra', atlas = [], recipe = null, pulse = 'straight', band = 'orchestra', dialect = 'romantic', build = false, rules = RULES, worlds = FIRST_WORLDS } = {}) {
   if (!FAMILIES[family]) throw new Error(`Unknown family ${family}`)
   if (!PULSES.includes(pulse)) pulse = 'straight'
   if (!BANDS.includes(band)) band = 'orchestra'
   if (!DIALECTS.includes(dialect)) dialect = 'romantic'
   const startAtlas = atlas.filter((id) => RECIPE_IDS.includes(id))
   return {
-    options: { seed, family, autoTravel, movementPhrases, idioms, ensemble, recipe: RECIPE_IDS.includes(recipe) ? recipe : null, pulse, band, dialect, build: !!build }, pulse, band, dialect, startAtlas, unlocked: startAtlas.slice(), recipeAt: {}, inputs: [], answer: false, swell: false,
+    options: { seed, family, autoTravel, movementPhrases, idioms, ensemble, recipe: RECIPE_IDS.includes(recipe) ? recipe : null, pulse, band, dialect, build: !!build, rules, worlds }, worlds, pulse, band, dialect, startAtlas, unlocked: startAtlas.slice(), recipeAt: {}, inputs: [], answer: false, swell: false,
     seed, autoTravel, movementPhrases, forcedIdioms: idioms, recentIdioms: [], ensemble, lastColourPhrase: -99, emotion: null, prevEmotion: null, lastLift: -99, lastTriumph: -99, mood: 0,
     familyId: family, phrasesInFamily: 0, visits: { [family]: 1 }, visitedOrder: [family], revisit: false,
     queue: EXPOSITION.slice(), lastSlot: null,
@@ -107,6 +117,11 @@ export function createDirector({ seed = 1, family = 'lumen', autoTravel = true, 
     // Gates: the turn so far, the offers of the last rest, the gate chosen (or
     // -1), how often each card was heard, the last phrase's cards and tempo feel.
     turnPhrases: 0, turns: 0, offers: null, gate: -1, heard: {}, was: null, tempo: PULSE_TEMPO[pulse],
+    // Leaning (docs/design-cards/leaning.md): how the turn is being played, or null.
+    manner: null,
+    // Echoes: which half bars of phrase rideAt were ridden (a bit each), the last
+    // phrase's melody, this turn's ridden lines and those of the turn before.
+    ride: 0, rideAt: -1, melody: null, rides: [], echoes: [],
     prev: { voicing: null, bassPitch: null, counterPitch: null, lastLeadPitch: null, bpm: null },
     recent: {},
     log: [], diagnostics: [],
@@ -151,6 +166,19 @@ export function setSwell(d, on) {
   d.swell = !!on
 }
 
+// How the turn is being played, shares per manner (src/game/manner.js), or null
+// for someone who hardly plays. It decides only what the next gates offer, so a
+// saved journey needs just the card that was taken.
+export function setManner(d, manner) {
+  d.manner = manner
+}
+
+// The half bars of phrase `index` whose melody the player rode, a bit each.
+export function setRide(d, index, bits) {
+  d.rideAt = index
+  d.ride = bits & RIDE_ALL
+}
+
 // The Pulse card (src/music/pulse.js) for the phrases planned from now on.
 export function setPulse(d, pulse) {
   if (!PULSES.includes(pulse)) throw new Error(`Unknown pulse ${pulse}`)
@@ -178,7 +206,7 @@ export function cancelIntent(d) {
 }
 
 export function requestTravel(d, familyId) {
-  const next = familyId || FAMILY_ORDER[(FAMILY_ORDER.indexOf(d.familyId) + 1) % FAMILY_ORDER.length]
+  const next = familyId || nextFamily(d.familyId, d.worlds)
   if (!FAMILIES[next] || next === d.familyId) return false
   d.travelTarget = next
   return true
@@ -296,8 +324,8 @@ function chooseVariations(d, slotBase, rng, exclude) {
 // and the player's intents; never closer than three phrases apart.
 const COLOUR_RULES = [
   { slots: ['T'], colour: 'fanfare', p: 0.7, minTier: 1 },
-  { slots: ['R'], colour: 'chorale', p: 0.5, families: ['vault', 'lumen'] },
-  { slots: ['C'], colour: 'chorale', p: 0.45, families: ['lumen', 'vault'] },
+  { slots: ['R'], colour: 'chorale', p: 0.5, families: ['vault', 'lumen', 'abyss', 'home'] },
+  { slots: ['C'], colour: 'chorale', p: 0.45, families: ['lumen', 'vault', 'home'] },
   { slots: ['Dev'], colour: 'low', p: 0.45, minTier: 2 },
   { slots: ['Aq', 'Aa', 'B'], colour: 'solo', p: 0.2, variationsOnly: true },
 ]
@@ -380,13 +408,19 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
   let recipe = null
   let discovered = false
   if (!fallbackSlot && !sparse) {
-    recipe = triggeredRecipe(slotBase, intent, d.levels, d.answer, d.swell)
+    const six = d.options.rules >= 2
+    const fresh = (id) => idx - (d.recipeAt[id] ?? -99) >= RECIPE_GAP
+    recipe = six
+      ? chooseRecipe(completedRecipes(slotBase, intent, d.levels, d.answer, d.swell).filter((id) => fresh(id) && recipeFits(id, d.pulse)), d.unlocked, d.recipeAt)
+      : triggeredRecipe(slotBase, intent, d.levels, d.answer, d.swell)
+    // Return belongs to a reprise, so development phrases never take it from the repertoire.
+    const repertoire = six ? d.unlocked.filter((id) => id !== 'return' && recipeFits(id, d.pulse)) : d.unlocked
     if (recipe) discovered = !d.unlocked.includes(recipe)
-    else recipe = repertoireRecipe(slotBase, d.unlocked, rngNext(createRng(phraseSeed(d.seed, idx) ^ 0x5eed)))
+    else recipe = repertoireRecipe(slotBase, repertoire, rngNext(createRng(phraseSeed(d.seed, idx) ^ 0x5eed)))
     // Review aid (?recipe=): that recipe on every phrase that can take one.
     if (!recipe && d.options.recipe && slotBase !== 'T' && slotBase !== 'C') recipe = d.options.recipe
     // Restraint: the same recipe never within RECIPE_GAP phrases of its last use.
-    else if (recipe && idx - (d.recipeAt[recipe] ?? -99) < RECIPE_GAP) { recipe = null; discovered = false }
+    else if (recipe && !fresh(recipe)) { recipe = null; discovered = false }
   }
   let fam = FAMILIES[d.familyId]
   let sk
@@ -394,7 +428,7 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
   let transition = null
   const forced = []
   if (slot === 'T') {
-    const to = FAMILIES[d.travelTarget || FAMILY_ORDER[(FAMILY_ORDER.indexOf(d.familyId) + 1) % FAMILY_ORDER.length]]
+    const to = FAMILIES[d.travelTarget || nextFamily(d.familyId, d.worlds)]
     sk = transitionSkeleton(fam, to, d.prev.lastLeadPitch)
     quote = sparse >= 2 ? null : to.motifs.a
     transition = { nextIntent: 'arrive', worldCue: `${fam.realm}-to-${to.realm}` }
@@ -412,7 +446,9 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
       if (slot === 'R~' && d.revisit) forced.push('reharmonize')
       const variations = peak ? [] : slot.endsWith('~') || slotBase === 'Dev' ? chooseVariations(d, slotBase, rng, forced) : []
       const color = d.levels.texture > 0
-      for (const t of [...new Set([...forced, ...variations])]) applyTransform(sk, t, rng, { color })
+      // The theme returns note for note: only its harmony is new.
+      const changes = recipe === 'return' ? ['newHarmony'] : [...new Set([...forced, ...variations])]
+      for (const t of changes) applyTransform(sk, t, rng, { color })
       repairLead(sk)
     }
   }
@@ -479,7 +515,7 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
   }
   const applied = idioms.filter((n) => SKELETON_IDIOMS.includes(n) && sk.transforms.includes(n))
   const ictx = { spans: chordSpans(sk), tonicMidi: sk.tonicMidi, mode: sk.mode, end: sk.bars * TICKS_PER_BAR }
-  for (const name of idioms) if (!SKELETON_IDIOMS.includes(name) && applyPlanIdiom(functional, name, ictx)) applied.push(name)
+  for (const name of idioms) if (!SKELETON_IDIOMS.includes(name) && !LATE_IDIOMS.includes(name) && applyPlanIdiom(functional, name, ictx)) applied.push(name)
   if (applied.length) functional.meta.transforms = sk.transforms.filter((t) => !applied.includes(t)).concat(applied).slice(-8)
   if (technique === 'pedal') applyPedal(functional)
   // A layer that was taken away stays away, whoever would write it.
@@ -487,8 +523,15 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
   if (functional.tracks.some(gone)) functional.tracks = functional.tracks.filter((t) => !gone(t))
   const lines = d.build && !sparse ? buildFunctional(functional, pulse, levels) : null
   if (pulse !== 'straight') pulseFunctional(functional, pulse)
+  for (const name of idioms) {
+    if (!LATE_IDIOMS.includes(name) || (name === 'echoes' && d.quiet.ornament > 0) || !applyPlanIdiom(functional, name, { ...ictx, held: technique === 'pedal' })) continue
+    applied.push(name)
+    functional.meta.transforms = functional.meta.transforms.concat(name).slice(-8)
+  }
   const tempo = stepTempo(d.tempo, pulse)
   if (tempo !== 1) functional.bpm = Math.round(functional.bpm * tempo * 10) / 10
+  const melody = functional.tracks.find((t) => t.role === 'lead')
+  const line = melody ? { index: idx, tonicMidi: sk.tonicMidi, mode: sk.mode, notes: melody.notes.map((n) => n.slice()) } : null
   let colour = fallbackSlot || sparse ? null : chooseColour(d, fam, slot, slotBase, tension, idx, rng, intent)
   // An emotion can call for its own colour (melancholy solo, triumphant low brass).
   if (!colour && !fallbackSlot && !sparse && d.ensemble !== 'brass' && EMOTIONS[emotion].colour && idx - d.lastColourPhrase >= 3) colour = EMOTIONS[emotion].colour
@@ -498,6 +541,8 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
   if (lines) buildVoices(plan, lines, { levels, pulse, band, ensemble: d.ensemble, peak })
   const bloom = peak === PEAK_SET && lines && d.ensemble !== 'brass' ? bloomFor(d.levels, band) : null
   if (bloom) applyBloom(plan, bloom, lines)
+  // A path ridden a turn ago returns, far away (before the pulse, so it moves in the new style).
+  const echo = slotBase === 'Dev' && !fallbackSlot && !sparse && d.echoes.length > 0 && d.quiet.texture === 0 && technique !== 'drop' && line !== null && addEcho(plan, d.echoes[0], line.notes, d.ensemble === 'brass' ? 'brass' : band) ? d.echoes[0].index : null
   const arrive = d.was === null ? null : CARD_KINDS.find((k) => d.was[k] !== d[k]) || null
   if (arrive !== null && d.was.band !== band) handOver(plan, functional, d.was.band)
   // The pulse draws from its own stream, so 'straight' leaves every other draw as it was.
@@ -506,10 +551,12 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
   // A recipe counts only where its technique actually changed the phrase.
   if (recipe) {
     const r = RECIPES[recipe]
-    const took = r.idiom ? applied.includes(r.idiom) : sk.transforms.includes(r.transform)
+    let took = r.idiom ? applied.includes(r.idiom) : sk.transforms.includes(r.transform)
+    // A phrase whose band drops out has no harp to echo.
+    if (recipe === 'echoes' && !plan.tracks.some((t) => t.role === 'arp')) took = false
     if (!took) { recipe = null; discovered = false }
   }
-  return { slot, slotBase, fam, sk, plan, prev, arr, idioms: applied, colour, emotion, technique, recipe, discovered, pulse, band, dialect, tempo, arrive, peak, bloom }
+  return { slot, slotBase, fam, sk, plan, prev, arr, idioms: applied, colour, emotion, technique, recipe, discovered, pulse, band, dialect, tempo, arrive, peak, bloom, line, echo }
 }
 
 // Plans, validates and compiles the next phrase. Commits any pending intent.
@@ -518,8 +565,11 @@ export function nextCompiled(d) {
   if (d.gate >= 0) d[d.offers[d.gate].kind] = d.offers[d.gate].value
   d.gate = -1
   d.offers = null
+  const ride = d.rideAt === idx - 1 ? d.ride : 0
+  const path = ride && d.melody ? ridden(d.melody, ride) : null
+  if (path) d.rides.push(path)
   // Every input the plan depends on, for saving and replaying the journey.
-  d.inputs.push({ pending: d.pending, travel: d.travelTarget, mood: d.mood, answer: d.answer, swell: d.swell, pulse: d.pulse, band: d.band, dialect: d.dialect, ...(d.build ? { peak: d.peak } : {}) })
+  d.inputs.push({ pending: d.pending, travel: d.travelTarget, mood: d.mood, answer: d.answer, swell: d.swell, pulse: d.pulse, band: d.band, dialect: d.dialect, ...(d.build ? { peak: d.peak } : {}), ...(ride ? { ride } : {}) })
   let intent = null
   let released = null
   let dropped = null
@@ -629,10 +679,13 @@ export function nextCompiled(d) {
     layers: d.build ? d.layers.map((l) => l.kind) : null, // the band so far, in order
     dropped, // the layer that made room for a new one, or null
     auto, // the layer the composer added, or null
+    echo: built.echo, // the phrase whose ridden path returns in this one, or null
     gates: null, // what the gates offer at the end of this phrase
   }
   d.was = { pulse: built.pulse, band: built.band, dialect: built.dialect }
   d.tempo = built.tempo
+  d.melody = built.line
+  if (built.echo !== null) d.echoes.shift()
   for (const k of CARD_KINDS) d.heard[d.was[k]] = (d.heard[d.was[k]] || 0) + 1
   if (d.build) {
     // What comes at the end of this phrase: shapes every second phrase, and
@@ -648,7 +701,10 @@ export function nextCompiled(d) {
   }
   if (built.slotBase === 'C' && (d.build || d.turnPhrases >= TURN_MIN)) {
     d.offers = gateOffers(d.was, d.heard, d.turns === 0 ? 2 : 3, createRng(phraseSeed(d.seed, idx) ^ 0x6a7e))
-    if (d.build && d.mix) d.offers = fitOffers(d.offers, d.was, d.mix)
+    if (d.manner) d.offers = leanOffers(d.offers, d.was, d.heard, d.manner, d.build ? d.mix : null)
+    else if (d.build && d.mix) d.offers = fitOffers(d.offers, d.was, d.mix)
+    d.echoes = bestRidden(d.rides)
+    d.rides = []
     compiled.info.gates = d.offers
     d.turns++
     d.turnPhrases = 0
@@ -713,9 +769,12 @@ export function nextBaselineCompiled(d) {
 export const JOURNEY_VERSION = 1
 export const JOURNEY_MAX_PHRASES = 400
 export function saveJourney(d) {
-  const { seed, family, autoTravel, movementPhrases, idioms, ensemble, recipe, pulse, band, dialect, build } = d.options
+  const { seed, family, autoTravel, movementPhrases, idioms, ensemble, recipe, pulse, band, dialect, build, rules, worlds } = d.options
   return {
     v: JOURNEY_VERSION, seed, family, autoTravel, movementPhrases, idioms, ensemble, recipe, pulse, band, dialect, build,
+    // Journeys from before there were six recipes have no rules: they replay by the first.
+    ...(rules > 1 ? { rules } : {}),
+    ...(worlds !== FIRST_WORLDS ? { worlds } : {}),
     atlas: d.startAtlas.slice(),
     inputs: d.inputs.slice(-JOURNEY_MAX_PHRASES).map((x) => ({ ...x })),
     // Kept whole only while it fits; a trimmed journey cannot replay from the start.
@@ -729,6 +788,8 @@ export function journeyError(j) {
   if (!j || typeof j !== 'object' || j.v !== JOURNEY_VERSION) return 'version'
   if (!Number.isInteger(j.seed) || !FAMILIES[j.family]) return 'seed or family'
   if (typeof j.autoTravel !== 'boolean' || !Number.isInteger(j.movementPhrases) || j.movementPhrases < 1 || !['orchestra', 'brass'].includes(j.ensemble)) return 'options'
+  if (j.worlds !== undefined && j.worlds !== FIRST_WORLDS && j.worlds !== FAMILY_ORDER.length) return 'worlds'
+  if (j.rules !== undefined && !(Number.isInteger(j.rules) && j.rules >= 1 && j.rules <= RULES)) return 'rules'
   if (j.recipe !== null && !RECIPE_IDS.includes(j.recipe)) return 'recipe'
   if (j.idioms !== null && (!Array.isArray(j.idioms) || j.idioms.some((n) => !IDIOMS[n]))) return 'idioms'
   if (!Array.isArray(j.inputs) || j.inputs.length > JOURNEY_MAX_PHRASES || !j.complete) return 'inputs'
@@ -738,6 +799,7 @@ export function journeyError(j) {
     if (x.travel !== null && !FAMILIES[x.travel]) return 'travel'
     if (typeof x.mood !== 'number' || !(Math.abs(x.mood) <= 1)) return 'mood'
     if (x.peak !== undefined && typeof x.peak !== 'boolean') return 'peak'
+    if (x.ride !== undefined && !(Number.isInteger(x.ride) && x.ride > 0 && x.ride <= RIDE_ALL)) return 'ride'
     if (typeof x.answer !== 'boolean' || typeof x.swell !== 'boolean') return 'flags'
     // Journeys saved before the style cards existed have none: they replay as the plain game.
     if (x.pulse !== undefined && !PULSES.includes(x.pulse)) return 'pulse'
@@ -751,7 +813,7 @@ export function journeyError(j) {
 export function replayJourney(j) {
   const err = journeyError(j)
   if (err) throw new Error(`Journey cannot be replayed: ${err}`)
-  const d = createDirector({ seed: j.seed, family: j.family, autoTravel: j.autoTravel, movementPhrases: j.movementPhrases, idioms: j.idioms, ensemble: j.ensemble, atlas: j.atlas, recipe: j.recipe, pulse: j.pulse, band: j.band, dialect: j.dialect, build: j.build === true })
+  const d = createDirector({ seed: j.seed, family: j.family, autoTravel: j.autoTravel, movementPhrases: j.movementPhrases, idioms: j.idioms, ensemble: j.ensemble, atlas: j.atlas, recipe: j.recipe, pulse: j.pulse, band: j.band, dialect: j.dialect, build: j.build === true, rules: j.rules || 1, worlds: j.worlds })
   const out = []
   for (const x of j.inputs) {
     d.pending = x.pending
@@ -763,6 +825,7 @@ export function replayJourney(j) {
     d.band = x.band || 'orchestra'
     d.dialect = x.dialect || 'romantic'
     d.peak = x.peak === true
+    setRide(d, d.phraseIndex - 1, x.ride || 0) // journeys saved before the echoes have none, and get none
     out.push(nextCompiled(d))
   }
   return out

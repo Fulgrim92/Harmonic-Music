@@ -899,3 +899,95 @@ Details: [design card](docs/design-cards/collection-and-sharing.md), [review pac
 **Unverified:** everything on a real phone (share sheet, file speed and memory, the recorded instruments in the file); listening; the look. **Open:** the size budget (250 KiB) is exceeded by 52%.
 
 **Merged with the timpani, the first two minutes and phone speed** (director: "Merge"): 399 tests; 299,547 bytes minified (292.53 KiB), 17% over 250 KiB.
+
+## 2026-12-25 — Fault: the published build drew its scenery ten times too large
+
+**Found** while comparing screenshots of the readable and the minified build. The minifier shortened the `.0` in `${8}.0` to `0.`, so the shader read 80 instead of 8. Mesh sizes, normals and pivots were ten times too large, and the smooth noise of the sky read the wrong cells. Live since the phone speed change of 2026-12-22 (407b58c). Reviews since then compared readable builds, so they did not show it.
+
+**Fixed:** digits right after a `${...}` stay as they are. A test covers the case and the real bundle.
+
+**Measured (desktop, software GPU):** three scenes, minified and readable build: now identical pixel for pixel.
+
+**Open:** phone speed figures taken from a published build after that change were measured with the wrong scenery.
+
+## 2026-12-25 — Seven worlds
+
+Details: [design card](docs/design-cards/seven-worlds.md), [review packet](docs/reviews/2026-12-25-seven-worlds.md).
+
+**Director:** "Try to improve everything based on the initial design vision".
+
+**Decisions**
+
+- The largest gap to the design document was that four of its seven realms did not exist and the journey had no destination. Both are built.
+- Old pieces and links keep their three worlds and every note; the game itself asks the director for seven (`worlds`, flag 32 in a link).
+- Reached worlds are lights on the start screen. Unreached ones are shown without a name.
+- Only the first world's shaders are waited for at the start.
+- Contains the minifier fix described above (PR 9): without it the new scenery was ten times too large in the built page.
+
+**Measured (desktop):** 408 tests; causality OK; a 20-minute soak through all seven worlds without late or dropped notes; 334,234 bytes minified (326.40 KiB), 31% over 250 KiB. Audio check: Knot and Abyss 0 fail, Weave and Home 1 fail each, explained in the review.
+
+**Unverified:** listening, look and motion in the running game, every phone speed.
+
+## 2026-12-25 — Six discovery recipes
+
+Details: [design card](docs/design-cards/six-recipes.md), [review packet](docs/reviews/2026-12-25-six-recipes.md).
+
+**Director:** "Try to improve everything based on the initial design vision". Design doc §9 lists six recipes; three existed.
+
+**Decisions**
+
+- Echoes, Undertow and Return join Counterpoint, Mirror and Opening. All six come from acts the player already has.
+- A journey keeps the rules it was composed by, so older pieces and links replay the same notes. Later changes to the composer can use the same field.
+- When acts complete two recipes, the undiscovered one goes first, then they take turns.
+
+**Measured (desktop):** 409 tests; 60 of 60 old journeys replay identically; audio check 239 pass, 3 warn, 0 fail; 305,480 bytes minified (298.32 KiB), 19% over 250 KiB.
+
+**Unverified:** listening; the look on a phone; the earlier landmark rising in a running game.
+
+## 2026-12-25 — Leaning, echoes and the gates' root
+
+Details: [design card](docs/design-cards/leaning.md), [review packet](docs/reviews/2026-12-25-leaning.md).
+
+**Director:** "Try to improve everything based on the initial design vision". This part is increment 6 of the Infinite Score.
+
+**Decisions**
+
+- One gate follows how you played, one is its neighbour in a named style, one is a surprise. Movement counts fully, the layers you built half.
+- Riding the path is most of the game, so the other three manners weigh more; otherwise everybody would lean to calm.
+- An echo is the composer's own melody, cut to the half bars that were ridden, so a saved piece needs one number per phrase.
+- Gates leak the chord from its real root (reported with the timpani on 2026-12-22).
+
+**Measured (desktop):** see the packet; journeys and links from before replay note for note.
+
+**Unverified:** listening; whether real players fall into the four manners; the Poco. **Open:** the size budget (250 KiB) stays exceeded; this adds about 5 KiB.
+
+## 2026-12-25 — Every style has its own look (Infinite Score, increment 5)
+
+Details: [review packet](docs/reviews/2026-12-25-style-look.md), [design card](docs/design-cards/style-look.md).
+
+**Director:** "Try to improve everything based on the initial design vision".
+
+**Decisions**
+
+- Pulse owns motion, Band owns what light is made of, Colour owns the grade; a look is a few numbers per style, so all 45 follow from 11 cards.
+- A gate's window is the real scene: each pixel picks the look of the circle it lies in. The same circle grows to spread the new style.
+- The sky rings are computed in the sky shader at the same cost for one or twelve, not drawn as sprites.
+- The plain style uses shaders built without any of this, so it costs nothing extra. The other styles cost more.
+- The gate's sign moved from its middle to its frame, to keep the window clear.
+
+**Measured (desktop, software GPU):** 409 tests; plain style pixel-identical in three scenes; House about 11 to 18% more per picture; minified 307810 bytes (300.60 KiB) .
+
+**Unverified:** the look, comfort, the Poco.
+
+## 2026-12-25 — One build of the day's work
+
+Seven worlds, six recipes, gates that follow, the looks of the styles and the minifier fix, merged (PRs 9 to 13).
+
+**Decided while merging**
+
+- A link's flags all stay: 16 for the rules, 32 for the worlds, 64 for ridden paths.
+- The styles' shaders compile after the plain ones and are used only when every world has them, so no scenery goes missing when a style changes.
+
+**Measured (desktop):** 438 tests; causality OK; 20-minute soak OK; 36 old journeys and links replay note for note; every recipe fits every world; audio check Lumen 237 pass, 5 warn, 0 fail, Weave 233, 8, 1 (the same drum measurement as before the merge); 353,400 bytes minified (345.12 KiB), 38% over 250 KiB.
+
+**Unverified:** listening; look and motion in the running game; the phone, above all how long it prepares four times as many shaders in the background.

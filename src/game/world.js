@@ -3,6 +3,7 @@ import { PATCHES, ROLES, EVENT_STRIDE } from '../shared/ids.js'
 import { TICKS_PER_BAR } from '../music/transport.js'
 import { CARD_KINDS, CARD_VALUES } from '../music/gates.js'
 import { ROOM, PEAK_SET } from '../music/build.js'
+import { ECHO_TICKS, ECHO_REPEATS, ECHO_FEEDBACK } from '../music/idioms.js'
 import { canSway, runStep, SWEEP_N, DIAL_MARKS } from '../music/plays.js'
 import { easeFlow, moodAfterCatch, moodAfterMiss, moodIdle, stepChallenge, moteGap, moteSpread, COUNTER_CHALLENGE } from './flow.js'
 
@@ -61,7 +62,14 @@ export const ACTION_STRIDE = 5
 export const RECIPE_COUNTERPOINT = 0
 export const RECIPE_MIRROR = 1
 export const RECIPE_OPENING = 2
-const RECIPE_KEYS = ['counterpoint', 'mirror', 'opening']
+export const RECIPE_ECHOES = 3
+export const RECIPE_UNDERTOW = 4
+export const RECIPE_RETURN = 5
+const RECIPE_KEYS = ['counterpoint', 'mirror', 'opening', 'echoes', 'undertow', 'return']
+const ARCHES = 1 + ECHO_REPEATS // the pluck and its repeats
+const ARCH_BEADS = 11
+const PULLS = 24 // bass notes of an undertow phrase, at most
+const PULL_SECONDS = 0.45
 const ACTION_CAP = 64
 
 const MAX_E = 96
@@ -202,10 +210,14 @@ export function createWorld({ seed = 1, sampleRate = 48000 } = {}) {
     ready: false, // these layers would make the peak something new
     gateFit: -1, // the gate that answers how the player just built, or -1
     gates: 0, gateSign: new Uint8Array(3), gateStart: 0, gateBar: 1,
-    lastPhraseStart: -1, lastMoteFrame: -Infinity, moteCount: 0,
+    lastPhraseStart: -1, phraseBar: 1, lastMoteFrame: -Infinity, moteCount: 0,
     // Discovery recipe of the sounding phrase (docs/design-cards/discovery-recipes.md):
     // RECIPE_* or -1, its frames, and the opening's 0..1 (read by the sky).
     recipe: -1, recipeStart: 0, recipeEnd: 0, recipeBar: 0, open: 0,
+    // Return: 0..1 while the theme sounds over new harmony (read by the sky).
+    // Undertow: the frames of the bass notes that pull, and the pull now, 0..1.
+    // Echoes: frames between a pluck and its repeat.
+    back: 0, pullAt: new Float64Array(PULLS), pulls: 0, pull: 0, echoGap: 1,
     // Conductor (smoothed) and input bookkeeping.
     cx: 0, cy: -0.35, touchedAt: -Infinity, held: false, lastFrame: -1,
     dynamics: 0.5,
@@ -224,6 +236,7 @@ export function createWorld({ seed = 1, sampleRate = 48000 } = {}) {
     // the path point at the player's depth, and whether the light rides it.
     link: new Int16Array(MAX_E).fill(-1), lastMote: new Int16Array(2).fill(-1),
     pathOn: false, pathX: 0, pathY: 0, riding: 0,
+    ride: 0, rideAt: -1, // half bars of the melody ridden in phrase rideAt, a bit each (the echo of the next turn)
     combo: 0, bestCombo: 0, flow: 0, mood: 0, lastAcc: 0,
     flowStats: { perfect: 0, caught: 0, missed: 0, above: 0, below: 0 },
     // Conducting play: challenge, the waiting section and its two cue bar
@@ -382,6 +395,14 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
     const x = (now - (w.recipeEnd - w.recipeBar)) / w.recipeBar
     w.open = x > 0 && x < 1 ? Math.sin(Math.PI * x) : 0
   } else w.open = 0
+  // Return: the changed place comes within a bar and leaves over the last one.
+  w.back = w.recipe === RECIPE_RETURN && w.recipeBar > 0 ? easeInOut(Math.min(now - w.recipeStart, w.recipeEnd - now) / w.recipeBar) : 0
+  // Undertow: each off-beat bass note pulls at the path, and lets go.
+  w.pull = 0
+  if (w.recipe === RECIPE_UNDERTOW) for (let k = 0; k < w.pulls; k++) {
+    const age = (now - w.pullAt[k]) / (PULL_SECONDS * sr)
+    if (age >= 0 && age < 1) w.pull = Math.max(w.pull, pullShape(age))
+  }
   w.flow = easeFlow(w.flow, w.combo, dt)
   if (!deliberate) w.mood = moodIdle(w.mood, dt)
   // Player dynamics: reaching higher opens the orchestra up; holding swells it.
@@ -398,11 +419,23 @@ export function updateWorld(w, now, ahead, phrase, offerGate, input) {
     // The melody of each new phrase becomes a ribbon of motes.
     if (S !== w.lastPhraseStart) {
       w.lastPhraseStart = S
+      w.phraseBar = barFrames
       w.phrases++
+      w.ride = 0
+      w.rideAt = c.info ? c.info.index : -1
       w.recipe = c.info ? RECIPE_KEYS.indexOf(c.info.recipe) : -1
       w.recipeStart = S
       w.recipeEnd = boundary
       w.recipeBar = barFrames
+      w.echoGap = ECHO_TICKS * fpt
+      w.pulls = 0
+      if (w.recipe === RECIPE_UNDERTOW) for (let e = 0; e < c.eventCount && w.pulls < PULLS; e++) {
+        const F = S + c.events[e * EVENT_STRIDE] * fpt
+        if (c.events[e * EVENT_STRIDE + 5] !== ROLES.indexOf('bass') || c.events[e * EVENT_STRIDE + 4] >= PATCHES.length) continue
+        // The off-beat notes only: a deep voice may hold the downbeats.
+        const beat = ((F - S) / fpt / 480) % 1
+        if (beat > 0.25 && beat < 0.9 && (w.pulls === 0 || F - w.pullAt[w.pulls - 1] > 0.1 * sr)) w.pullAt[w.pulls++] = F
+      }
       // A challenge that fits: once per phrase, density follows the mood.
       w.challenge = stepChallenge(w.challenge, w.mood)
       w.beatOn = canSway(c)
@@ -667,6 +700,7 @@ function catchNote(w, i, radius) {
     const hold = j >= 0 ? w.arrive[j] - w.arrive[i] : Math.max(w.dur[i], 0.3 * w.sr)
     emit(w, ACTION_HARMONY, w.arrive[i], w.pitch[i], acc + (below ? 2 : 0), Math.min(PATH_GAP, hold / w.sr))
     w.stats.harmonies++
+    w.ride |= 1 << Math.max(0, Math.min(7, Math.floor(((w.arrive[i] - w.lastPhraseStart) / w.phraseBar) * 2 + 0.05)))
   }
   w.combo++
   fillRing(w, FILL_NOTE, w.x[i], w.y[i], w.arrive[i], KIND_MOTE)
@@ -1227,9 +1261,39 @@ function writeGuide(w, out, n, max, time) {
   return n
 }
 
+// Rises fast and lets go slowly: 0 at the start and the end, 1 near a quarter.
+const pullShape = (x) => Math.sin(Math.PI * Math.sqrt(x)) ** 2
+const easeInOut = (x) => { const u = Math.max(0, Math.min(1, x)); return u * u * (3 - 2 * u) }
+
+// Echoes: each bar plucks an arch of light, and each repeat raises one more
+// behind it, fainter, while all of them come nearer.
+function writeArches(w, now, out, n, max, palette, time) {
+  if (w.recipe !== RECIPE_ECHOES || now < w.recipeStart || now >= w.recipeEnd) return n
+  const into = (now - w.recipeStart) % w.recipeBar
+  const bar = into / w.recipeBar
+  for (let k = ARCHES - 1; k >= 0; k--) {
+    const age = (into - k * w.echoGap) / w.sr
+    if (age < 0) continue
+    const d = 0.22 + 0.2 * k - 0.16 * bar
+    const flash = Math.exp(-age * 3)
+    const a = (0.45 + 0.55 * flash) * ECHO_FEEDBACK ** (0.4 * k) * Math.min(1, age / 0.04) * Math.min(1, (1 - bar) / 0.12)
+    if (a <= 0.002) continue
+    for (let i = 0; i < ARCH_BEADS; i++) {
+      const t = (Math.PI * i) / (ARCH_BEADS - 1)
+      n = putInstance(out, n, max, 0.95 * Math.cos(t), -0.85 + 1.75 * Math.sin(t), d, 0.13 + 0.07 * flash, KIND_TRAIL, palette[KIND_ORNAMENT * 3], palette[KIND_ORNAMENT * 3 + 1], palette[KIND_ORNAMENT * 3 + 2], a, 0, time)
+    }
+  }
+  return n
+}
+
 export function writeInstances(w, now, out, maxInstances, palette, time) {
   const sr = w.sr
-  let n = writeRing(w, now, out, 0, maxInstances, palette, time)
+  // Undertow: what comes toward the player sinks with each pull. Not where it
+  // is caught, so the aim stays true.
+  const sag = 0.55 * w.pull
+  let n = writeArches(w, now, out, 0, maxInstances, palette, time)
+  if (w.pull > 0.01) n = putInstance(out, n, maxInstances, 0, -0.95, 0.3, 0.75 - 0.45 * w.pull, KIND_RIPPLE, palette[0], palette[1], palette[2], 0.7 * w.pull, 0, time)
+  n = writeRing(w, now, out, n, maxInstances, palette, time)
   n = writeDial(w, now, out, n, maxInstances, time)
   n = writeFlights(w, now, out, n, maxInstances, palette)
   n = writeGuide(w, out, n, maxInstances, time)
@@ -1252,7 +1316,7 @@ export function writeInstances(w, now, out, maxInstances, palette, time) {
       const e = u * u * (3 - 2 * u)
       const held = t < ai + w.dur[i]
       const a = (held ? 0.75 : 0.3) * dim * Math.min(1, (1 - d) / 0.2)
-      n = putInstance(out, n, maxInstances, w.x[i] + (w.x[j] - w.x[i]) * e, w.y[i] + (w.y[j] - w.y[i]) * e, d, held ? 0.032 : 0.022, KIND_TRAIL, palette[pk * 3], palette[pk * 3 + 1], palette[pk * 3 + 2], a, 0, time)
+      n = putInstance(out, n, maxInstances, w.x[i] + (w.x[j] - w.x[i]) * e, w.y[i] + (w.y[j] - w.y[i]) * e - sag * d, d, held ? 0.032 : 0.022, KIND_TRAIL, palette[pk * 3], palette[pk * 3 + 1], palette[pk * 3 + 2], a, 0, time)
       beads++
     }
   }
@@ -1278,6 +1342,7 @@ export function writeInstances(w, now, out, maxInstances, palette, time) {
         } else alpha *= Math.max(0, 1 - 4 * t)
         d = 0
       }
+      if (k === KIND_MOTE) y -= sag * d
       if (alpha <= 0.002) continue
       const hl = i === w.gTarget && !w.gResolved ? 1 : (w.emphasis >> k) & 1 ? 0.6 : 0
       // A style gate's sign turns with the bar.

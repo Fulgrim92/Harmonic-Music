@@ -51,6 +51,42 @@ const PALETTES = {
     bass: [['cellos', 'contrabasses'], ['cellos', 'contrabasses'], ['contrabasses', 'trombone']],
     pizzBass: false,
   },
+  knot: {
+    space: 0.4,
+    lead: [[['celesta', 0]], [['flute', 0]], [['flute', 0], ['celesta', 12]]],
+    counter: [['clarinet'], ['clarinet'], ['oboe']],
+    pad: [['strings'], ['strings'], ['strings', 'choir_ooh']],
+    arp: [['harp'], ['harp', 'strings_pizz'], ['harp', 'strings_pizz']],
+    bass: [['cellos'], ['contrabasses'], ['cellos', 'contrabasses']],
+    pizzBass: true,
+  },
+  abyss: {
+    space: 0.95,
+    lead: [[['cellos', 0]], [['horn', 0]], [['horn', 0], ['violins', 12]]],
+    counter: [['clarinet'], ['horn'], ['trumpet']],
+    pad: [['choir_ooh'], ['choir_ooh', 'strings'], ['choir_aah', 'brass']],
+    arp: [['harp'], ['harp'], ['harp', 'celesta']],
+    bass: [['contrabasses'], ['cellos', 'contrabasses'], ['contrabasses', 'trombone']],
+    pizzBass: false,
+  },
+  weave: {
+    space: 0.5,
+    lead: [[['glass_piano', 0]], [['oboe', 0]], [['violins', 0], ['oboe', 0]]],
+    counter: [['clarinet'], ['clarinet'], ['horn']],
+    pad: [['strings'], ['strings'], ['strings', 'choir_ooh']],
+    arp: [['strings_pizz'], ['harp', 'strings_pizz'], ['harp', 'glockenspiel']],
+    bass: [['cellos'], ['cellos', 'contrabasses'], ['cellos', 'contrabasses']],
+    pizzBass: true,
+  },
+  home: {
+    space: 0.7,
+    lead: [[['glass_piano', 0]], [['violins', 0]], [['violins', 0], ['horn', -12]]],
+    counter: [['cellos'], ['horn'], ['horn']],
+    pad: [['strings'], ['strings', 'choir_ooh'], ['strings', 'choir_aah']],
+    arp: [['harp'], ['harp', 'celesta'], ['harp', 'celesta']],
+    bass: [['cellos'], ['cellos', 'contrabasses'], ['cellos', 'contrabasses']],
+    pizzBass: false,
+  },
 }
 // Brass band (cornets, flugelhorns, tenor horns, euphoniums, trombones, tubas,
 // percussion). 'band' pads split by register: flugelhorn high, tenor horn
@@ -82,6 +118,42 @@ const BRASS_PALETTES = {
     pad: [['band'], ['band', 'trombones'], ['band', 'trombones']],
     arp: [['glockenspiel'], ['glockenspiel'], ['cornet', 'glockenspiel']],
     bass: [['tuba'], ['tuba', 'euphonium'], ['tuba', 'trombone']],
+    pizzBass: false,
+  },
+  knot: {
+    space: 0.4,
+    lead: [[['cornet', 0]], [['flugelhorn', 0]], [['cornet', 0], ['flugelhorn', 0]]],
+    counter: [['horn'], ['euphonium'], ['horn']],
+    pad: [['band'], ['band'], ['band']],
+    arp: [['glockenspiel'], ['cornet'], ['cornet', 'glockenspiel']],
+    bass: [['tuba'], ['tuba'], ['tuba', 'euphonium']],
+    pizzBass: false,
+  },
+  abyss: {
+    space: 0.95,
+    lead: [[['euphonium', 0]], [['flugelhorn', 0]], [['cornet', 0], ['trombone', -12]]],
+    counter: [['horn'], ['horn'], ['horn']],
+    pad: [['band'], ['band', 'trombones'], ['band', 'trombones']],
+    arp: [['glockenspiel'], ['glockenspiel'], ['flugelhorn', 'glockenspiel']],
+    bass: [['tuba'], ['tuba', 'euphonium'], ['tuba', 'trombone']],
+    pizzBass: false,
+  },
+  weave: {
+    space: 0.5,
+    lead: [[['flugelhorn', 0]], [['cornet', 0]], [['cornet', 0], ['flugelhorn', 0]]],
+    counter: [['euphonium'], ['horn'], ['euphonium']],
+    pad: [['band'], ['band'], ['band']],
+    arp: [['flugelhorn'], ['cornet'], ['cornet', 'glockenspiel']],
+    bass: [['tuba'], ['tuba'], ['tuba', 'euphonium']],
+    pizzBass: false,
+  },
+  home: {
+    space: 0.7,
+    lead: [[['flugelhorn', 0]], [['cornet', 0]], [['cornet', 0], ['euphonium', -12]]],
+    counter: [['euphonium'], ['euphonium'], ['horn']],
+    pad: [['band'], ['band', 'trombones'], ['band', 'trombones']],
+    arp: [['glockenspiel'], ['glockenspiel'], ['cornet', 'glockenspiel']],
+    bass: [['tuba'], ['tuba'], ['tuba', 'euphonium']],
     pizzBass: false,
   },
 }
@@ -323,7 +395,7 @@ export function orchestrate(plan, ctx) {
     const rollStart = 2 * TICKS_PER_BAR + TICKS_PER_BAR / 2
     for (let t = rollStart, k = 0; t < 3 * TICKS_PER_BAR; t += 120, k++) perc.push(['timpani', t, 110, timp(t), 40 + k * 6, 'marcato'])
     perc.push(['timpani', 3 * TICKS_PER_BAR, 900, timp(3 * TICKS_PER_BAR), 92, 'marcato'])
-    if (ctx.familyId === 'vault' && tier === 2) perc.push(['bass_drum', 3 * TICKS_PER_BAR, 900, 36, 64, 'marcato'])
+    if ((ctx.familyId === 'vault' || ctx.familyId === 'abyss') && tier === 2) perc.push(['bass_drum', 3 * TICKS_PER_BAR, 900, 36, 64, 'marcato'])
   }
   if (tier === 2 && ctx.slotBase === 'Dev') {
     for (let b = 0; b < bars; b++) perc.push(['timpani', b * TICKS_PER_BAR, 700, timp(b * TICKS_PER_BAR), 70 + 6 * b, 'marcato'])

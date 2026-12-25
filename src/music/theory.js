@@ -4,6 +4,7 @@ export const MODES = {
   major: [0, 2, 4, 5, 7, 9, 11],
   minor: [0, 2, 3, 5, 7, 8, 10],
   dorian: [0, 2, 3, 5, 7, 9, 10],
+  lydian: [0, 2, 4, 6, 7, 9, 11],
 }
 export const MODE_NAMES = Object.keys(MODES)
 
@@ -26,7 +27,7 @@ const SUFFIX = {
 const SHARP_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
 const FLAT_NAMES = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B']
 const FLAT_MAJOR_PCS = [5, 10, 3, 8, 1, 6]
-const RELATIVE_MAJOR_OFFSET = { major: 0, minor: 3, dorian: -2 }
+const RELATIVE_MAJOR_OFFSET = { major: 0, minor: 3, dorian: -2, lydian: -5 }
 
 export function mod(n, m) {
   return ((n % m) + m) % m

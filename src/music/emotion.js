@@ -22,6 +22,10 @@ export const ARCS = {
   lumen: { Aq: 'serene', Aa: 'serene', B: 'wonder', R: 'serene', Dev: 'wonder', C: 'serene' },
   river: { Aq: 'mystery', Aa: 'wonder', B: 'mystery', R: 'wonder', Dev: 'tension', C: 'serene' },
   vault: { Aq: 'tension', Aa: 'tension', B: 'melancholy', R: 'triumph', Dev: 'tension', C: 'serene' },
+  knot: { Aq: 'serene', Aa: 'wonder', B: 'mystery', R: 'wonder', Dev: 'wonder', C: 'serene' },
+  abyss: { Aq: 'mystery', Aa: 'tension', B: 'wonder', R: 'triumph', Dev: 'tension', C: 'serene' },
+  weave: { Aq: 'wonder', Aa: 'serene', B: 'tension', R: 'triumph', Dev: 'tension', C: 'serene' },
+  home: { Aq: 'wonder', Aa: 'serene', B: 'wonder', R: 'triumph', Dev: 'wonder', C: 'serene' },
 }
 
 // Later cycles tell a calmer second chapter: the big arrival belongs to the first.
@@ -29,6 +33,10 @@ export const LATER_ARCS = {
   lumen: { Aq: 'wonder', Aa: 'serene', B: 'melancholy', R: 'serene', Dev: 'wonder', C: 'serene' },
   river: { Aq: 'wonder', Aa: 'mystery', B: 'serene', R: 'wonder', Dev: 'tension', C: 'serene' },
   vault: { Aq: 'mystery', Aa: 'melancholy', B: 'wonder', R: 'serene', Dev: 'tension', C: 'serene' },
+  knot: { Aq: 'mystery', Aa: 'serene', B: 'wonder', R: 'serene', Dev: 'wonder', C: 'serene' },
+  abyss: { Aq: 'tension', Aa: 'melancholy', B: 'wonder', R: 'wonder', Dev: 'tension', C: 'serene' },
+  weave: { Aq: 'serene', Aa: 'wonder', B: 'mystery', R: 'wonder', Dev: 'tension', C: 'serene' },
+  home: { Aq: 'serene', Aa: 'wonder', B: 'melancholy', R: 'serene', Dev: 'wonder', C: 'serene' },
 }
 
 // The player's success bends the story (docs/design-cards/flow-and-tunnel.md).
@@ -88,7 +96,8 @@ export function techniqueFor(prev, cur, next, rng) {
 
 function homeOrMode(emotion, homeMode) {
   const m = EMOTIONS[emotion].mode
-  return m === 'home' ? homeMode : m
+  // Lydian is brighter than major already.
+  return m === 'home' || (m === 'major' && homeMode === 'lydian') ? homeMode : m
 }
 
 // Leitmotif transformation and skeleton-level techniques. The theme keeps its

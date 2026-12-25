@@ -16,10 +16,10 @@ export const SCN_ARCH = 1
 export const SCN_SHARD = 2
 export const SCN_FILAMENT = 3
 export const SCN_DUST = 4
-export const SCN_TUFT = 5 // ground detail: reeds (forest), floor crystals (cathedral), pebbles (genesis)
+export const SCN_TUFT = 5 // ground detail: reeds (forest), floor crystals (cathedral), pebbles (genesis), hedges (garden), splinters, small crystals, lamps
 export const SCN_FIREFLY = 6
 export const SCN_FLOATS = 12
-export const REALMS = ['genesis', 'forest', 'cathedral']
+export const REALMS = ['genesis', 'forest', 'cathedral', 'garden', 'singularity', 'mind', 'transcendence']
 
 // Quad half extents per kind, in the shape's own units (multiplied by size).
 const HALF_W = [1.4, 1.6, 0.4, 0.3, 1, 0.7, 1]
@@ -29,7 +29,7 @@ const SCN_CAP = 96
 const SPAWN_D = 1.7
 const GONE_D = -0.06
 // Row spacing in depth units per realm, and the speed base (depth units per second at 80 BPM).
-const SCN_SPACING = [0.2, 0.11, 0.19]
+const SCN_SPACING = [0.2, 0.11, 0.19, 0.17, 0.19, 0.18, 0.2]
 const SCN_SPEED = 0.07
 const GROWTH_PHRASES = 6
 const REALM_BLEND = 0.35 // per second
@@ -45,7 +45,7 @@ export function createScenery({ seed = 1, sampleRate = 48000, growth = -1 } = {}
     z: new Float64Array(SCN_CAP), realmOf: new Uint8Array(SCN_CAP), size: new Float32Array(SCN_CAP), variant: new Float32Array(SCN_CAP), growth: new Float32Array(SCN_CAP),
     head: 0, count: 0,
     travel: 0, nextRow: 0, lastFrame: -1, started: false,
-    realm: 0, weights: new Float32Array([1, 0, 0]),
+    realm: 0, weights: Float32Array.from(REALMS, (_, i) => (i === 0 ? 1 : 0)), rows: 0, start: 0,
     lastIndex: -1, lastFamily: null, phrasesInFamily: 0, textureIntents: 0, growthNow: 0,
     speed: SCN_SPEED,
   }
@@ -105,7 +105,7 @@ function spawnRow(s, r, g, z) {
     scnPush(s, SCN_TUFT, scnSide(s) * (CLEAR_X + rngNext(rnd) * 1.3), -1, z, 0.14 + 0.08 * rngNext(rnd), g)
     if (rngNext(rnd) < 0.35 + 0.4 * g) scnPush(s, SCN_FIREFLY, scnSide(s) * (CLEAR_X + 0.1 + rngNext(rnd) * 1.4), -0.95 + rngNext(rnd) * 0.5, z, 0.022, g)
     if (rngNext(rnd) < 0.6) scnPush(s, SCN_DUST, (rngNext(rnd) * 2 - 1) * 2.4, -0.6 + rngNext(rnd) * 1.5, z, 0.008 + rngNext(rnd) * 0.01, g)
-  } else {
+  } else if (r === 2) {
     // Cathedral: a nave of arches over the play area; hanging shards between them.
     scnPush(s, SCN_ARCH, 0, -1, z, 1, g)
     const shards = Math.floor(g * 2.5 * rngNext(rnd) + 0.3)
@@ -118,7 +118,36 @@ function spawnRow(s, r, g, z) {
     for (let k = 0; k < crystals; k++) scnPush(s, SCN_TUFT, scnSide(s) * (1.45 + rngNext(rnd) * 0.9), -1, z, 0.2 + 0.16 * g * rngNext(rnd), g)
     const glints = 1 + Math.floor(rngNext(rnd) * 2)
     for (let k = 0; k < glints; k++) scnPush(s, SCN_DUST, (rngNext(rnd) * 2 - 1) * 1.8, -0.5 + rngNext(rnd) * 1.6, z, 0.007 + rngNext(rnd) * 0.008, g)
+  } else spawnLater(s, r, g, z)
+}
+
+// The later worlds. Gates over the way come every few rows, so that each is an
+// event with open sky between; what floats, floats beside it.
+function spawnLater(s, r, g, z) {
+  const rnd = s.rng
+  const row = s.rows++
+  const every = r === 3 ? 4 : r === 6 ? 4 : 3
+  if (row % every === every - 1) scnPush(s, SCN_ARCH, 0, -1, z, 1, g)
+  else if (r !== 6) {
+    // Towers, monoliths and trees on both sides, more as the theme returns.
+    for (let sd = -1; sd <= 1; sd += 2) {
+      if (rngNext(rnd) >= 0.3 + 0.45 * g) continue
+      const sz = (r === 3 ? 0.42 : r === 4 ? 0.4 : 0.46) * (0.8 + 0.3 * g + 0.4 * rngNext(rnd))
+      scnPush(s, SCN_TREE, sd * (CLEAR_X + 0.3 + rngNext(rnd) * 1.2), -1, z, sz, Math.min(1, g + 0.2 * rngNext(rnd)))
+    }
+    if (rngNext(rnd) < 0.25 + 0.4 * g) scnPush(s, SCN_SHARD, scnSide(s) * (CLEAR_X + 0.25 + rngNext(rnd) * 0.9), -0.35 + rngNext(rnd) * 0.7, z, 0.24 + 0.16 * rngNext(rnd), g)
+  } else {
+    // Transcendence: everything in pairs, the same on both sides.
+    const x = CLEAR_X + 0.3 + 0.35 * (row % every) + 0.25 * rngNext(rnd)
+    const sz = 0.2 + 0.1 * g + 0.05 * rngNext(rnd)
+    for (let sd = -1; sd <= 1; sd += 2) scnPush(s, SCN_FILAMENT, sd * x, -1, z, sz, 1)
   }
+  if (r === 6) {
+    const x = CLEAR_X + 0.08 + rngNext(rnd) * 0.5
+    for (let sd = -1; sd <= 1; sd += 2) scnPush(s, SCN_TUFT, sd * x, -1, z, 0.24, g)
+  } else scnPush(s, SCN_TUFT, scnSide(s) * (CLEAR_X + 0.1 + rngNext(rnd) * 1.1), -1, z, (r === 5 ? 0.3 : 0.26) + 0.12 * rngNext(rnd), g)
+  const motes = 1 + Math.floor(rngNext(rnd) * 2)
+  for (let k = 0; k < motes; k++) scnPush(s, SCN_DUST, (rngNext(rnd) * 2 - 1) * 2.2, -0.6 + rngNext(rnd) * 1.6, z, 0.007 + rngNext(rnd) * 0.011, g)
 }
 
 // phraseInfo: the sounding phrase's info ({ index, realm, family, intent }) or null.
@@ -135,6 +164,7 @@ export function updateScenery(s, now, phraseInfo, bpm, dynamics, boost = 0) {
     if (phraseInfo.intent === 'texture') s.textureIntents++
     s.realm = realmIndex(phraseInfo.realm)
   }
+  if (!phraseInfo && s.lastIndex === -1) s.realm = s.start // before play: the world the journey will begin in
   const r = s.realm
   const g = s.growthOverride >= 0 ? s.growthOverride : Math.min(1, s.phrasesInFamily / GROWTH_PHRASES + (r === 2 ? 0.12 * s.textureIntents : 0))
   s.growthNow = g
@@ -159,7 +189,7 @@ export function updateScenery(s, now, phraseInfo, bpm, dynamics, boost = 0) {
     s.count--
   }
   const k = 1 - Math.exp(-dt * REALM_BLEND)
-  for (let i = 0; i < 3; i++) s.weights[i] += ((i === r ? 1 : 0) - s.weights[i]) * k
+  for (let i = 0; i < REALMS.length; i++) s.weights[i] += ((i === r ? 1 : 0) - s.weights[i]) * k
 }
 
 // Writes instances far to near: [x, y, d, size, halfW, halfH, kind, growth, variant, alpha, realm, 0].

@@ -17,7 +17,8 @@ struct VO { @builtin(position) p: vec4f, @location(0) lp: vec2f, @location(1) @i
     bx += 0.06 * sin(u.time * 0.6 + misc.x * 11.0);
     by += 0.08 * sin(u.time * 0.9 + misc.x * 17.0);
   }
-  let s = pos.w * persp * 0.75 * 2.0;
+  // Combo: the dust becomes lamps out of focus.
+  let s = pos.w * persp * 0.75 * 2.0 * select(1.0, 1.0 + 3.0 * u.st[2].x, kind == 4);
   let at = vec2f(bx * persp * 0.85 + leanAt(persp), HORIZON + (by * 0.75 - 0.05) * persp);
   var off = c * s;
   if (kind == 4 && u.fx.y > 0.01) {
@@ -43,6 +44,10 @@ struct VO { @builtin(position) p: vec4f, @location(0) lp: vec2f, @location(1) @i
     e = vec3f(1.0, 0.6, 0.15) * (exp(-r2 * 26.0) * 5.0 + exp(-r2 * 3.0) * 0.07) * (0.1 + 0.9 * blink);
   } else {
     e = (u.glow.rgb + vec3f(0.1)) * (exp(-r2 * 14.0) + 0.06 * exp(-r2 * 2.5)) * (0.55 + 0.45 * sin(t * 1.3 + v.k.z * 40.0)) * (0.8 + 2.0 * u.fx.y);
+    let r = sqrt(r2);
+    if (u.st[2].x > 0.0) { e = mix(e, vec3f(1.0, 0.5, 0.17) * (0.3 * sstep(1.25, 1.1, r) + 0.35 * exp(-abs(r - 1.12) * 14.0)), u.st[2].x); }
+    // Machine: short upright strokes.
+    if (u.st[2].y > 0.0) { e = mix(e, vec3f(0.4, 1.0, 1.2) * 1.4 * exp(-abs(v.lp.x) * 9.0) * sstep(1.2, 1.0, abs(v.lp.y)), u.st[2].y); }
   }
   e = mix(e, chordTint(v.k.z) * lum(e) * 1.6, u.c0.w * 0.7) * (0.8 + 0.6 * u.pulse);
   let edge = 1.0 - smoothstep(0.7, 1.0, sqrt(r2) * 0.5);
