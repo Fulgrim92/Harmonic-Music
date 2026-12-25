@@ -899,3 +899,19 @@ Details: [design card](docs/design-cards/collection-and-sharing.md), [review pac
 **Unverified:** everything on a real phone (share sheet, file speed and memory, the recorded instruments in the file); listening; the look. **Open:** the size budget (250 KiB) is exceeded by 52%.
 
 **Merged with the timpani, the first two minutes and phone speed** (director: "Merge"): 399 tests; 299,547 bytes minified (292.53 KiB), 17% over 250 KiB.
+
+## 2026-12-25 — Six discovery recipes
+
+Details: [design card](docs/design-cards/six-recipes.md), [review packet](docs/reviews/2026-12-25-six-recipes.md).
+
+**Director:** "Try to improve everything based on the initial design vision". Design doc §9 lists six recipes; three existed.
+
+**Decisions**
+
+- Echoes, Undertow and Return join Counterpoint, Mirror and Opening. All six come from acts the player already has.
+- A journey keeps the rules it was composed by, so older pieces and links replay the same notes. Later changes to the composer can use the same field.
+- When acts complete two recipes, the undiscovered one goes first, then they take turns.
+
+**Measured (desktop):** 409 tests; 60 of 60 old journeys replay identically; audio check 239 pass, 3 warn, 0 fail; 305,480 bytes minified (298.32 KiB), 19% over 250 KiB.
+
+**Unverified:** listening; the look on a phone; the earlier landmark rising in a running game.

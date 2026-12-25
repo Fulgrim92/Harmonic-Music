@@ -67,7 +67,7 @@ export const RECIPE_UNDERTOW = 4
 export const RECIPE_RETURN = 5
 const RECIPE_KEYS = ['counterpoint', 'mirror', 'opening', 'echoes', 'undertow', 'return']
 const ARCHES = 1 + ECHO_REPEATS // the pluck and its repeats
-const ARCH_BEADS = 9
+const ARCH_BEADS = 11
 const PULLS = 24 // bass notes of an undertow phrase, at most
 const PULL_SECONDS = 0.45
 const ACTION_CAP = 64
@@ -1269,13 +1269,13 @@ function writeArches(w, now, out, n, max, palette, time) {
   for (let k = ARCHES - 1; k >= 0; k--) {
     const age = (into - k * w.echoGap) / w.sr
     if (age < 0) continue
-    const d = 0.3 + 0.2 * k - 0.15 * bar
+    const d = 0.22 + 0.2 * k - 0.16 * bar
     const flash = Math.exp(-age * 3)
-    const a = (0.3 + 0.7 * flash) * ECHO_FEEDBACK ** (0.6 * k) * Math.min(1, age / 0.04) * Math.min(1, (1 - bar) / 0.12)
+    const a = (0.45 + 0.55 * flash) * ECHO_FEEDBACK ** (0.4 * k) * Math.min(1, age / 0.04) * Math.min(1, (1 - bar) / 0.12)
     if (a <= 0.002) continue
     for (let i = 0; i < ARCH_BEADS; i++) {
       const t = (Math.PI * i) / (ARCH_BEADS - 1)
-      n = putInstance(out, n, max, 1.2 * Math.cos(t), -0.85 + 1.75 * Math.sin(t), d, 0.05 + 0.03 * flash, KIND_TRAIL, palette[KIND_ORNAMENT * 3], palette[KIND_ORNAMENT * 3 + 1], palette[KIND_ORNAMENT * 3 + 2], a, 0, time)
+      n = putInstance(out, n, max, 0.95 * Math.cos(t), -0.85 + 1.75 * Math.sin(t), d, 0.13 + 0.07 * flash, KIND_TRAIL, palette[KIND_ORNAMENT * 3], palette[KIND_ORNAMENT * 3 + 1], palette[KIND_ORNAMENT * 3 + 2], a, 0, time)
     }
   }
   return n

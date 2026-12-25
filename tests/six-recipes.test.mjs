@@ -183,7 +183,7 @@ test('the world shows each: arches rise one behind another, the path is pulled, 
   run('echoes', (w, inst, n) => {
     if (w.recipe !== RECIPE_ECHOES) return
     let count = 0
-    for (let i = 0; i < n; i++) if (inst[i * 12 + 8] === KIND_TRAIL && Math.abs(inst[i * 12] - 1.2) < 1e-6) count++
+    for (let i = 0; i < n; i++) if (inst[i * 12 + 8] === KIND_TRAIL && Math.abs(inst[i * 12] - 0.95) < 1e-6) count++
     arches.add(count)
   })
   assert.deepEqual([...arches].sort().slice(0, 5), [0, 1, 2, 3, 4])
