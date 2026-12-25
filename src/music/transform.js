@@ -172,6 +172,7 @@ const BORROWED = {
   major: [{ deg: 3, alt: 0, q: 'm6' }, { deg: 5, alt: -1, q: 'maj7' }, { deg: 6, alt: -1, q: 'maj' }],
   minor: [{ deg: 3, alt: 0, q: 'dom7' }, { deg: 4, alt: 0, q: 'dom7' }],
   dorian: [{ deg: 5, alt: -1, q: 'maj7' }, { deg: 4, alt: 0, q: 'dom7' }],
+  lydian: [{ deg: 6, alt: -1, q: 'maj7' }, { deg: 4, alt: 0, q: 'dom7' }],
 }
 
 // Substitutes chords that still support the melody's strong beats.

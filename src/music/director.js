@@ -1,4 +1,4 @@
-import { FAMILIES, FAMILY_ORDER } from './families.js'
+import { FAMILIES, FAMILY_ORDER, FIRST_WORLDS, nextFamily } from './families.js'
 import { cloneSkeleton, applyTransform, repairLead } from './transform.js'
 import { realize, chordSpans } from './arranger.js'
 import { IDIOMS, SKELETON_IDIOMS, applyPlanIdiom } from './idioms.js'
@@ -36,6 +36,10 @@ const STYLES = {
   lumen: { tintinnabuli: 3, planing: 3, nocturne: 2, suspension: 2, chorale: 1, alberti: 1, liquidation: 1 },
   river: { additive: 3, ground: 3, planing: 2, canon: 2, alberti: 2, circleOfFifths: 1 },
   vault: { chorale: 3, canon: 3, suspension: 3, circleOfFifths: 2, liquidation: 2, nocturne: 1 },
+  knot: { canon: 4, additive: 2, planing: 2, alberti: 2, tintinnabuli: 1 },
+  abyss: { ground: 4, suspension: 3, tintinnabuli: 2, liquidation: 1 },
+  weave: { canon: 4, additive: 4, circleOfFifths: 3, alberti: 1 },
+  home: { chorale: 3, suspension: 3, planing: 2, nocturne: 2, tintinnabuli: 1 },
 }
 const INTENT_IDIOMS = { ornament: ['canon', 'alberti', 'additive', 'nocturne'], texture: ['chorale', 'planing', 'suspension'], foundation: ['ground', 'nocturne'] }
 const SKELETON_SLOTS = { circleOfFifths: ['Dev', 'B'], liquidation: ['Dev', 'Aq'] }
@@ -85,15 +89,16 @@ function clamp(x, lo, hi) {
 // idioms: null = chosen by style; an array forces those idioms where applicable (showcase, tests).
 // ensemble: 'orchestra' (default) or 'brass' (brass band).
 // build: the rules of the turn (src/music/build.js): room for four layers, a peak, a rest.
+// worlds: how many of FAMILY_ORDER the journey circles through; three unless asked, so older pieces replay exactly.
 // atlas: ids of recipes discovered in earlier journeys (src/music/recipes.js).
-export function createDirector({ seed = 1, family = 'lumen', autoTravel = true, movementPhrases = 10, idioms = null, ensemble = 'orchestra', atlas = [], recipe = null, pulse = 'straight', band = 'orchestra', dialect = 'romantic', build = false } = {}) {
+export function createDirector({ seed = 1, family = 'lumen', autoTravel = true, movementPhrases = 10, idioms = null, ensemble = 'orchestra', atlas = [], recipe = null, pulse = 'straight', band = 'orchestra', dialect = 'romantic', build = false, worlds = FIRST_WORLDS } = {}) {
   if (!FAMILIES[family]) throw new Error(`Unknown family ${family}`)
   if (!PULSES.includes(pulse)) pulse = 'straight'
   if (!BANDS.includes(band)) band = 'orchestra'
   if (!DIALECTS.includes(dialect)) dialect = 'romantic'
   const startAtlas = atlas.filter((id) => RECIPE_IDS.includes(id))
   return {
-    options: { seed, family, autoTravel, movementPhrases, idioms, ensemble, recipe: RECIPE_IDS.includes(recipe) ? recipe : null, pulse, band, dialect, build: !!build }, pulse, band, dialect, startAtlas, unlocked: startAtlas.slice(), recipeAt: {}, inputs: [], answer: false, swell: false,
+    options: { seed, family, autoTravel, movementPhrases, idioms, ensemble, recipe: RECIPE_IDS.includes(recipe) ? recipe : null, pulse, band, dialect, build: !!build, worlds }, worlds, pulse, band, dialect, startAtlas, unlocked: startAtlas.slice(), recipeAt: {}, inputs: [], answer: false, swell: false,
     seed, autoTravel, movementPhrases, forcedIdioms: idioms, recentIdioms: [], ensemble, lastColourPhrase: -99, emotion: null, prevEmotion: null, lastLift: -99, lastTriumph: -99, mood: 0,
     familyId: family, phrasesInFamily: 0, visits: { [family]: 1 }, visitedOrder: [family], revisit: false,
     queue: EXPOSITION.slice(), lastSlot: null,
@@ -178,7 +183,7 @@ export function cancelIntent(d) {
 }
 
 export function requestTravel(d, familyId) {
-  const next = familyId || FAMILY_ORDER[(FAMILY_ORDER.indexOf(d.familyId) + 1) % FAMILY_ORDER.length]
+  const next = familyId || nextFamily(d.familyId, d.worlds)
   if (!FAMILIES[next] || next === d.familyId) return false
   d.travelTarget = next
   return true
@@ -296,8 +301,8 @@ function chooseVariations(d, slotBase, rng, exclude) {
 // and the player's intents; never closer than three phrases apart.
 const COLOUR_RULES = [
   { slots: ['T'], colour: 'fanfare', p: 0.7, minTier: 1 },
-  { slots: ['R'], colour: 'chorale', p: 0.5, families: ['vault', 'lumen'] },
-  { slots: ['C'], colour: 'chorale', p: 0.45, families: ['lumen', 'vault'] },
+  { slots: ['R'], colour: 'chorale', p: 0.5, families: ['vault', 'lumen', 'abyss', 'home'] },
+  { slots: ['C'], colour: 'chorale', p: 0.45, families: ['lumen', 'vault', 'home'] },
   { slots: ['Dev'], colour: 'low', p: 0.45, minTier: 2 },
   { slots: ['Aq', 'Aa', 'B'], colour: 'solo', p: 0.2, variationsOnly: true },
 ]
@@ -394,7 +399,7 @@ function buildPhrase(d, rng, idx, intent, fallbackSlot, sparse = 0) {
   let transition = null
   const forced = []
   if (slot === 'T') {
-    const to = FAMILIES[d.travelTarget || FAMILY_ORDER[(FAMILY_ORDER.indexOf(d.familyId) + 1) % FAMILY_ORDER.length]]
+    const to = FAMILIES[d.travelTarget || nextFamily(d.familyId, d.worlds)]
     sk = transitionSkeleton(fam, to, d.prev.lastLeadPitch)
     quote = sparse >= 2 ? null : to.motifs.a
     transition = { nextIntent: 'arrive', worldCue: `${fam.realm}-to-${to.realm}` }
@@ -713,9 +718,9 @@ export function nextBaselineCompiled(d) {
 export const JOURNEY_VERSION = 1
 export const JOURNEY_MAX_PHRASES = 400
 export function saveJourney(d) {
-  const { seed, family, autoTravel, movementPhrases, idioms, ensemble, recipe, pulse, band, dialect, build } = d.options
+  const { seed, family, autoTravel, movementPhrases, idioms, ensemble, recipe, pulse, band, dialect, build, worlds } = d.options
   return {
-    v: JOURNEY_VERSION, seed, family, autoTravel, movementPhrases, idioms, ensemble, recipe, pulse, band, dialect, build,
+    v: JOURNEY_VERSION, seed, family, autoTravel, movementPhrases, idioms, ensemble, recipe, pulse, band, dialect, build, ...(worlds !== FIRST_WORLDS ? { worlds } : {}),
     atlas: d.startAtlas.slice(),
     inputs: d.inputs.slice(-JOURNEY_MAX_PHRASES).map((x) => ({ ...x })),
     // Kept whole only while it fits; a trimmed journey cannot replay from the start.
@@ -729,6 +734,7 @@ export function journeyError(j) {
   if (!j || typeof j !== 'object' || j.v !== JOURNEY_VERSION) return 'version'
   if (!Number.isInteger(j.seed) || !FAMILIES[j.family]) return 'seed or family'
   if (typeof j.autoTravel !== 'boolean' || !Number.isInteger(j.movementPhrases) || j.movementPhrases < 1 || !['orchestra', 'brass'].includes(j.ensemble)) return 'options'
+  if (j.worlds !== undefined && j.worlds !== FIRST_WORLDS && j.worlds !== FAMILY_ORDER.length) return 'worlds'
   if (j.recipe !== null && !RECIPE_IDS.includes(j.recipe)) return 'recipe'
   if (j.idioms !== null && (!Array.isArray(j.idioms) || j.idioms.some((n) => !IDIOMS[n]))) return 'idioms'
   if (!Array.isArray(j.inputs) || j.inputs.length > JOURNEY_MAX_PHRASES || !j.complete) return 'inputs'
@@ -751,7 +757,7 @@ export function journeyError(j) {
 export function replayJourney(j) {
   const err = journeyError(j)
   if (err) throw new Error(`Journey cannot be replayed: ${err}`)
-  const d = createDirector({ seed: j.seed, family: j.family, autoTravel: j.autoTravel, movementPhrases: j.movementPhrases, idioms: j.idioms, ensemble: j.ensemble, atlas: j.atlas, recipe: j.recipe, pulse: j.pulse, band: j.band, dialect: j.dialect, build: j.build === true })
+  const d = createDirector({ seed: j.seed, family: j.family, autoTravel: j.autoTravel, movementPhrases: j.movementPhrases, idioms: j.idioms, ensemble: j.ensemble, atlas: j.atlas, recipe: j.recipe, pulse: j.pulse, band: j.band, dialect: j.dialect, build: j.build === true, worlds: j.worlds })
   const out = []
   for (const x of j.inputs) {
     d.pending = x.pending
