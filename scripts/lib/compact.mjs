@@ -853,7 +853,9 @@ export function compactWgsl(templates) {
   assignNames(entities, 'wgsl')
 
   templates.forEach((tpl, n) => {
-    const text = shaders[n].map((t) => t.space + (t.entity ? t.entity.short : /^[\d.]/.test(t.v) && t.v !== '.' ? shortWgslNumber(t.v) : t.v)).join('')
+    // Digits right after a ${...} finish the number it writes (${8}.0): they are no number of their own.
+    const glued = (k) => k > 0 && shaders[n][k].space === '' && shaders[n][k - 1].v === HOLE
+    const text = shaders[n].map((t, k) => t.space + (t.entity ? t.entity.short : /^[\d.]/.test(t.v) && t.v !== '.' && !glued(k) ? shortWgslNumber(t.v) : t.v)).join('')
     tpl.parts = text.split(HOLE).map(minifyWgsl)
   })
 }

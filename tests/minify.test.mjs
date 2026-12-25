@@ -197,6 +197,16 @@ test('WGSL names agree across templates, and names built by ${} stay', () => {
   assert.match(main[1], /step\(\.5,1\.\)/)
 })
 
+test('a number that a ${} begins keeps its value', () => {
+  const tpl = { parts: ['fn f() -> f32 { return 0.50 * ', '.0 / ', '.250 + 1.0; }'] }
+  compactWgsl([tpl])
+  const [a, b, c] = tpl.parts
+  assert.match(`${a}8${b}32${c}`, /\.5\*\s?8\.0*\/\s?32\.250?\+1\./)
+  // In the real bundle no digit may follow a ${} directly: it would multiply the number by ten.
+  const main = compactJs(bundle(resolve(ROOT, 'src/main.js'), { root: ROOT }))
+  assert.ok(!/`[^`]*\$\{\w+\}0\.[;,)\s]/.test(main))
+})
+
 test('every shader template in the bundle is marked for the minifier', () => {
   const visit = (tokens) => {
     for (const tok of tokens) {
