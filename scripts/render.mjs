@@ -1,7 +1,8 @@
 // Renders the director's music offline to out/<name>.wav plus out/<name>.json
 // (accepted phrase plans), and prints objective checks.
 // Usage: npm run render -- [--seed 1] [--seconds 60] [--family lumen|river|vault|knot|abyss|weave|home]
-//          [--actions texture@10,ornament@30,travel@60] [--baseline] [--solo lead] [--name x]
+//          [--actions texture@10,ornament@30,travel@60] [--baseline] [--solo lead] [--recipe echoes] [--name x]
+// --recipe forces that discovery recipe on every phrase that can take one.
 // WAVs are development previews: git-ignored and never bundled.
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -24,16 +25,17 @@ const { values } = parseArgs({
     solo: { type: 'string' },
     synth: { type: 'boolean', default: false },
     ensemble: { type: 'string', default: 'orchestra' },
+    recipe: { type: 'string' },
     name: { type: 'string' },
   },
 })
 const seed = Number(values.seed)
 const seconds = Number(values.seconds)
 const actions = parseActions(values.actions)
-const name = values.name || `${values.baseline ? 'baseline' : values.family}-seed${seed}${values.actions ? '-' + values.actions.replace(/[@,]/g, '_') : ''}${values.solo ? '-solo-' + values.solo : ''}`
+const name = values.name || `${values.baseline ? 'baseline' : values.family}-seed${seed}${values.actions ? '-' + values.actions.replace(/[@,]/g, '_') : ''}${values.solo ? '-solo-' + values.solo : ''}${values.recipe ? '-' + values.recipe : ''}`
 
 const t0 = performance.now()
-const r = runOffline({ seed, seconds, collect: true, family: values.family, baseline: values.baseline, actions, solo: values.solo || null, autoTravel: !values['no-travel'], samples: values.synth ? 'off' : 'auto', ensemble: values.ensemble, worlds: FAMILY_ORDER.length })
+const r = runOffline({ seed, seconds, collect: true, family: values.family, baseline: values.baseline, actions, solo: values.solo || null, autoTravel: !values['no-travel'], samples: values.synth ? 'off' : 'auto', ensemble: values.ensemble, recipe: values.recipe || null, worlds: FAMILY_ORDER.length })
 const ms = performance.now() - t0
 
 let sumSq = 0

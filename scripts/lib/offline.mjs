@@ -17,9 +17,9 @@ export const BLOCK = 128
 // actions: [{ at: seconds, intent } | { at: seconds, pulse, band, dialect } | { at: seconds, travel: true | familyId }], sorted by time.
 export function runOffline({
   seed = 1, seconds, sampleRate = 48000, collect = false, family = 'lumen', baseline = false,
-  autoTravel = true, actions = [], solo = null, render = true, onEvents = null, onPhrase = null, idioms = null, samples = 'auto', ensemble = 'orchestra', pulse = 'straight', band = 'orchestra', dialect = 'romantic', steer = null, leaks = true, plays = false, turn = false, worlds = undefined,
+  autoTravel = true, actions = [], solo = null, render = true, onEvents = null, onPhrase = null, idioms = null, samples = 'auto', ensemble = 'orchestra', pulse = 'straight', band = 'orchestra', dialect = 'romantic', steer = null, leaks = true, plays = false, turn = false, worlds = undefined, recipe = null,
 }) {
-  const director = baseline ? createBaselineDirector({ seed, family, ensemble }) : createDirector({ seed, family, autoTravel, idioms, ensemble, pulse, band, dialect, build: turn, worlds })
+  const director = baseline ? createBaselineDirector({ seed, family, ensemble }) : createDirector({ seed, family, autoTravel, idioms, ensemble, pulse, band, dialect, build: turn, worlds, recipe })
   const phrases = []
   let planMs = 0
   let planMaxMs = 0

@@ -927,3 +927,19 @@ Details: [design card](docs/design-cards/seven-worlds.md), [review packet](docs/
 **Measured (desktop):** 408 tests; causality OK; a 20-minute soak through all seven worlds without late or dropped notes; 334,234 bytes minified (326.40 KiB), 31% over 250 KiB. Audio check: Knot and Abyss 0 fail, Weave and Home 1 fail each, explained in the review.
 
 **Unverified:** listening, look and motion in the running game, every phone speed.
+
+## 2026-12-25 — Six discovery recipes
+
+Details: [design card](docs/design-cards/six-recipes.md), [review packet](docs/reviews/2026-12-25-six-recipes.md).
+
+**Director:** "Try to improve everything based on the initial design vision". Design doc §9 lists six recipes; three existed.
+
+**Decisions**
+
+- Echoes, Undertow and Return join Counterpoint, Mirror and Opening. All six come from acts the player already has.
+- A journey keeps the rules it was composed by, so older pieces and links replay the same notes. Later changes to the composer can use the same field.
+- When acts complete two recipes, the undiscovered one goes first, then they take turns.
+
+**Measured (desktop):** 409 tests; 60 of 60 old journeys replay identically; audio check 239 pass, 3 warn, 0 fail; 305,480 bytes minified (298.32 KiB), 19% over 250 KiB.
+
+**Unverified:** listening; the look on a phone; the earlier landmark rising in a running game.

@@ -12,7 +12,7 @@ const SHARE_FAMILIES = ['lumen', 'river', 'vault', 'knot', 'abyss', 'weave', 'ho
 const SHARE_PULSES = ['straight', 'drift', 'swing', 'four', 'half']
 const SHARE_BANDS = ['orchestra', 'combo', 'machine']
 const SHARE_DIALECTS = ['romantic', 'extended', 'modal']
-const SHARE_RECIPES = ['counterpoint', 'mirror', 'opening']
+const SHARE_RECIPES = ['counterpoint', 'mirror', 'opening', 'echoes', 'undertow', 'return']
 const SHARE_MAX_CHARS = 12000
 const SHARE_MAX_PHRASES = 100 // of the piece itself; a turn has about ten
 export const SHARE_KEY = '#piece='
@@ -40,7 +40,7 @@ export function encodePiece({ journey: j, from, to }, print) {
   const exact = inputs.some((x) => Math.round(x.mood * 100) / 100 !== x.mood)
   out.push(SHARE_VERSION)
   num(j.seed)
-  out.push((j.autoTravel ? 1 : 0) | (j.ensemble === 'brass' ? 2 : 0) | (j.build ? 4 : 0) | (exact ? 8 : 0) | (allWorlds(j) ? 32 : 0), SHARE_FAMILIES.indexOf(j.family))
+  out.push((j.autoTravel ? 1 : 0) | (j.ensemble === 'brass' ? 2 : 0) | (j.build ? 4 : 0) | (exact ? 8 : 0) | (j.rules === 2 ? 16 : 0) | (allWorlds(j) ? 32 : 0), SHARE_FAMILIES.indexOf(j.family))
   num(j.movementPhrases)
   // The discoveries in the order they were made: the composer picks by position.
   out.push(...styleBytes(j), j.atlas.length, ...j.atlas.map((id) => SHARE_RECIPES.indexOf(id)))
@@ -68,7 +68,7 @@ export function encodePiece({ journey: j, from, to }, print) {
 function encodesAll(j, inputs, back) {
   const b = back.journey
   const card = (x, y) => (x.pulse || 'straight') === y.pulse && (x.band || 'orchestra') === y.band && (x.dialect || 'romantic') === y.dialect
-  return ['seed', 'family', 'autoTravel', 'movementPhrases', 'ensemble', 'idioms', 'recipe'].every((k) => j[k] === b[k]) && !!j.build === b.build && allWorlds(j) === allWorlds(b) && card(j, b) && j.atlas.join() === b.atlas.join() &&
+  return ['seed', 'family', 'autoTravel', 'movementPhrases', 'ensemble', 'idioms', 'recipe', 'rules'].every((k) => j[k] === b[k]) && !!j.build === b.build && allWorlds(j) === allWorlds(b) && card(j, b) && j.atlas.join() === b.atlas.join() &&
     inputs.every((x, i) => ['mood', 'pending', 'travel', 'answer', 'swell'].every((k) => x[k] === b.inputs[i][k]) && !!x.peak === !!b.inputs[i].peak && card(x, b.inputs[i]))
 }
 
@@ -106,7 +106,7 @@ export function decodePiece(text) {
   const to = num()
   let print = 0
   for (let k = 0; k < 4; k++) print += byte() * 256 ** k
-  if (bad || from > to || to - from >= SHARE_MAX_PHRASES || to >= JOURNEY_MAX_PHRASES || (flags & ~47) !== 0) return null
+  if (bad || from > to || to - from >= SHARE_MAX_PHRASES || to >= JOURNEY_MAX_PHRASES || (flags & ~63) !== 0) return null
   const build = (flags & 4) !== 0
   const inputs = []
   let now = start
@@ -125,7 +125,7 @@ export function decodePiece(text) {
   if (bad || at !== bytes.length) return null
   const journey = {
     v: JOURNEY_VERSION, seed, family, autoTravel: (flags & 1) !== 0, movementPhrases, idioms: null, ensemble: flags & 2 ? 'brass' : 'orchestra', recipe: null,
-    ...start, build, ...(flags & 32 ? { worlds: FAMILY_ORDER.length } : {}), atlas, inputs, complete: true,
+    ...start, build, ...(flags & 16 ? { rules: 2 } : {}), ...(flags & 32 ? { worlds: FAMILY_ORDER.length } : {}), atlas, inputs, complete: true,
   }
   return journeyError(journey) === null ? { journey, from, to, print } : null
 }
