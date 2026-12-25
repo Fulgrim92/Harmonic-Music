@@ -978,3 +978,16 @@ Details: [review packet](docs/reviews/2026-12-25-style-look.md), [design card](d
 **Measured (desktop, software GPU):** 409 tests; plain style pixel-identical in three scenes; House about 11 to 18% more per picture; minified 307810 bytes (300.60 KiB) .
 
 **Unverified:** the look, comfort, the Poco.
+
+## 2026-12-25 — One build of the day's work
+
+Seven worlds, six recipes, gates that follow, the looks of the styles and the minifier fix, merged (PRs 9 to 13).
+
+**Decided while merging**
+
+- A link's flags all stay: 16 for the rules, 32 for the worlds, 64 for ridden paths.
+- The styles' shaders compile after the plain ones and are used only when every world has them, so no scenery goes missing when a style changes.
+
+**Measured (desktop):** 438 tests; causality OK; 20-minute soak OK; 36 old journeys and links replay note for note; every recipe fits every world; audio check Lumen 237 pass, 5 warn, 0 fail, Weave 233, 8, 1 (the same drum measurement as before the merge); 353,400 bytes minified (345.12 KiB), 38% over 250 KiB.
+
+**Unverified:** listening; look and motion in the running game; the phone, above all how long it prepares four times as many shaders in the background.

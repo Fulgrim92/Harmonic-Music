@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { FAMILIES, FAMILY_ORDER, FIRST_WORLDS } from '../src/music/families.js'
-import { createDirector, nextCompiled, saveJourney, replayJourney } from '../src/music/director.js'
+import { createDirector, nextCompiled, setRide, saveJourney, replayJourney } from '../src/music/director.js'
+import { RECIPE_IDS } from '../src/music/recipes.js'
 import { encodePiece, decodePiece, scorePrint } from '../src/game/share.js'
 import { REALMS } from '../src/game/scenery.js'
 import { LOOKS } from '../src/game/looks.js'
@@ -64,4 +65,26 @@ test('a piece from the later worlds is shared note for note', () => {
 test('the worlds reached: only known ones, in journey order, and nothing from a damaged save', () => {
   assert.deepEqual(parseWorlds('["knot","lumen","lumen","mars",3]'), ['lumen', 'knot'])
   for (const bad of [null, '', '{', '{"a":1}', '7', 'x'.repeat(500)]) assert.deepEqual(parseWorlds(bad), [])
+})
+
+test('worlds, rules and ridden paths travel together in one link', () => {
+  const d = createDirector({ seed: 21, family: 'abyss', build: true, worlds: FAMILY_ORDER.length })
+  const out = []
+  for (let i = 0; i < 24; i++) {
+    if (i % 3 === 1) setRide(d, i - 1, 0b10110101)
+    out.push(nextCompiled(d))
+  }
+  const journey = JSON.parse(JSON.stringify(saveJourney(d)))
+  assert.ok(journey.rules === 2 && journey.worlds === 7 && journey.inputs.some((x) => x.ride))
+  const back = decodePiece(encodePiece({ journey, from: 0, to: 23 }, scorePrint(out)))
+  assert.deepEqual(back.journey.inputs.map((x) => x.ride || 0), journey.inputs.map((x) => x.ride || 0))
+  assert.equal(scorePrint(replayJourney(back.journey)), back.print)
+})
+
+test('every recipe fits every world without a rejected phrase', () => {
+  for (const family of FAMILY_ORDER) for (const recipe of RECIPE_IDS) {
+    const d = createDirector({ seed: 3, family, recipe, build: true, worlds: FAMILY_ORDER.length })
+    for (let i = 0; i < 14; i++) nextCompiled(d)
+    assert.deepEqual(d.diagnostics, [], `${family} ${recipe}`)
+  }
 })
