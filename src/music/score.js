@@ -1,5 +1,5 @@
 import { TICKS_PER_BAR } from './transport.js'
-import { PATCHES, ROLES, ARTICULATIONS, EVENT_STRIDE, CONTROL_EXPRESSION, CONTROL_SPACE } from '../shared/ids.js'
+import { PATCHES, ROLES, ARTICULATIONS, EVENT_STRIDE, SEAT_SHIFT, CONTROL_EXPRESSION, CONTROL_SPACE } from '../shared/ids.js'
 import { mod, symbolRoot } from './theory.js'
 
 // Compiles a validated phrase plan (design doc §6) into a flat, deterministically
@@ -33,7 +33,7 @@ export function compilePhrase(plan) {
   for (const track of plan.tracks) {
     const patch = PATCHES.indexOf(track.patch)
     const role = ROLES.indexOf(track.role)
-    const art = ARTICULATIONS.indexOf(track.articulation || DEFAULT_ARTICULATION[track.role] || 'legato')
+    const art = ARTICULATIONS.indexOf(track.articulation || DEFAULT_ARTICULATION[track.role] || 'legato') + ((track.seat || 0) << SEAT_SHIFT)
     for (const n of track.notes) {
       const s = w(n[0])
       rows.push([s, w(n[0] + n[1]) - s, n[2], n[3], patch, role, art])

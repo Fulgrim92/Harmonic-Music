@@ -1,11 +1,12 @@
 // Offline driver: the same director, scheduler and DSP engine the browser uses,
 // stepped faster than real time.
-import { createDirector, createBaselineDirector, nextFrom, setIntent, setPulse, setBand, setDialect, chooseGate, requestTravel, setPeak, cancelIntent, INTENTS } from '../../src/music/director.js'
+import { createDirector, createBaselineDirector, nextFrom, setIntent, setPulse, setBand, setDialect, chooseGate, requestTravel, setPeak, setManner, setRide, cancelIntent, INTENTS } from '../../src/music/director.js'
 import { createScheduler, scheduleUntil } from '../../src/music/scheduler.js'
 import { createEngine, enqueueEvents, renderBlock, setRoleMute } from '../../src/audio/engine.js'
 import { BREATH_ROLES, breathLevel } from '../../src/music/build.js'
 import { EVENT_STRIDE, ROLES, CONTROL_PRESENCE } from '../../src/shared/ids.js'
 import { createWorld, updateWorld, ACTION_STRIDE, ACTION_PICK, ACTION_LEAK, ACTION_SWAY, ACTION_SWEEP, ACTION_STILL, ACTION_RETURN, ACTION_INTENT, ACTION_CANCEL, ACTION_CHOSEN, ACTION_PEAK, ACTION_DIAL, KIND_DIM } from '../../src/game/world.js'
+import { createManner, updateManner } from '../../src/game/manner.js'
 import { leakBeat, LEAK_MAX } from '../../src/music/gates.js'
 import { swayBeat, sweepRun, dialChord, breakdown, pickup, PLAY_MAX } from '../../src/music/plays.js'
 import { soundingInto } from '../../src/music/scheduler.js'
@@ -17,7 +18,7 @@ export const BLOCK = 128
 // actions: [{ at: seconds, intent } | { at: seconds, pulse, band, dialect } | { at: seconds, travel: true | familyId }], sorted by time.
 export function runOffline({
   seed = 1, seconds, sampleRate = 48000, collect = false, family = 'lumen', baseline = false,
-  autoTravel = true, actions = [], solo = null, render = true, onEvents = null, onPhrase = null, idioms = null, samples = 'auto', ensemble = 'orchestra', pulse = 'straight', band = 'orchestra', dialect = 'romantic', steer = null, leaks = true, plays = false, turn = false, worlds = undefined, recipe = null,
+  autoTravel = true, actions = [], solo = null, render = true, onEvents = null, onPhrase = null, idioms = null, samples = 'auto', ensemble = 'orchestra', pulse = 'straight', band = 'orchestra', dialect = 'romantic', steer = null, leaks = true, plays = false, turn = false, worlds = undefined, recipe = null, follow = turn,
 }) {
   const director = baseline ? createBaselineDirector({ seed, family, ensemble }) : createDirector({ seed, family, autoTravel, idioms, ensemble, pulse, band, dialect, build: turn, worlds, recipe })
   const phrases = []
@@ -57,11 +58,13 @@ export function runOffline({
   const applied = []
   // leaks: true, false, or 'only' (the gates alone, for measuring them).
   // turn: the rules of the turn (src/music/build.js); the steering player's shapes and light count too.
+  // follow: gates lean toward how the steering player plays, and ridden paths return (as in the game).
   // plays: false, true, or 'only' (sway, sweep and stillness alone, without the score).
   // A player at the gates: steer(seconds, world) returns the light's input. The
   // world runs as in the browser; only its gate actions are applied (what is
   // heard of beings, cues and answers is main.js's own).
   const world = steer ? createWorld({ seed, sampleRate }) : null
+  const manner = createManner()
   const snd = { phrase: null, start: 0, fpt: 0, tick: 0 }
   const seen = { compiled: null, start: 0, fpt: 0 }
   const leak = new Float64Array(LEAK_MAX * EVENT_STRIDE)
@@ -107,6 +110,11 @@ export function runOffline({
     seen.start = snd.start
     seen.fpt = snd.fpt
     updateWorld(world, frame, frame, ok ? seen : null, false, steer(frame / sampleRate, world))
+    if (follow) {
+      updateManner(manner, world)
+      setManner(director, manner.ready ? manner.share : null)
+      setRide(director, world.rideAt, world.ride)
+    }
     for (let i = 0; i < world.actionCount; i++) {
       const [type, a, b, c, e] = world.actions.subarray(i * ACTION_STRIDE, (i + 1) * ACTION_STRIDE)
       if (turn) turnAction(type, frame, a, b)
@@ -114,7 +122,7 @@ export function runOffline({
       if (type === ACTION_PICK) { chooseGate(director, a); picks.push({ at: frame / sampleRate, offer: a }) } else if (type === ACTION_LEAK) {
         soundingInto(sched, a, snd)
         const gates = snd.phrase.info.gates
-        const n = leakBeat(leak, gates[b], e, a, snd.fpt, b === 0 ? 1 : b === gates.length - 1 ? 3 : 2, c, chordAt(snd.phrase, snd.tick).pcs, snd.phrase.plan, snd.phrase.info.band)
+        const n = leakBeat(leak, gates[b], e, a, snd.fpt, b === 0 ? 1 : b === gates.length - 1 ? 3 : 2, c, chordAt(snd.phrase, snd.tick), snd.phrase.plan, snd.phrase.info.band)
         if (leaks) enqueueEvents(eng, leak, n)
         for (let k = 0; k < n; k++) leaked.push({ offer: b, gate: gates[b], event: Array.from(leak.subarray(k * EVENT_STRIDE, (k + 1) * EVENT_STRIDE)) })
       }

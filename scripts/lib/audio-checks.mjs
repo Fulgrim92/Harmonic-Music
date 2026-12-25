@@ -248,7 +248,7 @@ export function leakLevels(samples = 'auto') {
     const eng = createEngine(sr)
     if (samples !== 'off' && packAvailable()) installPack(eng)
     const out = new Float64Array(LEAK_MAX * EVENT_STRIDE)
-    for (let b = 0; b < 8; b++) enqueueEvents(eng, out, leakBeat(out, { kind, value }, b % 4, 100 + b * 480 * fpt, fpt, 2, 0.6, [3, 7, 10], { tonicMidi: 63, mode: 'major' }, band))
+    for (let b = 0; b < 8; b++) enqueueEvents(eng, out, leakBeat(out, { kind, value }, b % 4, 100 + b * 480 * fpt, fpt, 2, 0.6, { pcs: [3, 7, 10], root: 3 }, { tonicMidi: 63, mode: 'major' }, band))
     const L = new Float32Array(128)
     const R = new Float32Array(128)
     let e = 0

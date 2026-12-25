@@ -23,7 +23,7 @@ export const ARTICULATIONS = ['sustain', 'legato', 'marcato', 'staccato', 'pizzi
 
 // A note's articulation field may also carry a seat (1 left, 2 middle, 3 right)
 // in its higher bits: the note then sounds from there, further away. 0 = the
-// instrument's own seat. Used by the gates' leaks.
+// instrument's own seat. Used by the gates' leaks and the echo of a ridden path.
 export const SEAT_SHIFT = 3
 
 export const PATCH_GLASS_PIANO = 0
