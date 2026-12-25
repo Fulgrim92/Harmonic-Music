@@ -3,8 +3,9 @@
 // MIRROR draws them again under the ground, as their reflection.
 
 export const SPRITE_WGSL = /* wgsl */ `
-struct G { aspect: f32, time: f32, horizon: f32, lean: f32 }
+struct G { aspect: f32, time: f32, horizon: f32, lean: f32, lamps: f32, lines: f32 }
 override MIRROR: bool = false;
+override STYLED: bool = true;
 fn sstep(a: f32, b: f32, x: f32) -> f32 { let t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
 @group(0) @binding(0) var<uniform> g: G;
 // A crisp line at radius c with a half width of about h.
@@ -88,50 +89,45 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f, @location(1) co
     let sink = fract(t * 0.4);
     a = (0.8 * ringLine(r, 0.8 + 0.05 * sin(t * 1.6), 0.035) + 0.15 * exp(-abs(r - 0.8) * 9.0)) * sstep(-0.1, 0.5, sin(atan2(uv.y, uv.x) * 3.0 + t * 0.5)) + 0.5 * ringLine(r, 0.8 * (1.0 - sink), 0.025) * (1.0 - sink) * sink * 3.0;
   } else if (k == 11) {
-    // A style gate: a ring with the sign of its card. misc.z is the bar's
-    // phase, misc.w the sign (kind of card * 8 + card).
+    // A style gate: the frame of a window onto its style (src/gpu/style.js), so
+    // the sign of its card sits on the frame. misc.z is the bar's phase, misc.w
+    // the sign (kind of card * 8 + card).
     let sign = i32(v.misc.w + 0.5);
     let card = sign % 8;
-    a = ringLine(r, 1.0, 0.025) * 0.9 + 0.15 * exp(-abs(r - 1.0) * 11.0) + 0.05 * exp(-r * r * 1.5);
+    let an = atan2(uv.x, uv.y) / 6.2831853;
+    a = 0.8 * ringLine(r, 1.0, 0.018) + 0.14 * exp(-abs(r - 1.0) * 11.0);
     if (sign < 8) {
       // Pulse: the bar as a circle, a bead on each stroke, lit as it sounds.
-      if (card == 1) { a += 0.5 * exp(-abs(r - 0.45 - 0.12 * sin(v.misc.z * 6.2832)) * 7.0); }
+      if (card == 1) { a += 0.6 * exp(-abs(r - 1.12 - 0.08 * sin((v.misc.z + an) * 6.2832)) * 16.0); }
       for (var i = 0; i < 8; i++) {
         let off = i % 2 == 1;
-        var big = 0.7;
+        var big = 0.9;
         if (card == 1 || (card == 0 && off)) { continue; }
         if (card == 2 && (i == 1 || i == 5)) { continue; }
-        if (card == 3) { big = select(1.1, 0.5, off); }
-        if (card == 4) { big = select(0.4, 1.2, i == 0 || i == 4); }
+        if (card == 3) { big = select(1.3, 0.6, off); }
+        if (card == 4) { big = select(0.5, 1.5, i == 0 || i == 4); }
         let late = select(0.0, select(0.0, select(0.02, 0.042, card == 2), card == 2 || card == 4), off);
         let at = f32(i) / 8.0 + late;
-        let p = 0.62 * vec2f(sin(at * 6.2832), cos(at * 6.2832));
-        let lit = exp(-fract(v.misc.z - at) * 9.0);
-        let q = uv - p;
-        a += big * (0.6 + 1.2 * lit) * (exp(-dot(q, q) * 200.0) + 0.12 * exp(-dot(q, q) * 24.0));
+        let q = uv - vec2f(sin(at * 6.2832), cos(at * 6.2832));
+        a += big * (0.7 + 1.4 * exp(-fract(v.misc.z - at) * 9.0)) * (exp(-dot(q, q) * 150.0) + 0.14 * exp(-dot(q, q) * 20.0));
       }
     } else if (sign < 16) {
       if (card == 0) {
-        // Orchestra: soft bodies of light.
-        for (var i = 0; i < 3; i++) {
-          let q = uv - 0.32 * vec2f(sin(f32(i) * 2.094 + t * 0.3), cos(f32(i) * 2.094 + t * 0.3));
-          a += 0.45 * exp(-dot(q, q) * 9.0);
-        }
+        // Orchestra: a soft wreath of light.
+        a += (0.5 + 0.2 * sin(an * 18.85 + t * 0.6)) * exp(-pow((r - 1.04) * 8.0, 2.0));
       } else if (card == 1) {
-        // Combo: small lamps in haze.
-        for (var i = 0; i < 5; i++) {
-          let q = uv - vec2f((f32(i) - 2.0) * 0.28, 0.16 * sin(f32(i) * 2.4 + 0.6));
-          a += exp(-dot(q, q) * 160.0) + 0.16 * exp(-dot(q, q) * 14.0);
-        }
+        // Combo: a string of lamps.
+        let q = vec2f((abs(fract(an * 12.0) - 0.5)) * 0.52, r - 1.0);
+        a += 1.1 * exp(-dot(q, q) * 280.0) + 0.16 * exp(-dot(q, q) * 30.0);
       } else {
-        // Machine: thin sharp lines.
-        a += select(0.0, 0.8, r < 0.9) * (exp(-abs(fract(uv.y * 3.0 + 0.5) - 0.5) * 34.0) + 0.5 * exp(-abs(uv.x) * 60.0));
+        // Machine: a second thin frame and even strokes between them.
+        a += 0.9 * ringLine(r, 1.16, 0.012) + 0.7 * exp(-abs(fract(an * 24.0) - 0.5) * 26.0) * sstep(0.99, 1.01, r) * sstep(1.17, 1.15, r);
       }
     } else {
-      // Colour: petals, as many as the chord has voices.
+      // Colour: petals around the frame, as many as the chord has voices.
       let petals = select(select(4.0, 5.0, card == 1), 3.0, card == 0);
-      let edge = 0.62 * (0.45 + 0.55 * abs(cos(0.5 * petals * atan2(uv.x, uv.y))));
-      a += ringLine(r, edge, 0.035) * 0.9 + 0.16 * exp(-abs(r - edge) * 10.0) + 0.3 * exp(-r * r * 40.0);
+      let edge = 1.02 + 0.3 * abs(sin(an * 3.14159265 * petals));
+      a += 0.8 * ringLine(r, edge, 0.025) + 0.14 * exp(-abs(r - edge) * 12.0);
     }
   } else if (k == 10) {
     // A waiting orchestra section: a soft core in a double ring that breathes
@@ -159,6 +155,21 @@ struct VO { @builtin(position) p: vec4f, @location(0) uv: vec2f, @location(1) co
     // A star the player made: a point with a faint cross; while flying, a comet.
     let cross = exp(-abs(uv.x) * 30.0) * exp(-abs(uv.y) * 3.0) + exp(-abs(uv.y) * 30.0) * exp(-abs(uv.x) * 3.0);
     a = exp(-r * r * 70.0) * 1.4 + 0.1 * exp(-r * 4.0) + 0.3 * cross * (1.0 - v.misc.y) + v.misc.y * 0.6 * exp(-r * r * 3.0);
+  }
+  // The band's light. The shapes stay: they say what a being is.
+  if (STYLED && g.lamps > 0.0 && (k < 3 || k == 4 || k == 6 || k == 8 || k == 9)) {
+    // Lamps in haze: a small warm core in a wide soft glow.
+    a = mix(a, a * select(0.8, 0.55, k < 3) + 0.7 * exp(-r * r * 60.0) + 0.17 * exp(-r * r * 2.6), g.lamps);
+  }
+  if (STYLED && g.lines > 0.0) {
+    // Thin sharp lines: outlines instead of bodies, dots with corners.
+    var b = a;
+    if (k == 0) { b = ringLine(r, 0.42, 0.02) + 0.6 * ringLine(r, 0.75, 0.014) + 0.55 * sstep(0.42, 0.4, r) * exp(-abs(fract(uv.y * 9.0) - 0.5) * 14.0); }
+    if (k == 1) { b = ringLine(abs(uv.x) / 0.52 + abs(uv.y) / 0.86, 0.98, 0.03) + 0.6 * sstep(0.98, 0.96, abs(uv.x) / 0.52 + abs(uv.y) / 0.86) * (exp(-abs(uv.x) * 60.0) + exp(-abs(uv.y) * 60.0)); }
+    if (k == 2) { b = (exp(-abs(uv.x) * 45.0) + exp(-abs(uv.y) * 45.0)) * sstep(0.95, 0.85, r) + ringLine(abs(uv.x) + abs(uv.y), 0.35, 0.025); }
+    if (k == 4 || k == 6) { b = 1.4 * sstep(0.3, 0.24, max(abs(uv.x), abs(uv.y))); }
+    if (k == 8 || k == 9) { b = 1.1 * exp(-abs(uv.x) * 14.0) * sstep(0.5, 0.4, abs(uv.y)); }
+    a = mix(a, b, g.lines);
   }
   if (k < 3) {
     // A chosen being opens and passes: its body thins to an outline, so it never whites out the view.

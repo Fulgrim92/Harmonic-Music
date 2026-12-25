@@ -909,3 +909,21 @@ Details: [design card](docs/design-cards/collection-and-sharing.md), [review pac
 **Measured (desktop, software GPU):** three scenes, minified and readable build: now identical pixel for pixel.
 
 **Open:** phone speed figures taken from a published build after that change were measured with the wrong scenery.
+
+## 2026-12-25 — Every style has its own look (Infinite Score, increment 5)
+
+Details: [review packet](docs/reviews/2026-12-25-style-look.md), [design card](docs/design-cards/style-look.md).
+
+**Director:** "Try to improve everything based on the initial design vision".
+
+**Decisions**
+
+- Pulse owns motion, Band owns what light is made of, Colour owns the grade; a look is a few numbers per style, so all 45 follow from 11 cards.
+- A gate's window is the real scene: each pixel picks the look of the circle it lies in. The same circle grows to spread the new style.
+- The sky rings are computed in the sky shader at the same cost for one or twelve, not drawn as sprites.
+- The plain style uses shaders built without any of this, so it costs nothing extra. The other styles cost more.
+- The gate's sign moved from its middle to its frame, to keep the window clear.
+
+**Measured (desktop, software GPU):** 409 tests; plain style pixel-identical in three scenes; House about 11 to 18% more per picture; minified 307810 bytes (300.60 KiB) .
+
+**Unverified:** the look, comfort, the Poco.
